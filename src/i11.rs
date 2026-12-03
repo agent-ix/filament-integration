@@ -138,6 +138,8 @@ pub enum I11RefusalReason {
 pub struct I11Refusal {
     /// Exact policy condition selected by the real authorization path.
     pub reason: I11RefusalReason,
+    /// Actual typed inputs refused, distinct from any prior successful binding.
+    pub attempt: I11Attempt,
     /// Actual durable state, including any earlier successful attempt.
     pub history: I11HistorySnapshot,
 }
@@ -169,8 +171,9 @@ impl Serialize for I11Success {
 impl Serialize for I11Refusal {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("I11Refusal", 2)?;
+        let mut state = serializer.serialize_struct("I11Refusal", 3)?;
         state.serialize_field("reason", &self.reason)?;
+        state.serialize_field("attempt", &self.attempt)?;
         state.serialize_field("history", &self.history)?;
         state.end()
     }

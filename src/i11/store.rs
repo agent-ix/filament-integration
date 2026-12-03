@@ -158,7 +158,7 @@ impl I11HistoryStore {
         -> Result<Result<AuthorizedRequest, I11Refusal>, I11Fault>
     {
         if let Some(reason) = authorize(attempt, self.effective)? {
-            return Ok(Err(I11Refusal { reason, history: self.snapshot()? }));
+            return Ok(Err(I11Refusal { reason, attempt: attempt.clone(), history: self.snapshot()? }));
         }
         if let Some(initial) = self.pending() {
             if initial.decision != attempt.decision
@@ -168,7 +168,7 @@ impl I11HistoryStore {
                 || initial.transport_receipt != attempt.transport_receipt
                 || initial.manifest != attempt.manifest
             {
-                return Ok(Err(I11Refusal { reason: I11RefusalReason::KeyConflict,
+                return Ok(Err(I11Refusal { reason: I11RefusalReason::KeyConflict, attempt: attempt.clone(),
                     history: self.snapshot()? }));
             }
             self.commit(HistoryEvent::Retry { now_ns: attempt.now_ns.clone() })?;
