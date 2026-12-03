@@ -18,7 +18,7 @@ use super::{authorize, canonical, decode, EffectDecisionReceipt, EffectRequest, 
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryEvent {
     /// Complete binding durably committed before the first transport call.
-    Pending { 
+    Pending {
         /// Exact supplied immutable binding and first dispatch instant.
         attempt: I11Attempt,
     },
@@ -70,7 +70,12 @@ pub struct AuthorizedRequest {
     attempt: I11Attempt,
 }
 
-/// One owned append-only history directory; there is no ambient global store.
+/// One exclusively owned append-only output directory.
+///
+/// Acknowledged commits sync both their canonical event file and the containing
+/// directory. Reopen strictly reads those same bytes with the same writer/reader
+/// type and validates event order. This supports the selected dropped-instance
+/// interruption boundary; it makes no unsupported power-loss recovery claim.
 pub struct I11HistoryStore {
     root: PathBuf,
     configured: I11Limits,
@@ -81,10 +86,13 @@ pub struct I11HistoryStore {
 impl I11HistoryStore {
     /// Open only an existing fresh empty owned output directory.
     pub fn create_in(root: &Path, limits: I11Limits) -> Result<Self, I11Fault> {
-        if !fs::symlink_metadata(root)?.file_type().is_dir()
-            || fs::read_dir(root)?.next().is_some()
-        {
+        if !fs::symlink_metadata(root)?.file_type().is_dir() {
             return Err(I11Fault::InvalidHistory);
+        }
+        match fs::read_dir(root)?.next() {
+            None => {},
+            Some(Ok(_)) => return Err(I11Fault::InvalidHistory),
+            Some(Err(error)) => return Err(I11Fault::Io(error)),
         }
         Ok(Self { root: root.to_owned(), configured: limits,
             effective: limits.effective(), documents: Vec::new() })
@@ -96,10 +104,20 @@ impl I11HistoryStore {
         if !fs::symlink_metadata(root)?.file_type().is_dir() {
             return Err(I11Fault::InvalidHistory);
         }
-        let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
+        let effective = limits.effective();
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(root)? {
+            if u64::try_from(entries.len()).map_err(|_| I11Fault::Limit(I11Limit::HistoryEvents))?
+                >= effective.max_history_events
+            {
+                return Err(I11Fault::Limit(I11Limit::HistoryEvents));
+            }
+            entries.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
+            entries.push(entry?);
+        }
         entries.sort_by_key(|entry| entry.file_name());
         let mut store = Self { root: root.to_owned(), configured: limits,
-            effective: limits.effective(), documents: Vec::new() };
+            effective, documents: Vec::new() };
         for entry in entries {
             if !entry.file_type()?.is_file() {
                 return Err(I11Fault::InvalidHistory);
