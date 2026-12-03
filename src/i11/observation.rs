@@ -224,8 +224,9 @@ impl EvidenceProfile {
     fn ledger(self) -> Identity {
         match self { Self::OriginalRefund => id("ledger:O1"), Self::Control(_) => id("ledger:query") }
     }
+    #[implements("FSL-FR-1061-AC-4", "FSpec-FR-182-AC-5")]
     fn result(self) -> Identity {
-        match self { Self::OriginalRefund => id("result:O1"), Self::Control(_) => id("result:query") }
+        match self { Self::OriginalRefund => id("result:R1"), Self::Control(_) => id("result:query") }
     }
 }
 
