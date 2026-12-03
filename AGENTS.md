@@ -1,7 +1,8 @@
 # Contributor guidance
 
 Read this file, `README.md`, and the
-owning issues before editing. This repository holds the cross-repository integration tests for Quire.
+owning issues before editing. This repository holds the cross-repository
+integration tests for the Filament Specification Language (FSL).
 
 ## Hash / digest / pin antipattern: present, slated for removal
 
