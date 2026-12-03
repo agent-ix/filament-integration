@@ -71,7 +71,7 @@ lock file.
 To move the lock, run `cargo update -p <crate>` for the repository you want and
 commit the new `Cargo.lock` together with a passing test run.
 
-## Quire ecosystem
+## Filament ecosystem
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ecosystem-dark.svg">
