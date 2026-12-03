@@ -126,6 +126,7 @@ pub struct RefundSelections {
 }
 
 impl serde::Serialize for RefundEvidence {
+    #[implements("FSL-FR-1061-AC-4", "FSL-FR-1061-AC-5")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut state = serializer.serialize_struct("RefundEvidence", 24)?;
@@ -357,6 +358,7 @@ pub fn qualify_refund(producer_bytes: &[u8], limits: authority::Limits, query_li
     qualify_population(qualified, EvidenceProfile::OriginalRefund, limits, query_limits)
 }
 
+#[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 fn qualify_population(qualified: Box<QualifiedObservation>, profile: EvidenceProfile,
     limits: authority::Limits, query_limits: query::Limits) -> Result<RefundEvidence, QObsFault>
 {

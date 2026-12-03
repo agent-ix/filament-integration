@@ -334,6 +334,7 @@ impl NativeI11Caller for IsolatedI11Facade {
 }
 
 impl Serialize for I11Observation {
+    #[implements("FSL-FR-1061-AC-5")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut state = serializer.serialize_struct("I11Observation", 3)?;

@@ -217,6 +217,7 @@ impl I11HistoryStore {
 
     // This is the actual transport boundary: it receives Q1, commits one real
     // call record and returns T1. It has no network/process implementation.
+    #[implements("FSpec-FR-182-AC-1", "FSpec-FR-329-AC-1")]
     fn invoke_isolated_transport(&mut self, request: &EffectRequest, receipt: &TransportReceipt)
         -> Result<TransportReceipt, I11Fault>
     {
