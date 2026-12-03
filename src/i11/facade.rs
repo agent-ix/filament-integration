@@ -11,7 +11,7 @@
 //! owner documents; manifest and nanosecond clock are explicit text. No selected
 //! file contains further filesystem references consumed by this implementation.
 //!
-//! The native serialized observation owns `original_descriptor`, `steps` and
+//! The native serialized observation owns `original_descriptor`, `attempts`, `steps` and
 //! `business_evidence`. Each step is externally tagged `reconciled`, `refused` or
 //! `pending_dropped`. A reconciled step contains the complete typed FR-329 receipt,
 //! exact canonical receipt bytes and full actual history; refusal contains its
@@ -165,6 +165,7 @@ pub enum I11StepResult {
 
 struct Invocation {
     original: Vec<u8>,
+    attempts: Vec<I11Attempt>,
     steps: Vec<I11StepResult>,
     evidence: RefundEvidence,
 }
@@ -174,6 +175,7 @@ struct Invocation {
 pub struct I11ExecutionFault {
     cause: Box<I11Fault>,
     original: Vec<u8>,
+    attempts: Vec<I11Attempt>,
     completed: Vec<I11StepResult>,
     evidence: RefundEvidence,
     history: Option<Result<I11HistorySnapshot, Box<I11Fault>>>,
@@ -194,6 +196,8 @@ impl I11ExecutionFault {
     pub fn steps(&self) -> &[I11StepResult] { &self.completed }
     /// Original descriptor bytes, before preparation or any input admission.
     pub fn original(&self) -> &[u8] { &self.original }
+    /// All actual decoded supplied attempts, including the one that faulted.
+    pub fn attempts(&self) -> &[I11Attempt] { &self.attempts }
 }
 
 impl std::fmt::Display for I11ExecutionFault {
@@ -224,6 +228,8 @@ macro_rules! native_accessors {
             pub fn steps(&self) -> &[I11StepResult] { &self.invocation.steps }
             /// The same retained native history/selection/views/query capability set.
             pub fn evidence(&self) -> &RefundEvidence { &self.invocation.evidence }
+            /// Actual typed original supplied inputs, including refused mutations.
+            pub fn attempts(&self) -> &[I11Attempt] { &self.invocation.attempts }
         }
     };
 }
@@ -317,11 +323,11 @@ impl NativeI11Caller for IsolatedI11Facade {
         if let Err(cause) = execution {
             let history = store.as_ref().map(|store| store.snapshot().map_err(Box::new));
             return Err(I11Fault::Execution(Box::new(I11ExecutionFault {
-                cause: Box::new(cause), original: input.original.clone(), completed: steps, evidence, history,
+                cause: Box::new(cause), original: input.original.clone(), attempts, completed: steps, evidence, history,
             })));
         }
         let refused = matches!(steps.last(), Some(I11StepResult::Refused(_)));
-        let invocation = Arc::new(Invocation { original: input.original.clone(), steps, evidence });
+        let invocation = Arc::new(Invocation { original: input.original.clone(), attempts, steps, evidence });
         if refused { Ok(Err(I11InvocationRefusal { invocation })) } else { Ok(Ok(I11InvocationSuccess { invocation })) }
     }
 
@@ -337,8 +343,9 @@ impl Serialize for I11Observation {
     #[implements("FSL-FR-1061-AC-5")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("I11Observation", 3)?;
+        let mut state = serializer.serialize_struct("I11Observation", 4)?;
         state.serialize_field("original_descriptor", &self.invocation.original)?;
+        state.serialize_field("attempts", &self.invocation.attempts)?;
         state.serialize_field("steps", &self.invocation.steps)?;
         state.serialize_field("business_evidence", &self.invocation.evidence)?;
         state.end()

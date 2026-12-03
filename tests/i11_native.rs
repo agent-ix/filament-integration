@@ -130,6 +130,8 @@ fn changed_amount_keeps_original_decision_and_refuses_before_second_call() {
         Err(refusal) => refusal, Ok(_) => panic!("changed approved amount authorized"),
     };
     assert_eq!(refusal.reason, I11RefusalReason::ApprovedRequestMismatch);
+    assert_eq!(refusal.attempt.effect_request.arguments.amount.value, "1201");
+    assert_eq!(refusal.attempt.decision.parameters.amount.value, "1200");
     assert_eq!(refusal.history, before);
     assert_eq!(refusal.history.usage.transport_calls, 1);
 }
@@ -145,6 +147,8 @@ fn wrong_grant_subject_refuses_in_fresh_history_before_pending_and_transport() {
         Err(refusal) => refusal, Ok(_) => panic!("wrong subject authorized"),
     };
     assert_eq!(refusal.reason, I11RefusalReason::AuthorityMismatch);
+    assert_eq!(refusal.attempt.authority_grant.subject, "order:O2");
+    assert_eq!(refusal.attempt.decision.subject, "order:O1");
     assert_eq!(refusal.history.usage.history_events, 0);
     assert_eq!(refusal.history.usage.transport_calls, 0);
     assert!(refusal.history.documents.is_empty());
