@@ -4,13 +4,19 @@
 //!
 //! FSpec FR-182 and FR-329 own authorization, idempotency and receipt attribution.
 //! These fixture types deliberately do not define a general authority protocol.
+#![forbid(unsafe_code)]
 
 mod model;
 mod store;
+mod facade;
+pub mod observation;
+
+pub use facade::{I11ExecutionFault, I11InputError, I11InvocationRefusal, I11InvocationSuccess, I11Observation,
+    I11ProjectionError, I11StepResult, IsolatedI11Facade, PreparedI11Input};
 
 pub use model::{Arguments, AuthorityGrant, Decision, EffectDecisionReceipt, EffectRequest,
     IntegerAmount, Lineage, TransportReceipt};
-pub use store::{HistoryEvent, I11HistorySnapshot, I11HistoryStore, StoredDocument};
+pub use store::{AuthorizedRequest, HistoryEvent, I11HistorySnapshot, I11HistoryStore, StoredDocument};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -82,6 +88,18 @@ pub enum I11Fault {
     /// Cancellation prevents further work.
     #[error("I11 execution cancelled")]
     Cancelled,
+    /// Bounded collection allocation was unavailable.
+    #[error("I11 allocation unavailable")]
+    Allocation,
+    /// A listed input reference is invalid or escapes its admitted root.
+    #[error("I11 inadmissible input reference")]
+    InputReference,
+    /// Native business-evidence admission failed independently of transport.
+    #[error("{0}")]
+    Observation(#[from] observation::QObsFault),
+    /// Original operational failure with every acquired native execution fact.
+    #[error("I11 execution: {0}")]
+    Execution(Box<I11ExecutionFault>),
 }
 
 /// A distinct resource boundary, retained as a native operational condition.
@@ -137,6 +155,27 @@ pub struct I11Success {
     pub history: I11HistorySnapshot,
 }
 
+impl Serialize for I11Success {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("I11Success", 3)?;
+        state.serialize_field("receipt", &self.receipt)?;
+        state.serialize_field("receipt_bytes", &self.receipt_bytes)?;
+        state.serialize_field("history", &self.history)?;
+        state.end()
+    }
+}
+
+impl Serialize for I11Refusal {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("I11Refusal", 2)?;
+        state.serialize_field("reason", &self.reason)?;
+        state.serialize_field("history", &self.history)?;
+        state.end()
+    }
+}
+
 /// Immutable supplied inputs for one actual authorize/reconcile operation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -170,6 +209,7 @@ fn authorize(attempt: &I11Attempt, limits: I11Limits) -> Result<Option<I11Refusa
         || grant.subject != decision.subject || grant.scope != "order:O1/refunds"
         || grant.rights != ["refund"] || decision.actor != "fixture/operator"
         || decision.subject != "order:O1" || decision.action != "refund:RF1"
+        || grant.expiry_ns != "1000"
     {
         return Ok(Some(I11RefusalReason::AuthorityMismatch));
     }
@@ -181,6 +221,8 @@ fn authorize(attempt: &I11Attempt, limits: I11Limits) -> Result<Option<I11Refusa
     if decision.parameters.amount.kind != "integer" || decision.parameters.amount.value != "1200"
         || request.arguments != decision.parameters || request.operation != "refund"
         || request.adapter != "fixture/refund-adapter/1"
+        || request.identity != "request:Q1" || decision.identity != "decision:D1"
+        || decision.result != "result:R1" || decision.time_ns != "0"
     {
         return Ok(Some(I11RefusalReason::ApprovedRequestMismatch));
     }
@@ -192,7 +234,7 @@ fn authorize(attempt: &I11Attempt, limits: I11Limits) -> Result<Option<I11Refusa
     }
     let receipt = &attempt.transport_receipt;
     if receipt.request != request.identity || receipt.adapter != request.adapter
-        || receipt.kind != "accepted"
+        || receipt.kind != "accepted" || receipt.identity != "receipt:T1" || receipt.time_ns != "1"
     {
         return Ok(Some(I11RefusalReason::ReceiptMismatch));
     }
@@ -204,6 +246,7 @@ fn canonical<T: Serialize>(value: &T, limits: I11Limits) -> Result<Vec<u8>, I11F
     Ok(quire_canonical::to_vec(&value, quire_canonical::Limits::new(limits.max_document_bytes))?)
 }
 
+#[implements("FSL-FR-1061-AC-6")]
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limits: I11Limits) -> Result<T, I11Fault> {
     let document = quire_canonical::read(bytes, limits.max_document_bytes)?;
     if quire_canonical::to_vec(&document, quire_canonical::Limits::new(limits.max_document_bytes))? != bytes {
