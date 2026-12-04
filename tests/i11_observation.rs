@@ -7,7 +7,7 @@ use filament_observation::authority::{self, query, Context, History, SubjectSele
 use filament_observation::{Identity, ValueState, Visibility};
 use ix_trace_rs::trace;
 
-const PRODUCER: &[u8] = include_bytes!("fixtures/i11/refund-producer.json");
+const PRODUCER: &[u8] = include_bytes!("fixtures/i11/native-facade/inputs/producer.json");
 
 #[test]
 #[trace("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]

@@ -88,6 +88,9 @@ pub enum I11Fault {
     /// Stored state cannot be interpreted as an actual execution history.
     #[error("I11 invalid durable history")]
     InvalidHistory,
+    /// A supplied caller input (such as a clock instant) cannot be parsed.
+    #[error("I11 invalid caller input")]
+    InvalidInput,
     /// The selected manifest is outside this closed fixture policy.
     #[error("I11 unsupported fixture manifest")]
     Manifest,
@@ -206,6 +209,14 @@ pub struct I11Attempt {
 }
 
 /// Authorizes against the selected fixture policy before any store mutation.
+///
+/// The fixed policy checks run before the stored key binding on purpose: the
+/// independent packet (`tests/fixtures/i11/native-facade/changed-amount-observation.expected.json`,
+/// field-proof.md) expects the changed 1201 request against approved D1 1200 to
+/// refuse as `approved_request_mismatch`, before any existing-key check, with no
+/// further dispatch. Under this closed policy every field other than `now_ns` is
+/// fixed, so the stored-binding `KeyConflict` check in the store is a defence
+/// that this policy cannot reach through `authorize`; it is tested directly.
 #[implements("FSpec-FR-182-AC-3", "FSpec-FR-329-AC-3")]
 fn authorize(
     attempt: &I11Attempt,
@@ -232,11 +243,11 @@ fn authorize(
     let now = attempt
         .now_ns
         .parse::<i128>()
-        .map_err(|_| I11Fault::InvalidHistory)?;
+        .map_err(|_| I11Fault::InvalidInput)?;
     let expiry = grant
         .expiry_ns
         .parse::<i128>()
-        .map_err(|_| I11Fault::InvalidHistory)?;
+        .map_err(|_| I11Fault::InvalidInput)?;
     if now >= expiry {
         return Ok(Some(I11RefusalReason::Expired));
     }
@@ -281,7 +292,9 @@ fn canonical<T: Serialize>(value: &T, limits: I11Limits) -> Result<Vec<u8>, I11F
     )?)
 }
 
-#[implements("FSL-FR-1061-AC-6")]
+// Generic strict canonical decode shared by every reader here. It is not tagged:
+// it implements no single acceptance criterion (FSL-FR-1061-AC-6, the unlisted
+// provision refusal, is enforced by the shared listed-input stager).
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limits: I11Limits) -> Result<T, I11Fault> {
     let document = quire_canonical::read(bytes, limits.max_document_bytes)?;
     if quire_canonical::to_vec(

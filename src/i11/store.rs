@@ -112,14 +112,31 @@ impl I11HistoryStore {
         }
         let effective = limits.effective();
         let mut entries = Vec::new();
+        let mut stray = None;
         for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if is_stray_temp(&entry.file_name()) {
+                // A single writer leaves at most one unfinished commit file; it was
+                // never acknowledged, so it is not history and is removed below.
+                if stray.replace(entry.path()).is_some() {
+                    return Err(I11Fault::InvalidHistory);
+                }
+                continue;
+            }
             if u64::try_from(entries.len()).map_err(|_| I11Fault::Limit(I11Limit::HistoryEvents))?
                 >= effective.max_history_events
             {
                 return Err(I11Fault::Limit(I11Limit::HistoryEvents));
             }
             entries.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
-            entries.push(entry?);
+            entries.push(entry);
+        }
+        if let Some(path) = stray {
+            if !fs::symlink_metadata(&path)?.file_type().is_file() {
+                return Err(I11Fault::InvalidHistory);
+            }
+            fs::remove_file(&path)?;
+            File::open(root)?.sync_all()?;
         }
         entries.sort_by_key(|entry| entry.file_name());
         let mut store = Self {
@@ -191,19 +208,9 @@ impl I11HistoryStore {
                 history: self.snapshot()?,
             }));
         }
-        if let Some(initial) = self.pending() {
-            if initial.decision != attempt.decision
-                || initial.authority_grant != attempt.authority_grant
-                || initial.idempotency_key != attempt.idempotency_key
-                || initial.effect_request != attempt.effect_request
-                || initial.transport_receipt != attempt.transport_receipt
-                || initial.manifest != attempt.manifest
-            {
-                return Ok(Err(I11Refusal {
-                    reason: I11RefusalReason::KeyConflict,
-                    attempt: attempt.clone(),
-                    history: self.snapshot()?,
-                }));
+        if self.pending().is_some() {
+            if let Some(refusal) = self.key_conflict(attempt)? {
+                return Ok(Err(refusal));
             }
             self.commit(HistoryEvent::Retry {
                 now_ns: attempt.now_ns.clone(),
@@ -216,6 +223,24 @@ impl I11HistoryStore {
         Ok(Ok(AuthorizedRequest {
             attempt: attempt.clone(),
         }))
+    }
+
+    /// Refuse a retained key that is already bound to different immutable inputs.
+    ///
+    /// The closed fixture policy fixes every input except the clock, so
+    /// `authorize` refuses changed inputs first (the packet expects
+    /// `approved_request_mismatch` for 1201); this stored-binding check is the
+    /// independent idempotency guard and is exercised directly by a unit test.
+    #[implements("FSpec-FR-182-AC-3", "FSpec-FR-329-AC-3")]
+    fn key_conflict(&self, attempt: &I11Attempt) -> Result<Option<I11Refusal>, I11Fault> {
+        match self.pending() {
+            Some(initial) if key_binding_conflict(initial, attempt) => Ok(Some(I11Refusal {
+                reason: I11RefusalReason::KeyConflict,
+                attempt: attempt.clone(),
+                history: self.snapshot()?,
+            })),
+            _ => Ok(None),
+        }
     }
 
     /// Reconcile a real pending capability using only the isolated local transport.
@@ -261,6 +286,9 @@ impl I11HistoryStore {
                 receipt: receipt.clone(),
             })?;
         }
+        // Fixture contract: the packet (field-proof.md, "Complete native steps") expects a
+        // resumed pending request to carry lineage retries ["2"], the same as an
+        // identical retry, so a resume after a drop is recorded as a retry here.
         let retries = self
             .documents
             .iter()
@@ -300,6 +328,12 @@ impl I11HistoryStore {
         request: &EffectRequest,
         receipt: &TransportReceipt,
     ) -> Result<TransportReceipt, I11Fault> {
+        // The fixture contract supplies T1 as an input (packet field-proof.md: the
+        // raw T1 "stays an input"). The call boundary still refuses a receipt that
+        // is not attributed to the request it is about to be recorded against.
+        if receipt.request != request.identity || receipt.adapter != request.adapter {
+            return Err(I11Fault::InvalidHistory);
+        }
         self.commit(HistoryEvent::TransportCall {
             request: request.clone(),
             receipt: receipt.clone(),
@@ -363,35 +397,98 @@ impl I11HistoryStore {
     }
 
     fn validate_event(&self, event: &HistoryEvent) -> Result<(), I11Fault> {
-        match (self.pending(), event) {
-            (None, HistoryEvent::Pending { attempt }) if authorize(attempt, self.effective)?.is_none() => Ok(()),
-            (Some(_), HistoryEvent::Retry { now_ns }) if now_ns.parse::<i128>().is_ok() => Ok(()),
-            (Some(pending), HistoryEvent::TransportCall { request, receipt })
-                if *request == pending.effect_request && *receipt == pending.transport_receipt
-                    && !self.documents.iter().any(|document| matches!(document.event, HistoryEvent::TransportCall { .. })) => Ok(()),
-            (Some(pending), HistoryEvent::Received { receipt })
-                if *receipt == pending.transport_receipt
-                    && self.documents.iter().any(|document| matches!(&document.event, HistoryEvent::TransportCall { receipt: actual, .. } if actual == receipt))
-                    && !self.documents.iter().any(|document| matches!(document.event, HistoryEvent::Received { .. })) => Ok(()),
-            _ => Err(I11Fault::InvalidHistory),
+        let has_call = self
+            .documents
+            .iter()
+            .any(|document| matches!(document.event, HistoryEvent::TransportCall { .. }));
+        let has_received = self
+            .documents
+            .iter()
+            .any(|document| matches!(document.event, HistoryEvent::Received { .. }));
+        let valid = match (self.pending(), event) {
+            (None, HistoryEvent::Pending { attempt }) => {
+                authorize(attempt, self.effective)?.is_none()
+            }
+            (Some(_), HistoryEvent::Retry { now_ns }) => now_ns.parse::<i128>().is_ok(),
+            (Some(pending), HistoryEvent::TransportCall { request, receipt }) => {
+                *request == pending.effect_request
+                    && *receipt == pending.transport_receipt
+                    && !has_call
+            }
+            (Some(pending), HistoryEvent::Received { receipt }) => {
+                *receipt == pending.transport_receipt
+                    && self.documents.iter().any(|document| {
+                        matches!(
+                            &document.event,
+                            HistoryEvent::TransportCall { receipt: actual, .. } if actual == receipt
+                        )
+                    })
+                    && !has_received
+            }
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(I11Fault::InvalidHistory)
         }
     }
 
+    /// Commit one event atomically: a fully written and synced temporary file is
+    /// linked into place under its final name, so a failed commit never leaves a
+    /// partial event. `hard_link` fails with `AlreadyExists` for a genuinely
+    /// existing event, unlike `rename`, which would silently replace it.
     fn commit(&mut self, event: HistoryEvent) -> Result<(), I11Fault> {
         let bytes = canonical(&event, self.effective)?;
         self.check_append(&event, bytes.len())?;
         self.validate_event(&event)?;
         let name = self.next_name();
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(self.root.join(&name))?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        File::open(&self.root)?.sync_all()?;
+        let final_path = self.root.join(&name);
+        let temp_path = self.root.join(temp_name(&name));
+        let written = write_synced(&temp_path, &bytes)
+            .and_then(|()| fs::hard_link(&temp_path, &final_path));
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temp_path);
+            return Err(I11Fault::Io(error));
+        }
+        // The event is now complete under its final name, so retain it even if the
+        // cleanup or directory sync below reports a fault.
         self.documents.push(StoredDocument { name, bytes, event });
+        let _ = fs::remove_file(&temp_path);
+        File::open(&self.root)?.sync_all()?;
         Ok(())
     }
+}
+
+/// Name of the unfinished-commit file for an event file name.
+fn temp_name(name: &str) -> String {
+    format!(".{name}.tmp")
+}
+
+fn is_stray_temp(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| name.starts_with('.') && name.ends_with(".json.tmp"))
+}
+
+/// Write all bytes to a (re)created file and sync it before returning.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// True when a retained key is already bound to different immutable inputs.
+fn key_binding_conflict(initial: &I11Attempt, attempt: &I11Attempt) -> bool {
+    initial.decision != attempt.decision
+        || initial.authority_grant != attempt.authority_grant
+        || initial.idempotency_key != attempt.idempotency_key
+        || initial.effect_request != attempt.effect_request
+        || initial.transport_receipt != attempt.transport_receipt
+        || initial.manifest != attempt.manifest
 }
 
 pub(super) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, I11Fault> {
@@ -407,4 +504,83 @@ pub(super) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, I11Fa
         return Err(I11Fault::Limit(I11Limit::DocumentBytes));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    fn attempt() -> I11Attempt {
+        serde_json::from_value(serde_json::json!({
+            "manifest": "refund-fixture/1",
+            "decision": {
+                "action": "refund:RF1",
+                "actor": "fixture/operator",
+                "identity": "decision:D1",
+                "parameters": {"amount": {"type": "integer", "value": "1200"}},
+                "result": "result:R1",
+                "subject": "order:O1",
+                "time_ns": "0"
+            },
+            "authority_grant": {
+                "action": "refund:RF1",
+                "actor": "fixture/operator",
+                "expiry_ns": "1000",
+                "rights": ["refund"],
+                "scope": "order:O1/refunds",
+                "subject": "order:O1"
+            },
+            "idempotency_key": "[\"fixture/refund-adapter/1\",\"decision:D1\",\"refund:RF1\"]",
+            "effect_request": {
+                "adapter": "fixture/refund-adapter/1",
+                "arguments": {"amount": {"type": "integer", "value": "1200"}},
+                "identity": "request:Q1",
+                "operation": "refund"
+            },
+            "transport_receipt": {
+                "adapter": "fixture/refund-adapter/1",
+                "identity": "receipt:T1",
+                "kind": "accepted",
+                "request": "request:Q1",
+                "time_ns": "1"
+            },
+            "now_ns": "1"
+        }))
+        .expect("typed fixture attempt")
+    }
+
+    fn limits() -> I11Limits {
+        I11Limits {
+            max_document_bytes: 131_072,
+            max_history_bytes: 1_048_576,
+            max_history_events: 16,
+            max_transport_calls: 2,
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-182-AC-3", "FSpec-FR-329-AC-3")]
+    fn same_key_with_changed_input_conflicts_with_the_stored_binding_before_any_dispatch() {
+        let root = tempfile::tempdir().expect("owned output");
+        let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+        let original = attempt();
+        store
+            .authorize_pending(&original)
+            .expect("storage")
+            .ok()
+            .expect("authorization");
+        let before = store.snapshot().expect("durable pending");
+        assert!(store.key_conflict(&original).expect("same inputs").is_none());
+        let mut changed = original.clone();
+        changed.effect_request.arguments.amount.value = "1201".to_owned();
+        let refusal = store
+            .key_conflict(&changed)
+            .expect("storage")
+            .expect("changed input under the same key");
+        assert_eq!(refusal.reason, I11RefusalReason::KeyConflict);
+        assert_eq!(refusal.history, before);
+        assert_eq!(refusal.history.usage.transport_calls, 0);
+    }
 }

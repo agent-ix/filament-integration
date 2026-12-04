@@ -169,13 +169,13 @@ impl IsolatedI11Facade {
         };
         let limits = self.limits.effective();
         let manifest = String::from_utf8(read(&input.manifest)?).map_err(|_| I11Fault::Manifest)?;
-        let now = String::from_utf8(read(&input.now_ns)?).map_err(|_| I11Fault::InvalidHistory)?;
+        let now = String::from_utf8(read(&input.now_ns)?).map_err(|_| I11Fault::InvalidInput)?;
         let key: Vec<String> = decode(&read(&input.idempotency_key)?, limits)?;
         if key.len() != 3 {
             return Err(I11Fault::InputReference);
         }
         let key_bytes = super::canonical(&key, limits)?;
-        let idempotency_key = String::from_utf8(key_bytes).map_err(|_| I11Fault::InvalidHistory)?;
+        let idempotency_key = String::from_utf8(key_bytes).map_err(|_| I11Fault::InvalidInput)?;
         Ok(I11Attempt {
             manifest: manifest.trim_end_matches('\n').to_owned(),
             decision: decode(&read(&input.decision)?, limits)?,
