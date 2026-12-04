@@ -7,20 +7,22 @@ mod support;
 
 use std::{fs, num::NonZeroU64, sync::OnceLock};
 
-use ix_trace_rs::trace;
-use qsl_foundation::node_wire::node_key_from_json;
-use quire_contract_ir::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm};
-use quire_exact::{
+use filament_contract_ir::{
+    CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+};
+use filament_exact::{
     ChargePoint, CheckedInvariantCause, CollectionKind, CollectionType, EffectiveId, EnumMember,
     FieldValue, FloatType, IeeeWidth, IllTypedCause, InjectedDenial, Integer, LimitKind, Meter,
     NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, Outcome, Presence, Refusal,
     ScalarLimits, UniverseId, Value, ValueType, VariantId,
 };
-use quire_semantic_value::declaration::{
+use filament_semantic_value::declaration::{
     CheckedEquality, CompositeDeclaration, CompositeShape, EqualityOperand, EqualityOperator,
     FieldDeclaration, TypeEnvironment,
 };
-use quire_semantic_value::enumeration::EnumMemberIndex;
+use filament_semantic_value::enumeration::EnumMemberIndex;
+use ix_trace_rs::trace;
+use qsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as JsonValue;
 
 const SOURCE_PATH: &str = "program.native";
@@ -50,7 +52,7 @@ fn model_document() -> Vec<u8> {
 fn source() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          model M = \"{MODEL_IDENTITY}\";\n\
          {SOURCE_BODY}\n\
          function keep_widget using v(x: M::Widget): M::Widget pure {{ x }}\n\
@@ -258,13 +260,13 @@ fn operand(types: &TypeEnvironment, key: NodeKey, first: i128) -> Value {
             let composite = types
                 .record(key.clone(), fields)
                 .expect("admitted record fields");
-            quire_exact::form_collection(&inner_type, vec![composite], &mut construction_meter)
+            filament_exact::form_collection(&inner_type, vec![composite], &mut construction_meter)
                 .expect("inner collection shape")
                 .completed()
                 .expect("inner collection completes")
         })
         .collect();
-    quire_exact::form_collection(&outer_type, inner, &mut construction_meter)
+    filament_exact::form_collection(&outer_type, inner, &mut construction_meter)
         .expect("outer collection shape")
         .completed()
         .expect("outer collection completes")
@@ -290,20 +292,20 @@ fn full_schedule() -> Vec<ChargePoint> {
 fn admitted_equality_pair_plan_and_mismatches_are_uncharged_and_typed() {
     let (types, _, key) = checked_equality();
     let value = operand(&types, key, 0);
-    let plan = quire_exact::plan_equality(&value, &value).expect("well formed pair plan");
+    let plan = filament_exact::plan_equality(&value, &value).expect("well formed pair plan");
     assert_eq!(plan.pair_events(), &Integer::from(17_u64));
     let (_, widget_type) = admitted_model_type("Widget");
     let (widget_root, _) = admitted_model_type("Widget");
     let widget = reference(UniverseId::new(widget_root), widget_type.clone());
     let collection = |kind| {
         let ty = CollectionType::new(kind, ValueType::Reference(widget_type.clone()), None);
-        quire_exact::form_collection(&ty, vec![], &mut Meter::new(LIMITS))
+        filament_exact::form_collection(&ty, vec![], &mut Meter::new(LIMITS))
             .expect("empty typed collection")
             .completed()
             .expect("collection construction completes")
     };
     assert_eq!(
-        quire_exact::plan_equality(
+        filament_exact::plan_equality(
             &collection(CollectionKind::Sequence),
             &collection(CollectionKind::Set)
         ),
@@ -312,7 +314,7 @@ fn admitted_equality_pair_plan_and_mismatches_are_uncharged_and_typed() {
         })
     );
     assert_eq!(
-        quire_exact::plan_equality(&widget, &Value::Integer(Integer::one())),
+        filament_exact::plan_equality(&widget, &Value::Integer(Integer::one())),
         Err(Refusal::CheckedInvariant {
             cause: CheckedInvariantCause::ValueKindMismatch
         })
@@ -516,7 +518,7 @@ fn admitted_composites_with_different_declarations_compare_unequal() {
     let right = types.record(second, fields()).expect("second record");
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::planned_equality(&left, &right, &mut meter),
+        filament_exact::planned_equality(&left, &right, &mut meter),
         Outcome::Completed(false)
     ));
     assert_eq!(
@@ -557,12 +559,12 @@ fn admitted_enum_cases_compare_by_variant_identity() {
     let different_variant = Value::Enum(EnumMember::new(shut, 1));
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::planned_equality(&first, &same_variant, &mut meter),
+        filament_exact::planned_equality(&first, &same_variant, &mut meter),
         Outcome::Completed(true)
     ));
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::planned_equality(&first, &different_variant, &mut meter),
+        filament_exact::planned_equality(&first, &different_variant, &mut meter),
         Outcome::Completed(false)
     ));
 }
@@ -601,17 +603,17 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
 
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::planned_equality(&retained, &same, &mut meter),
+        filament_exact::planned_equality(&retained, &same, &mut meter),
         Outcome::Completed(true)
     ));
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::planned_equality(&retained, &distinct_owner, &mut meter),
+        filament_exact::planned_equality(&retained, &distinct_owner, &mut meter),
         Outcome::Completed(false)
     ));
 
     assert!(matches!(
-        quire_exact::plan_equality(&retained, &foreign),
+        filament_exact::plan_equality(&retained, &foreign),
         Err(Refusal::ForeignReference { required, supplied })
             if required == widget_universe && supplied == rock_universe
     ));
@@ -619,7 +621,7 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
         CollectionType::new(CollectionKind::Set, ValueType::Reference(widget_type), None);
     let mut meter = Meter::new(LIMITS);
     assert!(matches!(
-        quire_exact::form_collection(&collection_type, vec![retained, foreign], &mut meter),
+        filament_exact::form_collection(&collection_type, vec![retained, foreign], &mut meter),
         Ok(Outcome::Refused(Refusal::ForeignReference { required, supplied }))
             if required == widget_universe && supplied == rock_universe
     ));
@@ -636,7 +638,7 @@ fn admitted_membership_foreign_reference_names_retained_member_first() {
     let candidate = reference(candidate_universe.clone(), widget_type);
     let mut charged = Meter::new(LIMITS);
     assert_eq!(
-        quire_exact::member_equal(&candidate, &retained, &mut charged),
+        filament_exact::member_equal(&candidate, &retained, &mut charged),
         Outcome::Refused(Refusal::ForeignReference {
             required: retained_universe,
             supplied: candidate_universe,

@@ -3,6 +3,16 @@
 
 mod support;
 
+use filament_exact::{
+    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
+};
+use filament_semantic_value::{
+    checking::CheckingLimits,
+    location::{ExpressionLocation, ExpressionOwner},
+    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
+    unit::{NominalUnitForm, Unit},
+};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_foundation::SourceIdentity;
 use qsl_semantics::{
@@ -12,16 +22,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input, SelectedModels},
     },
 };
-use quire_exact::{
-    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
-};
-use quire_semantic_value::{
-    checking::CheckingLimits,
-    location::{ExpressionLocation, ExpressionOwner},
-    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
-    unit::{NominalUnitForm, Unit},
-};
-use quire_specification::{vectors_of, TestCase};
 use serde_json::{json, Value};
 
 const LT: &str =
@@ -57,7 +57,7 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
     } else {
         ""
     };
-    let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
+    let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
     let parsed = qsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",

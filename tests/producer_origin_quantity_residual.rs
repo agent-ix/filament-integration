@@ -7,15 +7,13 @@ mod support;
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use ix_trace_rs::trace;
-use qsl_foundation::node_wire::node_key_from_json;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm};
-use quire_exact::{
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm};
+use filament_exact::{
     ChargePoint, CheckedInvariantCause, Decimal, DecimalType, IllTyped, IllTypedCause, Integer,
     IntegerInterval, LimitKind, Meter, NodeKey, Outcome, Quantity, Rational, RationalDomain,
     Refusal, RoundingMode, ScalarLimits, UnitId, Value as ExactValue, ValueType,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     declaration::{
         admits_equality_conversion, operand_value, EqualityOperand, EqualityOperator,
         TypeEnvironment,
@@ -28,11 +26,13 @@ use quire_semantic_value::{
     stop::Stop,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
+use ix_trace_rs::trace;
+use qsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value;
 
 const SOURCE_PATH: &str = "program.native";
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
-    profile v = \"quire.value.complete/v1\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
     dimension Length;\n\
     unit m : Length = rational(1, 1);\n\
     unit cm : Length = rational(1, 100) * m;\n\

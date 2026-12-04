@@ -10,10 +10,10 @@ mod oracle_observation;
 #[path = "support/tc187_p9_source.rs"]
 mod source;
 
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_eval::FamilyOutcome;
+use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, Outcome, Rational, Value};
 use ix_trace_rs::trace;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use quire_eval::FamilyOutcome;
-use quire_exact::{ChargePoint, Incomplete, Integer, LimitKind, Outcome, Rational, Value};
 
 #[trace(
     "TC-106",
@@ -107,7 +107,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         if *name == "dimensionless" {
             assert_eq!(
                 compound.dimension(),
-                &quire_semantic_value::unit::Dimension::dimensionless()
+                &filament_semantic_value::unit::Dimension::dimensionless()
             );
             assert!(compound.terms().next().is_none());
         }

@@ -4,15 +4,15 @@
 #[path = "support/tc187_p8_source.rs"]
 mod source;
 
+use filament_contract_ir::{CheckedNodeOwner, CheckedTerm, LiteralKind};
+use filament_exact::ValueType;
+use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
 use qsl_semantics::check::PackageDeclarations;
 use qsl_semantics::model::{
     accounting::ModelNormalizationLimits,
     intake::{admit_unit, package_input, SelectedModels},
 };
-use quire_contract_ir::{CheckedNodeOwner, CheckedTerm, LiteralKind};
-use quire_exact::ValueType;
-use quire_semantic_value::checking::CheckingLimits;
 use serde_json::{json, Value};
 
 fn u33() {
@@ -101,9 +101,9 @@ fn document() -> Vec<u8> {
         "source": {"identity": "ix://agent-ix/namespace-clock/design", "version": "1.0.0", "dialect": "spec-bundle"},
         "package": {"identity": MODEL, "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
         "occurrences": [], "extensions": [], "populations": [],
-        "constructs": [{"kind": {"module": MODEL, "name": "timer"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "quire.meaning.model.object-type/v1"}}],
+        "constructs": [{"kind": {"module": MODEL, "name": "timer"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}}],
         "types": [{"identity": TIMER, "displayName": "Timer", "kind": {"module": MODEL, "name": "timer"}, "roles": [], "origin": origin(), "constraints": [], "extensions": [], "unknownPolicy": "reject", "supertypes": [], "fields": [], "relationships": [],
-            "operations": [{"identity": operation, "name": "delay", "params": [{"identity": parameter, "name": "elapsed", "typeRef": "ix://quire/unit/ms", "presence": "required", "nullable": false, "defaultKind": "none", "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "origin": origin()}], "pre": [], "post": [], "frame": {"modifies": [], "creates": [], "deletes": []}, "origin": origin()}]
+            "operations": [{"identity": operation, "name": "delay", "params": [{"identity": parameter, "name": "elapsed", "typeRef": "ix://filament/unit/ms", "presence": "required", "nullable": false, "defaultKind": "none", "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "origin": origin()}], "pre": [], "post": [], "frame": {"modifies": [], "creates": [], "deletes": []}, "origin": origin()}]
         }]
     })).expect("original native domain document")
 }
@@ -114,7 +114,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     u33();
     let document = document();
     let text = format!(
-        "{}profile m = \"quire.model.complete/v1\";\nmodel Clock = \"{MODEL}\";\n{}\
+        "{}profile m = \"filament.model.complete/v1\";\nmodel Clock = \"{MODEL}\";\n{}\
          function retain using v(d: Quantity<ms>): Quantity<ms> pure {{ d }}\n\
          pre Delay using m on Clock::Timer::delay {{ elapsed = elapsed }}",
         source::HEADER,
@@ -191,7 +191,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     else {
         panic!("state clause application");
     };
-    assert_eq!(operation.identity(), Some("quire.op.state.clause"));
+    assert_eq!(operation.identity(), Some("filament.op.state.clause"));
     let [CheckedTerm::Aggregate {
         members: parameters,
     }, CheckedTerm::Reference { target: anchor }, _] = arguments.as_slice()

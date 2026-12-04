@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact observed whole-call envelope comparison shared by function cohorts.
-use quire_eval::{Evaluation, FamilyOutcome};
-use quire_exact::{Outcome, Value};
+use filament_eval::{Evaluation, FamilyOutcome};
+use filament_exact::{Outcome, Value};
 
 /// Compare every public evaluation field while retaining the measured value variants.
 pub fn same_envelope(expected: &Evaluation, actual: &Evaluation) {

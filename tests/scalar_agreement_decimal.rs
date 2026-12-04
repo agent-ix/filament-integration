@@ -4,6 +4,14 @@
 //! FSpec owns the vector identities. The assertions below execute each
 //! vector; they do not derive expected behavior by parsing its prose.
 
+use filament_eval::{CallFailure, FamilyOutcome};
+use filament_exact::{
+    evaluate_decimal, order_numbers, planned_equality, ChargePoint, Decimal, DecimalOperation,
+    DecimalResult, DecimalType, IllTypedCause, Integer, LimitKind, Meter, OrderedOperands,
+    OrderingOperator, Outcome, Rational, Refusal, RoundingMode, ScalarLimits, Undefined, Value,
+};
+use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use qsl_package::CheckedPackage;
@@ -11,14 +19,6 @@ use qsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
-use quire_eval::{CallFailure, FamilyOutcome};
-use quire_exact::{
-    evaluate_decimal, order_numbers, planned_equality, ChargePoint, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, IllTypedCause, Integer, LimitKind, Meter, OrderedOperands,
-    OrderingOperator, Outcome, Rational, Refusal, RoundingMode, ScalarLimits, Undefined, Value,
-};
-use quire_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
-use quire_specification::{vectors_of, TestCase};
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -98,7 +98,7 @@ fn qsl_binary(
 ) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {left_type}, b: {right_type}): {result_type} pure {{ a {operator} b }}\n"
     );
     let parsed = qsl_cst::parse(
@@ -149,7 +149,7 @@ fn qsl_convert(
 ) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {input_type}): {result_type} pure {{ convert<{result_type}>(a) }}\n"
     );
     let parsed = qsl_cst::parse(
@@ -204,11 +204,11 @@ fn qsl_decimal_literal_with_denial(
     body: &str,
     result_type: &str,
     limits: ScalarLimits,
-    denial: Option<quire_exact::InjectedDenial>,
+    denial: Option<filament_exact::InjectedDenial>,
 ) -> Result<(Outcome<Value>, Vec<ValueLoss>, Meter), Vec<CheckRefusal>> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function f using v(): {result_type} pure {{ {body} }}\n"
     );
     let parsed = qsl_cst::parse(
@@ -684,7 +684,7 @@ fn d09() {
         true,
     );
 
-    let mut meter = Meter::new(exact_limits).with_injected_denial(quire_exact::InjectedDenial {
+    let mut meter = Meter::new(exact_limits).with_injected_denial(filament_exact::InjectedDenial {
         point: ChargePoint::DecimalResultRetain,
         occurrence: std::num::NonZeroU64::new(1).unwrap(),
     });
@@ -705,7 +705,7 @@ fn d09() {
         &ty,
         exact_limits,
     );
-    let injection = quire_exact::InjectedDenial {
+    let injection = filament_exact::InjectedDenial {
         point: ChargePoint::DecimalResultRetain,
         occurrence: std::num::NonZeroU64::new(1).unwrap(),
     };
@@ -760,7 +760,7 @@ fn d10() {
 fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          type T = Decimal[{lo},{hi};{first},{last};exact];\n\
          function f using v(a: T): T pure {{ a }}\n"
     );
@@ -819,7 +819,7 @@ fn qsl_membership(type_spelling: &str, value: Decimal) -> bool {
 fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLimits) -> bool {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {type_spelling}): {type_spelling} pure {{ a }}\n"
     );
     let parsed = qsl_cst::parse(
@@ -1422,7 +1422,7 @@ fn d24() {
 fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          type P = Decimal[0,1000;2,2;exact];\n\
          type R = Decimal[0,1000;1,1;exact];\n\
          function f using v(p: P, r: R): {result} pure {{ {body} }}\n"
@@ -1671,7 +1671,7 @@ fn d03_exact_fsl_agreement() {
 
 fn d29() {
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
-        profile v = \"quire.value.complete/v1\";\n";
+        profile v = \"filament.value.complete/v1\";\n";
     let cases = [
         (
             "Decimal[0,10;0,0]",

@@ -3,18 +3,18 @@
 
 use std::collections::BTreeMap;
 
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::PackageDeclarations;
-use qsl_semantics::model::intake::SelectedModels;
-use quire_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
-use quire_contract_ir::{
+use filament_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_exact::{Meter, NodeKey, ScalarLimits};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_semantic_value::unit::UnitGraph;
-use quire_specification::{vectors_of, TestCase};
+use filament_exact::{Meter, NodeKey, ScalarLimits};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::unit::UnitGraph;
+use filament_specification::{vectors_of, TestCase};
+use qsl_package::CheckedPackage;
+use qsl_semantics::check::PackageDeclarations;
+use qsl_semantics::model::intake::SelectedModels;
 
 const UNITS: &str = "dimension Distance; unit m : Distance = rational(1, 1); unit cm : Distance = rational(1, 100) * m; dimension Duration; unit s : Duration = rational(1, 1);";
 
@@ -137,7 +137,7 @@ pub fn evaluate(
     name: &str,
     equality_child: bool,
     limits: ScalarLimits,
-) -> (quire_eval::Evaluation, Meter) {
+) -> (filament_eval::Evaluation, Meter) {
     evaluate_denied(original, name, equality_child, limits, None)
 }
 
@@ -147,8 +147,8 @@ pub fn evaluate_denied(
     name: &str,
     equality_child: bool,
     limits: ScalarLimits,
-    denial: Option<quire_exact::InjectedDenial>,
-) -> (quire_eval::Evaluation, Meter) {
+    denial: Option<filament_exact::InjectedDenial>,
+) -> (filament_eval::Evaluation, Meter) {
     let graph = original.package.graph();
     let function = graph
         .function_by_identity(
@@ -179,7 +179,7 @@ pub fn evaluate_denied(
     (evaluation, meter)
 }
 
-fn denied_meter(limits: ScalarLimits, denial: Option<quire_exact::InjectedDenial>) -> Meter {
+fn denied_meter(limits: ScalarLimits, denial: Option<filament_exact::InjectedDenial>) -> Meter {
     let meter = Meter::new(limits);
     match denial {
         Some(denial) => meter.with_injected_denial(denial),
@@ -211,7 +211,7 @@ pub fn generation(
 pub fn generation_denied(
     original: &Original,
     cases: &[(&str, bool, ScalarLimits)],
-    denial: quire_exact::InjectedDenial,
+    denial: filament_exact::InjectedDenial,
 ) -> usize {
     generation_core(original, cases, &[], &[], Some(denial))
 }
@@ -221,9 +221,9 @@ fn generation_core(
     cases: &[(&str, bool, ScalarLimits)],
     integer_bound_refusals: &[&str],
     compound_result_refusals: &[&str],
-    denial: Option<quire_exact::InjectedDenial>,
+    denial: Option<filament_exact::InjectedDenial>,
 ) -> usize {
-    use quire_contract_codegen::{ClaimDisposition, ExactScalarRefusal, OperationProvenance};
+    use filament_contract_codegen::{ClaimDisposition, ExactScalarRefusal, OperationProvenance};
     let emission = qsl_package::emit_checked(
         &original.package,
         qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
@@ -231,7 +231,7 @@ fn generation_core(
     .expect("original quantity source emits");
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let package = match CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -302,16 +302,16 @@ fn generation_core(
     let mut driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Meter,Outcome,Quantity,Value,ScalarLimits}};
-use quire_semantic_value::quantity::UnitTable;
+use filament_exact::{{Meter,Outcome,Quantity,Value,ScalarLimits}};
+use filament_semantic_value::quantity::UnitTable;
 fn lift<T>(outcome: Outcome<T>,value:impl FnOnce(T)->Value)->Outcome<Value> {{ match outcome {{ Outcome::Completed(v)=>Outcome::Completed(value(v)),Outcome::Undefined(v)=>Outcome::Undefined(v),Outcome::Refused(v)=>Outcome::Refused(v),Outcome::Incomplete(v)=>Outcome::Incomplete(v) }} }}
-fn carried_observation(outcome: Outcome<(quire_semantic_value::quantity::Conversion, quire_exact::CarriedQuantityType)>,unit:quire_exact::UnitId)->(Outcome<Value>,Vec<quire_semantic_value::loss::ValueLoss>) {{
-    use quire_semantic_value::{{loss::ValueLoss,quantity::ConvertedValue}};
+fn carried_observation(outcome: Outcome<(filament_semantic_value::quantity::Conversion, filament_exact::CarriedQuantityType)>,unit:filament_exact::UnitId)->(Outcome<Value>,Vec<filament_semantic_value::loss::ValueLoss>) {{
+    use filament_semantic_value::{{loss::ValueLoss,quantity::ConvertedValue}};
     match outcome {{
         Outcome::Completed((conversion,_))=>match conversion.value() {{
             ConvertedValue::Exact(exact)=>(Outcome::Completed(Value::Quantity(Quantity::new(exact.clone(),unit))),Vec::new()),
             ConvertedValue::Decimal(result)=>(Outcome::Completed(Value::Quantity(Quantity::new(result.value().normalized().to_rational(),unit))),result.loss().cloned().map(ValueLoss::Decimal).into_iter().collect()),
-            ConvertedValue::Integer{{value,loss}}=>(Outcome::Completed(Value::Quantity(Quantity::new(quire_exact::Rational::from_integer(value.value().clone()),unit))),loss.clone().map(ValueLoss::Decimal).into_iter().collect()),
+            ConvertedValue::Integer{{value,loss}}=>(Outcome::Completed(Value::Quantity(Quantity::new(filament_exact::Rational::from_integer(value.value().clone()),unit))),loss.clone().map(ValueLoss::Decimal).into_iter().collect()),
         }},
         Outcome::Undefined(v)=>(Outcome::Undefined(v),Vec::new()),
         Outcome::Refused(v)=>(Outcome::Refused(v),Vec::new()),
@@ -344,7 +344,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             assert!(
                 matches!(&claim.result, ClaimDisposition::Refused {
                 refusal: ExactScalarRefusal::ResultTypeMismatch {
-                    expected: quire_contract_codegen::ScalarForm::Unit, found,
+                    expected: filament_contract_codegen::ScalarForm::Unit, found,
                 }
             } if found.as_deref()==Some("compound_unit")),
                 "{name}: {:?}",
@@ -375,16 +375,16 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             .expect("derived original item");
         let carried = matches!(
             item.operation,
-            quire_contract_codegen::ExactScalarOperation::CarriedQuantityConversion { .. }
+            filament_contract_codegen::ExactScalarOperation::CarriedQuantityConversion { .. }
         );
         let conversion = carried
             || matches!(
                 item.operation,
-                quire_contract_codegen::ExactScalarOperation::QuantityConversion
+                filament_contract_codegen::ExactScalarOperation::QuantityConversion
             );
         let comparison = matches!(
             item.operation,
-            quire_contract_codegen::ExactScalarOperation::QuantityComparison { .. }
+            filament_contract_codegen::ExactScalarOperation::QuantityComparison { .. }
         );
         assert_eq!(operands.len(), if conversion { 1 } else { 2 });
         let mut arguments = Vec::new();
@@ -403,7 +403,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             )
             .expect("authentic literal operand");
             assert!(input.losses.is_empty());
-            let quire_eval::FamilyOutcome::Evaluated(quire_exact::Outcome::Completed(value)) =
+            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) =
                 input.outcome
             else {
                 panic!("closed operand completes");
@@ -436,9 +436,9 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                             &mut leaf_meter,
                         )
                         .expect("authentic leaf operand");
-                        let quire_eval::FamilyOutcome::Evaluated(quire_exact::Outcome::Completed(
-                            value,
-                        )) = leaf.outcome
+                        let filament_eval::FamilyOutcome::Evaluated(
+                            filament_exact::Outcome::Completed(value),
+                        ) = leaf.outcome
                         else {
                             panic!("leaf operand completes");
                         };
@@ -465,7 +465,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                 continue;
             }
             match value {
-                quire_exact::Value::Quantity(quantity) => {
+                filament_exact::Value::Quantity(quantity) => {
                     if let Some(key) = quantity.unit().declared_key() {
                         // The emitted declared quantity type must join the original FSL key.
                         assert!(package
@@ -473,21 +473,21 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                             .nodes
                             .iter()
                             .any(|node| same_key(&node.node_id, key)));
-                        driver.push_str(&format!("let input{index}=Quantity::new({},quire_exact::UnitId::declared({})); let arg{index}=table.resolve(&input{index}).expect(\"original operand unit\");\n",native_rational(quantity.magnitude()),native_key(key)));
+                        driver.push_str(&format!("let input{index}=Quantity::new({},filament_exact::UnitId::declared({})); let arg{index}=table.resolve(&input{index}).expect(\"original operand unit\");\n",native_rational(quantity.magnitude()),native_key(key)));
                     } else {
                         panic!("computed operands are replayed, not transported");
                     }
                     arguments.push(format!("arg{index}"));
                 }
-                quire_exact::Value::Integer(integer) => {
-                    driver.push_str(&format!("let arg{index}:quire_exact::Integer={:?}.parse().expect(\"original exponent\");\n",integer.to_string()));
+                filament_exact::Value::Integer(integer) => {
+                    driver.push_str(&format!("let arg{index}:filament_exact::Integer={:?}.parse().expect(\"original exponent\");\n",integer.to_string()));
                     arguments.push(format!("&arg{index}"));
                 }
                 other => panic!("original quantity operand: {other:?}"),
             }
         }
         let (evaluation, meter) = evaluate_denied(&authority, name, *child, *limits, denial);
-        let quire_eval::FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
+        let filament_eval::FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
             panic!("original quantity operation family");
         };
         let losses = evaluation
@@ -500,37 +500,37 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         ));
         if conversion {
             let unit_id = match operation.value_type() {
-                quire_exact::ValueType::Quantity(unit_id) => unit_id,
-                quire_exact::ValueType::CarriedQuantity(target) => target.unit(),
+                filament_exact::ValueType::Quantity(unit_id) => unit_id,
+                filament_exact::ValueType::CarriedQuantity(target) => target.unit(),
                 other => panic!("conversion result type: {other:?}"),
             };
             let key = unit_id
                 .declared_key()
                 .expect("exact declared conversion target");
-            driver.push_str(&format!("let target=quire_semantic_value::quantity::IdentifiedUnit::new(table.get(quire_exact::UnitId::declared({})).expect(\"original target\").clone()).expect(\"admitted target identity\");\n",native_key(key)));
+            driver.push_str(&format!("let target=filament_semantic_value::quantity::IdentifiedUnit::new(table.get(filament_exact::UnitId::declared({})).expect(\"original target\").clone()).expect(\"admitted target identity\");\n",native_key(key)));
             arguments.push("&target".to_owned());
         }
         let native_denial = denial.map_or_else(String::new, |denial| {
             format!(
-                ".with_injected_denial(quire_exact::InjectedDenial{{point:quire_exact::ChargePoint::{:?},occurrence:std::num::NonZeroU64::new({}).expect(\"occurrence\")}})",
+                ".with_injected_denial(filament_exact::InjectedDenial{{point:filament_exact::ChargePoint::{:?},occurrence:std::num::NonZeroU64::new({}).expect(\"occurrence\")}})",
                 denial.point, denial.occurrence
             )
         });
-        driver.push_str(&format!("let mut meter=Meter::new({limits:?}){native_denial}; let mut scope=quire_semantic_value::quantity::UnitScope::new(&table);\nlet (actual,losses):(Outcome<Value>,Vec<quire_semantic_value::loss::ValueLoss>)='case: {{\n{preparation}"));
+        driver.push_str(&format!("let mut meter=Meter::new({limits:?}){native_denial}; let mut scope=filament_semantic_value::quantity::UnitScope::new(&table);\nlet (actual,losses):(Outcome<Value>,Vec<filament_semantic_value::loss::ValueLoss>)='case: {{\n{preparation}"));
         if comparison {
-            driver.push_str(&format!("let actual=quire_exact_scalar_oracles::{}({},&mut meter).expect(\"generated comparison\"); (lift(actual,Value::Boolean),Vec::new())\n",generated.symbol,arguments.join(",")));
+            driver.push_str(&format!("let actual=filament_exact_scalar_oracles::{}({},&mut meter).expect(\"generated comparison\"); (lift(actual,Value::Boolean),Vec::new())\n",generated.symbol,arguments.join(",")));
         } else if carried {
-            driver.push_str(&format!("let actual=quire_exact_scalar_oracles::{}({},&mut meter).expect(\"generated carried conversion\"); carried_observation(actual,target.id())\n",generated.symbol,arguments.join(",")));
+            driver.push_str(&format!("let actual=filament_exact_scalar_oracles::{}({},&mut meter).expect(\"generated carried conversion\"); carried_observation(actual,target.id())\n",generated.symbol,arguments.join(",")));
         } else if conversion {
-            driver.push_str(&format!("let actual=quire_exact_scalar_oracles::{}({},&mut meter).expect(\"generated conversion\"); (lift(actual,Value::Quantity),Vec::new())\n",generated.symbol,arguments.join(",")));
+            driver.push_str(&format!("let actual=filament_exact_scalar_oracles::{}({},&mut meter).expect(\"generated conversion\"); (lift(actual,Value::Quantity),Vec::new())\n",generated.symbol,arguments.join(",")));
         } else {
-            driver.push_str(&format!("let (actual,identified)=quire_exact_scalar_oracles::{}({},&mut meter).expect(\"generated arithmetic\"); if let Outcome::Completed(ref quantity)=actual {{ assert_eq!(quantity.unit(),&identified.id()); }} (lift(actual,Value::Quantity),Vec::new())\n",generated.symbol,arguments.join(",")));
+            driver.push_str(&format!("let (actual,identified)=filament_exact_scalar_oracles::{}({},&mut meter).expect(\"generated arithmetic\"); if let Outcome::Completed(ref quantity)=actual {{ assert_eq!(quantity.unit(),&identified.id()); }} (lift(actual,Value::Quantity),Vec::new())\n",generated.symbol,arguments.join(",")));
         }
         driver.push_str("};\n");
         driver.push_str("println!(\"IT019_OBSERVATION {}\",oracle_observation::snapshot(&actual,&losses,&meter)); }\n");
         // Each observation is its own function so a long case list never shares one stack frame.
         let number = expected.len();
-        functions.push_str(&format!("#[allow(unused_variables)]\nfn case_{number}(graph:&quire_semantic_value::unit::UnitGraph,table:&UnitTable){{\n{driver}}}\n"));
+        functions.push_str(&format!("#[allow(unused_variables)]\nfn case_{number}(graph:&filament_semantic_value::unit::UnitGraph,table:&UnitTable){{\n{driver}}}\n"));
         calls.push_str(&format!("case_{number}(&graph,&table);\n"));
         driver.clear();
     }
@@ -552,17 +552,17 @@ fn native_key(key: &NodeKey) -> String {
         .path()
         .iter()
         .map(|segment| match segment {
-            quire_exact::PathSegment::Text(text) => {
-                format!("quire_exact::PathSegment::Text({text:?}.to_owned())")
+            filament_exact::PathSegment::Text(text) => {
+                format!("filament_exact::PathSegment::Text({text:?}.to_owned())")
             }
-            quire_exact::PathSegment::Node(node) => {
-                format!("quire_exact::PathSegment::Node({})", native_key(node))
+            filament_exact::PathSegment::Node(node) => {
+                format!("filament_exact::PathSegment::Node({})", native_key(node))
             }
         })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "quire_exact::NodeKey::new({:?},vec![{segments}],{}).expect(\"transported admitted key\")",
+        "filament_exact::NodeKey::new({:?},vec![{segments}],{}).expect(\"transported admitted key\")",
         key.package(),
         key.ordinal()
     )
@@ -570,9 +570,9 @@ fn native_key(key: &NodeKey) -> String {
 
 /// Re-admit genuine producer-owned nominal metadata with the owner's public constructors.
 fn native_units(original: &Original) -> String {
-    use quire_semantic_value::unit::NominalUnitForm;
-    let mut driver = String::from("{ use quire_semantic_value::unit::{NominalDeclaration,DimensionNode,UnitNode,UnitGraph}; let mut dimensions=std::collections::BTreeMap::new(); let mut units=std::collections::BTreeMap::new();");
-    let table = quire_semantic_value::quantity::UnitTable::declared(&original.units);
+    use filament_semantic_value::unit::NominalUnitForm;
+    let mut driver = String::from("{ use filament_semantic_value::unit::{NominalDeclaration,DimensionNode,UnitNode,UnitGraph}; let mut dimensions=std::collections::BTreeMap::new(); let mut units=std::collections::BTreeMap::new();");
+    let table = filament_semantic_value::quantity::UnitTable::declared(&original.units);
     for node in original
         .keys
         .values()
@@ -625,9 +625,9 @@ fn native_units(original: &Original) -> String {
     driver
 }
 
-fn same_key(id: &quire_contract_ir::CheckedNodeId, key: &NodeKey) -> bool {
-    use quire_contract_ir::CheckedNodePathSegment;
-    use quire_exact::PathSegment;
+fn same_key(id: &filament_contract_ir::CheckedNodeId, key: &NodeKey) -> bool {
+    use filament_contract_ir::CheckedNodePathSegment;
+    use filament_exact::PathSegment;
     let path = key.path();
     id.package.as_ref() == key.package()
         && id.ordinal == key.ordinal()
@@ -649,7 +649,7 @@ fn same_key(id: &quire_contract_ir::CheckedNodeId, key: &NodeKey) -> bool {
 
 /// Check the independently required small root-unit operation schedule.
 pub fn assert_ledger(meter: &Meter, read_bits: &[u64], retained: bool) {
-    use quire_exact::ChargePoint;
+    use filament_exact::ChargePoint;
     let charge = |point, integer_bits, value_occurrences| {
         self::charge(point, integer_bits, None, None, value_occurrences)
     };
@@ -683,24 +683,24 @@ pub fn assert_ledger(meter: &Meter, read_bits: &[u64], retained: bool) {
     );
 }
 
-fn native_rational(value: &quire_exact::Rational) -> String {
-    format!("quire_exact::Rational::new({:?}.parse().expect(\"original numerator\"),{:?}.parse().expect(\"original denominator\")).expect(\"original rational\")",value.numerator().to_string(),value.denominator().to_string())
+fn native_rational(value: &filament_exact::Rational) -> String {
+    format!("filament_exact::Rational::new({:?}.parse().expect(\"original numerator\"),{:?}.parse().expect(\"original denominator\")).expect(\"original rational\")",value.numerator().to_string(),value.denominator().to_string())
 }
 
 /// Compare complete owner charge records without projecting away any amount.
-pub fn assert_charges(meter: &Meter, expected: &[quire_exact::AdmittedCharge]) {
+pub fn assert_charges(meter: &Meter, expected: &[filament_exact::AdmittedCharge]) {
     assert_eq!(meter.admitted_charges(), expected);
 }
 
 /// Construct a complete independent event expectation for the quantity ledger.
 pub fn charge(
-    point: quire_exact::ChargePoint,
+    point: filament_exact::ChargePoint,
     bits: Option<u64>,
     digits: Option<u64>,
     edges: Option<u64>,
     occurrences: Option<u64>,
-) -> quire_exact::AdmittedCharge {
-    quire_exact::AdmittedCharge {
+) -> filament_exact::AdmittedCharge {
+    filament_exact::AdmittedCharge {
         point,
         integer_bits: bits,
         decimal_digits: digits,
@@ -713,8 +713,8 @@ pub fn charge(
     }
 }
 /// Check ordered records and all ten counters against independently selected totals.
-pub fn accounting(meter: &Meter, events: &[quire_exact::AdmittedCharge], totals: [u64; 6]) {
-    use quire_exact::LimitKind;
+pub fn accounting(meter: &Meter, events: &[filament_exact::AdmittedCharge], totals: [u64; 6]) {
+    use filament_exact::LimitKind;
     assert_charges(meter, events);
     for kind in LimitKind::ALL {
         let expected = match kind {
@@ -735,7 +735,7 @@ pub fn accounting(meter: &Meter, events: &[quire_exact::AdmittedCharge], totals:
 
 /// Original source text shared by admitted and statically refused operation controls.
 pub fn source_text(extra: &str, functions: &str) -> String {
-    let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n{UNITS}\n{extra}\n{functions}");
+    let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{UNITS}\n{extra}\n{functions}");
     source
 }
 
@@ -763,12 +763,12 @@ fn prepare_operand(
     package: &CheckedPackageV2,
     ir: &CheckedNodeId,
     node: qsl_semantics::check::CheckedNode<'_>,
-    leaf: &dyn Fn(qsl_semantics::check::CheckedNode<'_>) -> quire_exact::Value,
+    leaf: &dyn Fn(qsl_semantics::check::CheckedNode<'_>) -> filament_exact::Value,
     symbol: &dyn Fn(&CheckedNodeId) -> String,
     out: &mut String,
     count: &mut usize,
 ) -> String {
-    use quire_checked::node::NodeKind;
+    use filament_checked::node::NodeKind;
     *count += 1;
     let id = *count;
     let children = node.children();
@@ -777,7 +777,7 @@ fn prepare_operand(
         NodeKind::QuantityPower(_, _) | NodeKind::Quantity(..)
     );
     if !computed {
-        let quire_exact::Value::Quantity(quantity) = leaf(node) else {
+        let filament_exact::Value::Quantity(quantity) = leaf(node) else {
             panic!("prepared leaf is a quantity literal");
         };
         let key = quantity
@@ -785,7 +785,7 @@ fn prepare_operand(
             .declared_key()
             .expect("prepared leaf uses a declared unit");
         out.push_str(&format!(
-            "let q{id}=Quantity::new({},quire_exact::UnitId::declared({}));\n",
+            "let q{id}=Quantity::new({},filament_exact::UnitId::declared({}));\n",
             native_rational(quantity.magnitude()),
             native_key(key)
         ));
@@ -811,15 +811,15 @@ fn prepare_operand(
     let call = match node.kind() {
         NodeKind::QuantityPower(_, _) => {
             let base = operand(0, out, count);
-            let quire_exact::Value::Integer(exponent) = leaf(children[1]) else {
+            let filament_exact::Value::Integer(exponent) = leaf(children[1]) else {
                 panic!("power exponent is an Integer");
             };
             out.push_str(&format!(
-                "let exp{id}:quire_exact::Integer={:?}.parse().expect(\"original exponent\");\n",
+                "let exp{id}:filament_exact::Integer={:?}.parse().expect(\"original exponent\");\n",
                 exponent.to_string()
             ));
             format!(
-                "quire_exact_scalar_oracles::{}(scope.resolve(&{base}).expect(\"prepared base\"),&exp{id},&mut meter)",
+                "filament_exact_scalar_oracles::{}(scope.resolve(&{base}).expect(\"prepared base\"),&exp{id},&mut meter)",
                 symbol(ir)
             )
         }
@@ -827,7 +827,7 @@ fn prepare_operand(
             let left = operand(0, out, count);
             let right = operand(1, out, count);
             format!(
-                "quire_exact_scalar_oracles::{}(scope.resolve(&{left}).expect(\"prepared left\"),scope.resolve(&{right}).expect(\"prepared right\"),&mut meter)",
+                "filament_exact_scalar_oracles::{}(scope.resolve(&{left}).expect(\"prepared left\"),scope.resolve(&{right}).expect(\"prepared right\"),&mut meter)",
                 symbol(ir)
             )
         }

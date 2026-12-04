@@ -12,19 +12,19 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
-use ix_trace_rs::trace;
-use qsl_package::emit_checked;
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
     ExactScalarOperation, OperationProvenance,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
-use quire_semantic_value::loss::ValueLoss;
+use filament_eval::FamilyOutcome;
+use filament_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
+use filament_semantic_value::loss::ValueLoss;
+use ix_trace_rs::trace;
+use qsl_package::emit_checked;
 
 #[derive(Clone, Copy)]
 enum Width {
@@ -109,7 +109,7 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
     let mut arithmetic = Vec::new();
     let mut conversions = Vec::new();
     let mut source = String::from(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n",
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
     );
     for width in [Width::Single, Width::Double] {
         for mode in RoundingMode::ALL {
@@ -161,7 +161,7 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
     .expect("original IEEE source emits");
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -195,9 +195,9 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
     let mut calls = String::new();
     let header = r#"
 mod oracle_observation;
-use quire_exact::{IeeeValue,Meter,Outcome,ScalarLimits,Value};
-use quire_semantic_value::loss::ValueLoss;
-fn observation(outcome: Outcome<quire_exact::IeeeResult>)->(Outcome<Value>,Vec<ValueLoss>) {
+use filament_exact::{IeeeValue,Meter,Outcome,ScalarLimits,Value};
+use filament_semantic_value::loss::ValueLoss;
+fn observation(outcome: Outcome<filament_exact::IeeeResult>)->(Outcome<Value>,Vec<ValueLoss>) {
     match outcome {
         Outcome::Completed(result)=>{ let flags=result.flags(); let losses=if flags.is_empty() { Vec::new() } else { vec![ValueLoss::IeeeFlags(flags)] }; (Outcome::Completed(Value::Float(result.value())),losses) }
         Outcome::Undefined(v)=>(Outcome::Undefined(v),Vec::new()),
@@ -257,7 +257,7 @@ fn observe() {
             r#"
 fn case_{number}() {{
 let mut meter=Meter::new({:?});
-let actual=quire_exact_scalar_oracles::{symbol}({arguments}, &mut meter).expect("IEEE operand admission");
+let actual=filament_exact_scalar_oracles::{symbol}({arguments}, &mut meter).expect("IEEE operand admission");
 let (actual,losses)=observation(actual);
 println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter));
 }}

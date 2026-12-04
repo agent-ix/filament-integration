@@ -2,20 +2,18 @@
 //! RT construction controls using identities from a live FSL producer and strict IR reader.
 //! The controlled executable parts exercise construction, not temporal producer/executor qualification.
 
-use ix_trace_rs::{string_edge, trace};
-use qsv_failing_allocator::{arm, disarm, FailingAllocator};
-use quire_contract_runtime::exact::CheckCause;
-use quire_contract_runtime::monitor::{
+use filament_contract_runtime::exact::CheckCause;
+use filament_contract_runtime::monitor::{
     build, Buffer, BuildPlan, Entries, Expression, ExpressionId, Function, FunctionId, Layout,
     LocalId, MonitorFailureCode, Operation, Program, ProgramParts, ProgramRefusalCode, StepBudget,
     StepResource, TypeBinding,
 };
-use quire_exact::{
+use filament_exact::{
     CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth, Integer,
     IntegerInterval, MemberId, MemberOwner, NodeKey, OrderingOperator, Presence, Rational,
     ScalarLimits, TextProfile, TextType, UnionMember, Value, ValueType,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     declaration::{
         CompositeDeclaration, CompositeShape, EnvironmentFailure, EqualityOperand,
         EqualityOperator, FieldDeclaration, StorageRequest, StorageUnit, TypeCheckError,
@@ -25,12 +23,14 @@ use quire_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
+use ix_trace_rs::{string_edge, trace};
+use qsv_failing_allocator::{arm, disarm, FailingAllocator};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[global_allocator]
 static ALLOCATOR: FailingAllocator = FailingAllocator;
 
-fn admitted_key(id: &quire_contract_ir::CheckedNodeId) -> NodeKey {
+fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
     let structural = admitted()
         .structural_key(id)
         .expect("node ID belongs to the admitted package");
@@ -39,13 +39,13 @@ fn admitted_key(id: &quire_contract_ir::CheckedNodeId) -> NodeKey {
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
-    let id: quire_contract_ir::CheckedNodeId =
+    let id: filament_contract_ir::CheckedNodeId =
         serde_json::from_value(value.clone()).expect("admitted node ID decodes");
     admitted_key(&id)
 }
 
-fn admitted() -> &'static quire_contract_ir::CheckedPackageV2 {
-    static PACKAGE: std::sync::OnceLock<quire_contract_ir::CheckedPackageV2> =
+fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
+    static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
         let emitted = qsl_replay::compile_package(
@@ -66,19 +66,19 @@ fn admitted() -> &'static quire_contract_ir::CheckedPackageV2 {
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
         let wire: serde_json::Value =
             serde_json::from_slice(emitted.bytes()).expect("FSL emits checked-package JSON");
-        let mut evidence = quire_contract_ir::CheckedPackageEvidence::new();
+        let mut evidence = filament_contract_ir::CheckedPackageEvidence::new();
         for feature in wire["lock"]["required_features"]
             .as_array()
             .expect("producer lock feature list")
         {
             evidence.support_feature(feature.as_str().expect("producer feature name"));
         }
-        let read = quire_contract_ir::read_checked_package(
+        let read = filament_contract_ir::read_checked_package(
             emitted.bytes(),
-            quire_contract_ir::CheckedPackageReadLimits::bounded(),
+            filament_contract_ir::CheckedPackageReadLimits::bounded(),
             &evidence,
         );
-        let quire_contract_ir::CheckedPackageDispatchResult::AdmittedV2(package) = read else {
+        let filament_contract_ir::CheckedPackageDispatchResult::AdmittedV2(package) = read else {
             panic!("IR refused the emitted monitor source: {read:?}");
         };
         *package
@@ -91,7 +91,7 @@ fn key(name: &str) -> NodeKey {
         let package = admitted();
         let mut keys: BTreeMap<String, NodeKey> = IDENTITIES.iter().map(|(label, declaration)| {
             let nodes: Vec<_> = package.resolved_graph().nodes.iter().filter(|node| {
-                matches!(&node.owner, Some(quire_contract_ir::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
+                matches!(&node.owner, Some(filament_contract_ir::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
                     && node.declaration.as_ref().is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == *declaration))
             }).collect();
             let [node] = nodes.as_slice() else { panic!("one admitted declaration {declaration}, found {}", nodes.len()); };
@@ -115,7 +115,7 @@ fn key(name: &str) -> NodeKey {
         let body = serde_json::to_value(&step_node.body).unwrap();
         assert_eq!(body["term"], "aggregate");
         let results = admitted_key_from_wire(&body["members"][1]["target"]);
-        assert!(results.path().iter().any(|part| matches!(part, quire_exact::PathSegment::Node(_))));
+        assert!(results.path().iter().any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
         keys.insert("results".to_owned(), results.clone());
         // This diagnostic layout key tests storage, not temporal-plan admission.
         keys.insert("monitor_plan".to_owned(), results);
@@ -168,7 +168,7 @@ fn admitted_time_units() -> UnitTable {
 }
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
+profile v = "filament.value.complete/v1";
 dimension Time;
 unit root_tick : Time = rational(1, 1);
 unit tick : Time = rational(1, 1) * root_tick;
@@ -692,13 +692,16 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         for name in ["buffer_0", "buffer_1"] {
             fields.push((
                 name,
-                FieldValue::Present(quire_exact::from_admitted(activation_type.clone(), vec![])),
+                FieldValue::Present(filament_exact::from_admitted(
+                    activation_type.clone(),
+                    vec![],
+                )),
             ));
         }
     }
     fields.push((
         "activations",
-        FieldValue::Present(quire_exact::from_admitted(activation_type, vec![])),
+        FieldValue::Present(filament_exact::from_admitted(activation_type, vec![])),
     ));
     if profile != FixtureState::MissingPosition {
         fields.push((
@@ -707,7 +710,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         ));
     }
     let state_value = types.record(key(state_name), fields).unwrap();
-    let result_value = quire_exact::from_admitted(results_type, vec![]);
+    let result_value = filament_exact::from_admitted(results_type, vec![]);
     let step_value = types
         .tuple(key(step_name), vec![state_value.clone(), result_value])
         .unwrap();
@@ -854,7 +857,7 @@ fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
         .root
         .path()
         .iter()
-        .any(|part| matches!(part, quire_exact::PathSegment::Node(_))));
+        .any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
     assert!(second.function(FunctionId(100)).is_none());
     assert!(second.expression(ExpressionId(100)).is_none());
     assert_eq!(second.layout().package_lock.as_ref(), b"selected-lock");
@@ -1175,7 +1178,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
             .find(|id| id.declared_key() == Some(&key(label)))
             .unwrap();
         let retained = program.types().units().get(id).unwrap();
-        let quire_semantic_value::quantity::QuantityUnit::Declared(retained) = retained else {
+        let filament_semantic_value::quantity::QuantityUnit::Declared(retained) = retained else {
             panic!("declared unit was replaced");
         };
         assert_eq!(retained.dimension_node(), key("Time"));
@@ -1439,7 +1442,7 @@ fn executor_wrong_initializer_result_preserves_native_membership_failure() {
     let invariant = failure.invariant.unwrap();
     assert_eq!(
         invariant.code,
-        quire_contract_runtime::monitor::ExecutorInvariantCode::Membership
+        filament_contract_runtime::monitor::ExecutorInvariantCode::Membership
     );
     assert_eq!(invariant.source_node(), Some(&key("init")));
     let native = failure
@@ -1447,7 +1450,7 @@ fn executor_wrong_initializer_result_preserves_native_membership_failure() {
         .expect("keep the native invalid-membership cause and its arena");
     assert!(matches!(
         native.failure,
-        quire_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
+        filament_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
     ));
     assert_eq!(native.source_node(), Some(&key("init")));
 }
@@ -1640,7 +1643,7 @@ fn membership_probe_parts() -> ProgramParts {
         key: key("init"),
         body_path: vec![1],
         value_type: option_integer,
-        operation: Operation::Literal(quire_exact::OptionValue::from_admitted(
+        operation: Operation::Literal(filament_exact::OptionValue::from_admitted(
             ValueType::Integer,
             Some(Value::Integer(Integer::one())),
         )),
@@ -1688,8 +1691,9 @@ fn executor_public_membership_work_stop_keeps_native_cause_and_arena() {
     match (expected, native.failure) {
         (
             StepResource::Work,
-            quire_semantic_value::supplied_membership::SuppliedAdmissionError::Limit {
-                locus, ..
+            filament_semantic_value::supplied_membership::SuppliedAdmissionError::Limit {
+                locus,
+                ..
             },
         ) => {
             assert_eq!((stop.spent, stop.requested), (3, Integer::one()));
@@ -1745,7 +1749,7 @@ fn state_at(input: &ProgramParts, now: u64) -> Value {
         .unwrap()
 }
 
-fn assert_now(monitor: &quire_contract_runtime::monitor::Monitor, expected: u64) {
+fn assert_now(monitor: &filament_contract_runtime::monitor::Monitor, expected: u64) {
     let Value::Composite(state) = monitor.state() else {
         panic!("state");
     };
@@ -1933,7 +1937,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
             assert_eq!(failure.code, MonitorFailureCode::Invariant);
             assert_eq!(
                 failure.invariant.unwrap().code,
-                quire_contract_runtime::monitor::ExecutorInvariantCode::Binding
+                filament_contract_runtime::monitor::ExecutorInvariantCode::Binding
             );
         }
     }
@@ -1955,12 +1959,12 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
     assert_eq!(failure.code, MonitorFailureCode::Invariant);
     assert_eq!(
         failure.invariant.unwrap().code,
-        quire_contract_runtime::monitor::ExecutorInvariantCode::Membership
+        filament_contract_runtime::monitor::ExecutorInvariantCode::Membership
     );
     let native = failure.admission.unwrap();
     assert!(matches!(
         native.failure,
-        quire_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
+        filament_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
     ));
     assert_eq!(native.source_node(), Some(&key("lexical-init")));
 }
@@ -2128,7 +2132,7 @@ fn lexical_recursive_invocation_cannot_capture_a_callers_active_local() {
     let invariant = failure.invariant.unwrap();
     assert_eq!(
         invariant.code,
-        quire_contract_runtime::monitor::ExecutorInvariantCode::Binding
+        filament_contract_runtime::monitor::ExecutorInvariantCode::Binding
     );
     assert_eq!(invariant.source_node(), Some(&key("lexical-helper")));
 }
@@ -3144,7 +3148,7 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
     let stop = failure.resource.unwrap();
     assert_eq!(
         stop.resource,
-        StepResource::Scalar(quire_exact::LimitKind::IntegerBits)
+        StepResource::Scalar(filament_exact::LimitKind::IntegerBits)
     );
     assert_eq!(
         (stop.limit, stop.spent, stop.requested),
@@ -3152,12 +3156,12 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
     );
     let native = failure.scalar.unwrap();
     assert_eq!(native.source_node(), Some(&key("scalar-init")));
-    let quire_exact::Outcome::Incomplete(cause) = native.outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("original native shortage");
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::IntegerArithmeticOperands
+        filament_exact::ChargePoint::IntegerArithmeticOperands
     );
     assert_eq!(cause.next_charge, Integer::from(2_u64));
 }
@@ -3250,9 +3254,9 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
     assert!(failure.resource.is_none());
     assert_eq!(
         failure.invariant.unwrap().code,
-        quire_contract_runtime::monitor::ExecutorInvariantCode::Scalar
+        filament_contract_runtime::monitor::ExecutorInvariantCode::Scalar
     );
-    let quire_exact::Outcome::Refused(quire_exact::Refusal::IntegerOutOfDomain { target }) =
+    let filament_exact::Outcome::Refused(filament_exact::Refusal::IntegerOutOfDomain { target }) =
         failure.scalar.unwrap().outcome
     else {
         panic!("original native domain refusal");
@@ -3278,18 +3282,18 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     let stop = failure.resource.unwrap();
     assert_eq!(
         stop.resource,
-        StepResource::Scalar(quire_exact::LimitKind::ResultUnits)
+        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
     );
     assert_eq!(
         (stop.limit, stop.spent, stop.requested),
         (Some(2), 2, Integer::one())
     );
-    let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("native cumulative stop");
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::OrderingResultRetain
+        filament_exact::ChargePoint::OrderingResultRetain
     );
     budget.scalar.result_units = 4;
     assert_now(&build(BuildPlan { program, budget }).unwrap(), 99);
@@ -3435,9 +3439,9 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        quire_contract_runtime::monitor::ExecutionSite::Expression(left)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(left)
     );
-    let quire_exact::Outcome::Incomplete(cause) = native.outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("left native shortage");
     };
     assert_eq!(cause.next_charge, Integer::one());
@@ -3653,9 +3657,9 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        quire_contract_runtime::monitor::ExecutionSite::Expression(now)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(now)
     );
-    let quire_exact::Outcome::Incomplete(cause) = native.outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("original native shortage");
     };
     assert_eq!(cause.next_charge, Integer::one());
@@ -3699,16 +3703,16 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
             _ => {
                 assert_eq!(
                     stop.resource,
-                    StepResource::Scalar(quire_exact::LimitKind::ResultUnits)
+                    StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
                 );
                 assert_eq!((stop.spent, stop.requested), (0, Integer::from(5_u64)));
-                let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome
+                let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome
                 else {
                     panic!("original composite retention shortage");
                 };
                 assert_eq!(
                     cause.charge_point,
-                    quire_exact::ChargePoint::CompositeResultRetain
+                    filament_exact::ChargePoint::CompositeResultRetain
                 );
             }
         }
@@ -3776,14 +3780,14 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         let native = failure.admission.unwrap();
         assert_eq!(
             native.site,
-            quire_contract_runtime::monitor::ExecutionSite::Expression(now)
+            filament_contract_runtime::monitor::ExecutionSite::Expression(now)
         );
         if invalid {
             assert_eq!(failure.code, MonitorFailureCode::Invariant);
             assert!(failure.resource.is_none());
             assert!(matches!(
                 native.failure,
-                quire_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
+                filament_semantic_value::supplied_membership::SuppliedAdmissionError::Invalid { .. }
             ));
         } else {
             assert_eq!(failure.code, MonitorFailureCode::Resource);
@@ -4316,7 +4320,7 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
             .variant()
             .clone();
         let variant = if case == 1 {
-            quire_exact::VariantId::new(key("state"), "Pending").unwrap()
+            filament_exact::VariantId::new(key("state"), "Pending").unwrap()
         } else {
             pending
         };
@@ -4450,7 +4454,7 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
             assert_eq!(failure.code, MonitorFailureCode::Invariant);
             assert_eq!(
                 failure.invariant.unwrap().code,
-                quire_contract_runtime::monitor::ExecutorInvariantCode::Projection
+                filament_contract_runtime::monitor::ExecutorInvariantCode::Projection
             );
         }
     }
@@ -4627,7 +4631,7 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
 #[test]
 fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_value() {
     let mut input = standard_parts("fold-init");
-    let native_sequence = quire_exact::from_admitted(
+    let native_sequence = filament_exact::from_admitted(
         CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         vec![Value::Integer(Integer::one())],
     );
@@ -4648,14 +4652,14 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
     })
     .err()
     .expect("first native visit must stop");
-    let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("native visit stop")
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::CollectionVisit
+        filament_exact::ChargePoint::CollectionVisit
     );
-    assert_eq!(cause.limit_kind, quire_exact::LimitKind::WorkUnits);
+    assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
     assert_eq!(cause.next_charge, Integer::one());
     assert_now(
         &build(BuildPlan {
@@ -4681,12 +4685,12 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
     let failure = build(BuildPlan { program, budget })
         .err()
         .expect("first element charge occurs before evaluating the element");
-    let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("native element stop")
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::CollectionElement
+        filament_exact::ChargePoint::CollectionElement
     );
 }
 
@@ -4694,8 +4698,8 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
 #[test]
 fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_state() {
     for limit_kind in [
-        quire_exact::LimitKind::ValueOccurrences,
-        quire_exact::LimitKind::ResultUnits,
+        filament_exact::LimitKind::ValueOccurrences,
+        filament_exact::LimitKind::ResultUnits,
     ] {
         let mut input = standard_parts("sequence-init");
         let sequence = sequence_literals(&mut input, "sequence-init", &[1]);
@@ -4709,8 +4713,8 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
         let program = Program::try_new(input).unwrap();
         let mut budget = execution_budget();
         match limit_kind {
-            quire_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 1,
-            quire_exact::LimitKind::ResultUnits => budget.scalar.result_units = 0,
+            filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 1,
+            filament_exact::LimitKind::ResultUnits => budget.scalar.result_units = 0,
             _ => unreachable!("two exact retention counters"),
         }
         let failure = build(BuildPlan {
@@ -4729,14 +4733,14 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
         let native = failure.scalar.expect("keep the native collection stop");
         assert_eq!(
             native.site,
-            quire_contract_runtime::monitor::ExecutionSite::Expression(sequence)
+            filament_contract_runtime::monitor::ExecutionSite::Expression(sequence)
         );
-        let quire_exact::Outcome::Incomplete(cause) = native.outcome else {
+        let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
             panic!("retain denial has no partial collection value");
         };
         assert_eq!(
             cause.charge_point,
-            quire_exact::ChargePoint::CollectionResultRetain
+            filament_exact::ChargePoint::CollectionResultRetain
         );
         assert_eq!(cause.limit_kind, limit_kind);
         assert_eq!(cause.next_charge, Integer::from(2_u64));
@@ -4791,14 +4795,14 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         } else {
             assert_eq!(
                 failure.resource.unwrap().resource,
-                StepResource::Scalar(quire_exact::LimitKind::ResultUnits)
+                StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
             );
-            let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
+            let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
                 panic!("native Boolean retain")
             };
             assert_eq!(
                 cause.charge_point,
-                quire_exact::ChargePoint::BooleanResultRetain
+                filament_exact::ChargePoint::BooleanResultRetain
             );
         }
     }
@@ -4890,7 +4894,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         &mut input,
         "equality-init",
         left_type.clone(),
-        Value::Quantity(quire_exact::Quantity::new(
+        Value::Quantity(filament_exact::Quantity::new(
             Rational::from_integer(Integer::one()),
             tick,
         )),
@@ -4899,7 +4903,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         &mut input,
         "equality-init",
         right_type.clone(),
-        Value::Quantity(quire_exact::Quantity::new(
+        Value::Quantity(filament_exact::Quantity::new(
             Rational::from_integer(Integer::one()),
             root,
         )),
@@ -4915,7 +4919,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         .unwrap();
     assert_eq!(
         checked.schedule(),
-        quire_semantic_value::declaration::EqualitySchedule::Quantity
+        filament_semantic_value::declaration::EqualitySchedule::Quantity
     );
     let condition = lexical_expression(
         &mut input,
@@ -4941,7 +4945,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
 #[trace("TC-098", "IT-018-SC-13", "interface-011-AC-2")]
 #[test]
 fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
-    let declaration = quire_semantic_value::enumeration::EnumDeclaration::new(
+    let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
         key("capture-mode"),
         true,
         vec!["Idle".to_owned(), "Busy".to_owned()],
@@ -4968,18 +4972,18 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
         index.record(value.clone());
         values.push(value);
     }
-    let shape = quire_exact::EnumShape::new(true, values.iter().map(|value| value.variant()));
+    let shape = filament_exact::EnumShape::new(true, values.iter().map(|value| value.variant()));
     let ty = ValueType::Enum(shape.clone());
     let mut programs = Vec::new();
     for same in [false, true] {
         let mut input = standard_parts("equality-init");
         let variant = values[0].variant();
-        let first = Value::Enum(quire_exact::EnumMember::new(
+        let first = Value::Enum(filament_exact::EnumMember::new(
             variant.clone(),
             shape.rank(&variant).unwrap(),
         ));
         let variant = values[if same { 0 } else { 1 }].variant();
-        let other = Value::Enum(quire_exact::EnumMember::new(
+        let other = Value::Enum(filament_exact::EnumMember::new(
             variant.clone(),
             shape.rank(&variant).unwrap(),
         ));
@@ -4996,7 +5000,7 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
             .unwrap();
         assert_eq!(
             checked.schedule(),
-            quire_semantic_value::declaration::EqualitySchedule::Enum
+            filament_semantic_value::declaration::EqualitySchedule::Enum
         );
         let condition = lexical_expression(
             &mut input,
@@ -5073,19 +5077,19 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     .expect("native equality must stop before returning a relation");
     assert_eq!(
         failure.resource.unwrap().resource,
-        StepResource::Scalar(quire_exact::LimitKind::ValueOccurrences)
+        StepResource::Scalar(filament_exact::LimitKind::ValueOccurrences)
     );
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        quire_contract_runtime::monitor::ExecutionSite::Expression(equality)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(equality)
     );
-    let quire_exact::Outcome::Incomplete(cause) = native.outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("original equality shortage")
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::EqualityPlanForm
+        filament_exact::ChargePoint::EqualityPlanForm
     );
     assert_eq!(cause.next_charge, Integer::one());
 
@@ -5126,14 +5130,14 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     .expect("nullary member still has one native retained occurrence");
     assert_eq!(
         failure.resource.unwrap().resource,
-        StepResource::Scalar(quire_exact::LimitKind::ResultUnits)
+        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
     );
-    let quire_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
+    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("original union retention shortage")
     };
     assert_eq!(
         cause.charge_point,
-        quire_exact::ChargePoint::CompositeResultRetain
+        filament_exact::ChargePoint::CompositeResultRetain
     );
     assert_eq!(cause.next_charge, Integer::one());
 }
@@ -5439,7 +5443,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     input.expressions[sequence.0].value_type = ValueType::collection(CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
-        Some(quire_exact::CardinalityBound::new(0, 2).unwrap()),
+        Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
     ));
     let size = lexical_expression(
         &mut input,
@@ -5458,7 +5462,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     assert!(failure.resource.is_none());
     assert!(matches!(
         failure.scalar.unwrap().outcome,
-        quire_exact::Outcome::Refused(_)
+        filament_exact::Outcome::Refused(_)
     ));
 }
 
@@ -5466,7 +5470,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
 #[test]
 fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
     let mut input = standard_parts("fold-init");
-    let source = quire_exact::from_admitted(
+    let source = filament_exact::from_admitted(
         CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
@@ -5545,9 +5549,9 @@ fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
 }
 
 // These associations and bodies are diagnostic controls, not a driver admission claim.
-fn dispatch_context(program: &Program) -> quire_contract_runtime::monitor::InputContext<'_> {
+fn dispatch_context(program: &Program) -> filament_contract_runtime::monitor::InputContext<'_> {
     let layout = program.layout();
-    quire_contract_runtime::monitor::InputContext {
+    filament_contract_runtime::monitor::InputContext {
         package_lock: &layout.package_lock,
         clause: &layout.clause,
         subject: &layout.subject,
@@ -5650,7 +5654,7 @@ fn dispatch_parts() -> ProgramParts {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-1", "interface-012-AC-2")]
 fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
-    use quire_contract_runtime::monitor::{Event, Reading, Watermark};
+    use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = dispatch_parts();
     let captures = input
         .types
@@ -5717,7 +5721,7 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-1", "interface-012-AC-2")]
 fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomically() {
-    use quire_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
+    use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
     let captures = input
         .types
@@ -5810,7 +5814,7 @@ fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomical
     "interface-008-AC-3"
 )]
 fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_baseline() {
-    use quire_contract_runtime::monitor::{Event, Reading};
+    use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     let state_type = input.layout.state.value_type.clone();
     let input_type = input.layout.inputs.value_type.clone();
@@ -5919,7 +5923,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     assert_eq!(
         failure.resource.unwrap().resource,
-        StepResource::Scalar(quire_exact::LimitKind::ResultUnits)
+        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
     );
     assert_eq!(monitor.baseline(), None);
     assert_now(&monitor, 0);
@@ -5950,7 +5954,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-4")]
 fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baseline() {
-    use quire_contract_runtime::monitor::{Event, Reading};
+    use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     input.layout.counter_width_bits = 64;
     let captures = input
@@ -5986,7 +5990,7 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-3", "interface-012-AC-4")]
 fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() {
-    use quire_contract_runtime::monitor::{Event, Reading};
+    use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     let state_type = input.layout.state.value_type.clone();
     let state = lexical_expression(
@@ -6051,7 +6055,7 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-3")]
 fn dispatch_body_invariant_terminates_without_consuming_the_event() {
-    use quire_contract_runtime::monitor::{Event, InputRefusal, Reading};
+    use filament_contract_runtime::monitor::{Event, InputRefusal, Reading};
     let mut input = dispatch_parts();
     let members = verified_union(&mut input, "state-choice");
     let empty = lexical_expression(
@@ -6138,7 +6142,7 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-3")]
 fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
-    use quire_contract_runtime::monitor::{InputRefusal, Watermark};
+    use filament_contract_runtime::monitor::{InputRefusal, Watermark};
     let mut input = dispatch_parts();
     let scope_type = input.layout.scope.value_type.clone();
     let scope = lexical_expression(
@@ -6252,7 +6256,7 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-3", "interface-010-AC-3")]
 fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
-    use quire_contract_runtime::monitor::{Event, Reading};
+    use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     let input_type = input.layout.inputs.value_type.clone();
     let captures = lexical_expression(
@@ -6273,11 +6277,11 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
             member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
-    let long = quire_exact::from_admitted(
+    let long = filament_exact::from_admitted(
         CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
-    let short = quire_exact::from_admitted(
+    let short = filament_exact::from_admitted(
         CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         [1_u64, 2, 3]
             .into_iter()
@@ -6402,7 +6406,7 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-1", "interface-012-AC-2")]
 fn dispatch_checks_each_independent_context_component_before_executing() {
-    use quire_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
+    use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
     let captures = input
         .types
@@ -6516,7 +6520,7 @@ fn dispatch_checks_each_independent_context_component_before_executing() {
 #[test]
 #[trace("IT-018-SC-14", "interface-012-AC-4")]
 fn dispatch_results_retain_original_value_and_distinguish_foreign_program_association() {
-    use quire_contract_runtime::monitor::{Event, Reading};
+    use filament_contract_runtime::monitor::{Event, Reading};
     let first = parts();
     let second = parts();
     let captures = first
@@ -6738,7 +6742,7 @@ fn event_position_parts() -> ProgramParts {
 /// argument, and the addition in the authored `position_event` source.
 #[string_edge]
 fn admitted_position_sources() -> [NodeKey; 4] {
-    use quire_contract_ir::CheckedTerm;
+    use filament_contract_ir::CheckedTerm;
 
     let package = admitted();
     let function_key = key("position-event");
@@ -6780,7 +6784,7 @@ fn admitted_position_sources() -> [NodeKey; 4] {
                 operation,
                 arguments,
                 ..
-            } if operation.identity() == Some("quire.op.integer.add")
+            } if operation.identity() == Some("filament.op.integer.add")
                 && matches!(arguments.as_slice(), [_, CheckedTerm::Reference { target }] if target == delta) =>
             {
                 Some((node, &arguments[0]))
@@ -7007,7 +7011,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
 #[test]
 #[trace("IT-018-SC-15", "FR-276-AC-11")]
 fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults() {
-    use quire_contract_runtime::monitor::{Event, Reading, Watermark};
+    use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = event_position_parts();
     let captures = input
         .types
@@ -7034,7 +7038,7 @@ fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults(
         reading: Reading { context, value },
         inputs: &captures,
     };
-    let assert_position = |monitor: &quire_contract_runtime::monitor::Monitor, expected: u64| {
+    let assert_position = |monitor: &filament_contract_runtime::monitor::Monitor, expected: u64| {
         let Value::Composite(state) = monitor.state() else {
             panic!("canonical State");
         };
@@ -7495,7 +7499,7 @@ impl SeqFx {
     }
 }
 
-fn seq_now(monitor: &quire_contract_runtime::monitor::Monitor) -> Integer {
+fn seq_now(monitor: &filament_contract_runtime::monitor::Monitor) -> Integer {
     let Value::Composite(state) = monitor.state() else {
         panic!("state");
     };
@@ -7965,7 +7969,7 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
     // A native sequence literal needs no construction storage, so only the map result does.
     let build_fx = || {
         let mut fx = SeqFx::new();
-        let native = quire_exact::from_admitted(
+        let native = filament_exact::from_admitted(
             CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
             vec![Value::Integer(Integer::from(2_u64))],
         );
@@ -8034,7 +8038,7 @@ fn state_bound_parts(
                         .unwrap()
                 })
                 .collect();
-            FieldValue::Present(quire_exact::from_admitted(
+            FieldValue::Present(filament_exact::from_admitted(
                 activation_type.clone(),
                 elements,
             ))
@@ -8074,7 +8078,9 @@ fn state_bound_parts(
 #[test]
 #[trace("TC-200", "FR-276-AC-12")]
 fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() {
-    use quire_contract_runtime::monitor::{Event, ExecutionSite, ExecutorInvariantCode, Reading};
+    use filament_contract_runtime::monitor::{
+        Event, ExecutionSite, ExecutorInvariantCode, Reading,
+    };
     let offer = |buffer, activations| {
         let input = state_bound_parts(buffer, activations, 0);
         let captures = input

@@ -40,7 +40,7 @@ pub fn fsl_root() -> &'static Path {
         let package = metadata
             .packages
             .into_iter()
-            .find(|package| package.name == "quire-spec-language")
+            .find(|package| package.name == "filament-spec-language")
             .expect("FSL is in the resolved dependency graph");
         package
             .manifest_path

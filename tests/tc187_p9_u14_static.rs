@@ -3,21 +3,21 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::{
+    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
+};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::quantity::{
+    evaluate_quantity, QuantityOperation, QuantityRefusal, UnitTable,
+};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::check::{CheckCause, PackageDeclarations};
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{
-    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
-};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_semantic_value::quantity::{
-    evaluate_quantity, QuantityOperation, QuantityRefusal, UnitTable,
-};
-use quire_specification::{vectors_of, TestCase};
 
 const DECLARATIONS: &str = "\
     language \"ix:native\" edition \"1-draft\";\n\
-    profile v = \"quire.value.complete/v1\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
     dimension Distance; unit m : Distance = rational(1, 1);\n\
     unit cm : Distance = rational(1, 100) * m;\n\
     dimension Duration; unit s : Duration = rational(1, 1);\n\

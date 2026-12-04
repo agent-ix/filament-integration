@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original carried conversion source and native conversion, without a call envelope.
 
-use ix_trace_rs::trace;
-use qsl_package::CheckedPackage;
-use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
-use quire_eval::FamilyOutcome;
-use quire_exact::{
+use filament_eval::FamilyOutcome;
+use filament_exact::{
     ChargePoint, Decimal, DecimalType, InexactTarget, Integer, LimitKind, Meter, Outcome, Quantity,
     QuantityCarrier, Rational, Refusal, RoundingMode, ScalarLimits, UnitId, Value,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     checking::CheckingLimits,
     loss::ValueLoss,
     quantity::{convert_quantity, Conversion, ConvertedValue, QuantityTarget},
 };
-use quire_specification::{vectors_of, TestCase};
+use filament_specification::{vectors_of, TestCase};
+use ix_trace_rs::trace;
+use qsl_package::CheckedPackage;
+use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
 
 fn bind(id: &str, inputs: &str, expected: &str) {
     let rows: Vec<_> = vectors_of(TestCase::Tc187)
@@ -30,7 +30,7 @@ fn bind(id: &str, inputs: &str, expected: &str) {
 fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          dimension L; unit m : L = rational(1,1);\n\
          unit inch : L = rational(127,5000) * m;\n\
          function observe using v(): Quantity<m,{carrier}> pure {{ \
@@ -122,7 +122,8 @@ fn compare(
                 .expect("original function identity"),
         )
         .expect("original function body");
-    let quire_exact::ValueType::CarriedQuantity(source_target) = function.body.value_type() else {
+    let filament_exact::ValueType::CarriedQuantity(source_target) = function.body.value_type()
+    else {
         panic!("original checked conversion retains its carried target");
     };
     assert_eq!(source_target.unit(), m);

@@ -3,13 +3,13 @@
 
 use std::collections::BTreeSet;
 
+use filament_exact::{Integer, Rational};
+use filament_specification::{vectors_of, QualificationVector, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{Integer, Rational};
-use quire_specification::{vectors_of, QualificationVector, TestCase};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AdmissionCase {
@@ -183,7 +183,7 @@ fn planned_remainder(id: &str) -> Option<RowDispatch> {
 fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = qsl_cst::parse(
         qsl_foundation::SourceIdentity::new("agent-ix", "tc187-admission"),

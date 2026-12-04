@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Selected public TC-187 U11 topology rows through FSL's public intake.
 
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyFault, TopologyRetained};
 use qsl_semantics::model::intake::SelectedModels;
-use quire_specification::{vectors_of, TestCase};
 
 fn assemble(
     declarations: &str,
@@ -14,7 +14,7 @@ fn assemble(
 ) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = qsl_cst::parse(
         qsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-topology"),

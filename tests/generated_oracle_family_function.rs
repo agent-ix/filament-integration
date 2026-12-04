@@ -8,26 +8,26 @@ mod generated_oracle;
 
 use family_function_selection::{body, declared};
 
+use filament_contract_codegen::oracle::operator_catalog::IntegerOperator;
+use filament_contract_codegen::{
+    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
+    ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
+    ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
+};
+use filament_contract_ir::{
+    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
+    ContractPackageWireV1,
+};
 use ix_trace_rs::trace;
 use qsl_replay::{
     acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
     StageLimits,
 };
-use quire_contract_codegen::oracle::operator_catalog::IntegerOperator;
-use quire_contract_codegen::{
-    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
-    ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
-};
-use quire_contract_ir::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
-    ContractPackageWireV1,
-};
 
 const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\n",
-    "profile v = \"quire.value.complete/v1\";\n",
+    "profile v = \"filament.value.complete/v1\";\n",
     "function difference using v(left: Int[0,9], right: Int[0,9]): Integer pure { left - right }\n",
     "function product using v(left: Int[0,9], right: Int[0,9]): Integer pure { left * right }\n",
     "function relay using v(left: Int[0,9], right: Int[0,9]): Integer pure { difference(left,right) }\n",
@@ -53,7 +53,7 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
     )
     .expect("the original source is checked and emitted by FSL");
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquisition.package().bytes(),
         CheckedPackageReadLimits::bounded(),

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 U30/U31 quantity type admission through FSL intake.
 
+use filament_exact::{UnitId, ValueType};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_foundation::SourceIdentity;
 use qsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations};
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{UnitId, ValueType};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, TestCase};
 
 const TIME_UNITS: &str = "dimension T;\n\
     unit s : T = rational(1, 1);\n\
@@ -27,7 +27,7 @@ fn public_cell(id: &str, inputs: &str, expected: &str) {
 fn source(declarations: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          {TIME_UNITS}{declarations}"
     )
 }

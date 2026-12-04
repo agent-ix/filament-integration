@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original AC3 inputs passed through the public FSL producer and strict IR reader.
 
+use filament_contract_ir::{
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+};
+use filament_exact::{Cancel, Integer, Rational};
 use qsl_analyze::{
     monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES},
     monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest},
@@ -12,10 +16,6 @@ use qsl_replay::{
     DependencyInput, MonitorTarget, TimingObligationSettings,
 };
 use qsl_semantics::{library::LibraryName, model::intake::package_input};
-use quire_contract_ir::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
-};
-use quire_exact::{Cancel, Integer, Rational};
 
 /// Producer outputs retained intact for driver preparation, including its witnesses.
 pub struct Produced {
@@ -81,9 +81,9 @@ impl Produced {
         let identity = domain["package"]["identity"].as_str().unwrap().to_owned();
         let source = format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
-profile timed = "quire.temporal.timed/v1";
-profile complete = "quire.temporal.complete/v1";
+profile v = "filament.value.complete/v1";
+profile timed = "filament.temporal.timed/v1";
+profile complete = "filament.temporal.complete/v1";
 model Selected = "{identity}";
 dimension Time;
 unit second : Time = rational(1, 1);

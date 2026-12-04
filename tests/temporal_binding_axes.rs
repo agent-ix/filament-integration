@@ -10,6 +10,7 @@ mod fixture;
 mod projection_support;
 mod support;
 
+use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::{
     project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
     TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
@@ -23,7 +24,6 @@ use qsl_eval::temporal::{
 };
 use qsl_package::BarePackage;
 use qsl_package::NativeJoinBudget;
-use quire_exact::{Meter, ScalarLimits};
 use serde_json::{json, Value};
 
 fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
@@ -31,7 +31,7 @@ fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
 }
 
 fn evaluate_input(
-    package: &quire_contract_ir::CheckedPackageV2,
+    package: &filament_contract_ir::CheckedPackageV2,
     native: NativeProjectionInput<'_>,
 ) -> EvaluatedEvidence {
     let limits = ScalarLimits {
@@ -60,7 +60,7 @@ fn evaluate_input(
 
 fn obligation(projection: &ValidatedTlProjection<'_>) -> ObligationKey {
     let occurrence = projection.native().occurrence;
-    let key = quire_contract_ir::CheckedOccurrence {
+    let key = filament_contract_ir::CheckedOccurrence {
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
     };
@@ -405,7 +405,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 case.native.occurrence.node.package.clone(),
                 serde_json::to_vec(&(
                     &case.native.occurrence.node,
-                    quire_contract_ir::CheckedOccurrence {
+                    filament_contract_ir::CheckedOccurrence {
                         role: case.native.occurrence.role.clone(),
                         ordinal: case.native.occurrence.ordinal,
                     },
@@ -816,8 +816,8 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn package_and_view_inputs_change_their_members() {
+    use filament_observation::authority::OpenClosed;
     use qsl_package::checked_views::Closure;
-    use quire_observation::authority::OpenClosed;
     let members = |formula: &str,
                    sample: bool,
                    surrounding: Closure,
@@ -874,8 +874,8 @@ fn package_and_view_inputs_change_their_members() {
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn valuation_rows_progress_views_and_captures_change_their_members() {
+    use filament_observation::authority::OpenClosed;
     use qsl_package::checked_views::Closure;
-    use quire_observation::authority::OpenClosed;
     projection_support::with_case("holds(true) and holds(false)", false, |case| {
         let base = case.project(TlLimits::default()).expect("projection");
         let before = expected_members(&case, &base);
@@ -1027,7 +1027,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
             let projection = case.project(TlLimits::default()).unwrap();
             let issued = Ok(evaluate(&projection));
             let initializer = &case.subject.captures()[0];
-            let identities = quire_contract_ir::SelectedExactIdentities::empty();
+            let identities = filament_contract_ir::SelectedExactIdentities::empty();
             let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
             case.package
                 .project_exact_type(initializer, &identities, &mut baseline)

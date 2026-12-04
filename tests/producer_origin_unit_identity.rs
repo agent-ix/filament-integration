@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_replay::{CompileUnit, ReplayLimits, StageLimits};
-use quire_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits};
-use quire_semantic_value::{
+use filament_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits};
+use filament_semantic_value::{
     quantity::{convert_quantity, HandoffRefusal, QuantityTarget, QuantityUnit, UnitScope},
     semantic_node::IdentityRefusal,
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
+use ix_trace_rs::trace;
+use qsl_foundation::SourceIdentity;
+use qsl_replay::{CompileUnit, ReplayLimits, StageLimits};
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses
@@ -27,7 +27,7 @@ fn source() -> String {
         .collect::<String>();
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          dimension Length;\n\
          unit anchor : Length = rational(1, 1);\n\
          {declarations}\

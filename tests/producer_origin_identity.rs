@@ -7,16 +7,14 @@ mod support;
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use ix_trace_rs::trace;
-use qsl_foundation::node_wire::node_key_from_json;
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
-use quire_exact::{
+use filament_exact::{
     ChargePoint, IllTypedCause, Integer, IntegerInterval, LimitKind, Meter, NodeKey, Outcome,
     Quantity, Rational, RoundingMode, ScalarLimits, Undefined, UnitDomain, UnitId,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     enumeration::EnumDeclaration,
     quantity::{
         convert_quantity, evaluate_quantity, ConvertedValue, HandoffRefusal, QuantityOperation,
@@ -25,6 +23,8 @@ use quire_semantic_value::{
     semantic_node::SemanticGraphCause,
     unit::{CompoundUnitCause, DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
+use ix_trace_rs::trace;
+use qsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value;
 
 /// The path given to the producer is fixed and relative to its working directory.
@@ -33,7 +33,7 @@ const SOURCE_PATH: &str = "program.native";
 /// Source authored for this integration test; no checked package or semantic
 /// identity is stored as a fixture.
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
-    profile v = \"quire.value.complete/v1\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
     enum Phase { OPEN, SHUT }\n\
     dimension Length;\n\
     unit m : Length = rational(1, 1);\n\
@@ -659,7 +659,7 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
     const VALUES: [i128; 6] = [-2, -1, 0, 1, 2, i64::MAX as i128 + 1_000_003];
     let mut source = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          dimension Length;\n\
          unit root : Length = rational(1, 1);\n",
     );
@@ -890,7 +890,7 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic_before_charge() 
     .expect_err("affine addition refuses before evaluation");
     assert_eq!(
         refusal,
-        QuantityRefusal::IllTyped(quire_exact::IllTyped {
+        QuantityRefusal::IllTyped(filament_exact::IllTyped {
             cause: IllTypedCause::AffineUnitArithmetic,
         })
     );
@@ -1129,7 +1129,7 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
                 ),
                 &mut refused_meter,
             ),
-            Err(QuantityRefusal::IllTyped(quire_exact::IllTyped {
+            Err(QuantityRefusal::IllTyped(filament_exact::IllTyped {
                 cause: IllTypedCause::AffineUnitArithmetic,
             }))
         );

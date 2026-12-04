@@ -3,20 +3,20 @@
 
 use std::{path::PathBuf, process::Command};
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedRational, CheckedSelectionRole, CheckedTerm,
+    NativeJoinBudget, SelectedFactRows,
+};
+use filament_driver::monitor::{
+    MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
+};
+use filament_exact::{Cancel, Integer, Rational};
 use qsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
 use qsl_foundation::SourceIdentity;
 use qsl_package::Emission;
 use qsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
 use qsl_semantics::{library::LibraryName, model::intake::package_input};
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedRational, CheckedSelectionRole, CheckedTerm,
-    NativeJoinBudget, SelectedFactRows,
-};
-use quire_driver::monitor::{
-    MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
-};
-use quire_exact::{Cancel, Integer, Rational};
 
 /// A second authored claim with the legacy identical clause body.
 pub const SAME_CLAUSE_TWIN: &str = r#"temporal TwinMonitor using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {
@@ -33,7 +33,7 @@ pub struct Fixture {
     /// Strictly admitted native package.
     pub package: Box<CheckedPackageV2>,
     /// Native evidence extended with the selected domain document.
-    pub evidence: quire_contract_ir::CheckedPackageEvidence,
+    pub evidence: filament_contract_ir::CheckedPackageEvidence,
     /// Independently supplied hardware counter expectation.
     pub counter: &'static str,
     /// Original paired producer plan and final emission.
@@ -136,9 +136,9 @@ pub fn try_fixture_for(
     let packages = package_input([document.as_slice()]).unwrap();
     let text = format!(
         r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
-profile timed = "quire.temporal.timed/v1";
-profile complete = "quire.temporal.complete/v1";
+profile v = "filament.value.complete/v1";
+profile timed = "filament.temporal.timed/v1";
+profile complete = "filament.temporal.complete/v1";
 model Selected = "{identity}";
 dimension Time;
 unit second : Time = rational(1, 1);

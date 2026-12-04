@@ -5,6 +5,8 @@ mod support;
 
 use std::fs;
 
+use filament_exact::{Integer, Rational};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
@@ -13,8 +15,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_exact::{Integer, Rational};
-use quire_specification::{vectors_of, TestCase};
 use serde_json::{json, Value};
 
 const MODEL_IDENTITY: &str = "acme/orders";
@@ -69,7 +69,7 @@ fn model_document() -> Vec<u8> {
 fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          {MODEL_SELECTION}\n{declarations}"
     );
     let parsed = qsl_cst::parse(

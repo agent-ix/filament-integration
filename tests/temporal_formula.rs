@@ -3,10 +3,16 @@
 
 mod support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
 use filament_integration::temporal::{
     construct_tl_formula, MappingBindingRefusal, TlFormulaCode, TlFormulaComponent, TlFormulaError,
     TlFormulaLimit, TlFormulaLimits,
 };
+use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
 use qsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
 use qsl_semantics::{
@@ -16,12 +22,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
-use quire_semantic_value::checking::CheckingLimits;
 use tl_syntax::{
     FormulaDocument, FormulaSchemaVersion, Interval, NodeId, NodeKind, PropositionId,
     SemanticProfile, SyntaxArtifactLimits,
@@ -38,7 +38,7 @@ fn checked_formula(
     let source = if let Some(body) = formula.strip_prefix("@value ") {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
+profile v = "filament.value.complete/v1";
 profile t = "{profile}";
 temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     {body}
@@ -48,7 +48,7 @@ temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     } else {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.model.complete/v1";
+profile v = "filament.model.complete/v1";
 profile t = "{profile}";
 model M = "acme/orders";
 temporal Due using t over (g: M::Gadget) clock "events" on origin {{
@@ -160,8 +160,8 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
     (first, second, clause.clone())
 }
 
-const EVENT: &str = "quire.temporal.event-position.false-extension/v1";
-const SAMPLE: &str = "quire.temporal.fixed-sample.false-extension/v1";
+const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
+const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 
 fn component(formula: &str, profile: &str, closure: Closure) -> TlFormulaComponent {
     let (package, _, clause) = packages(formula, profile);
@@ -556,8 +556,10 @@ fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
 #[trace("IT-020-SC-02", "IT-020-SC-04")]
 #[test]
 fn unbounded_source_retains_original_infinite_trace_classification_and_codes_roundtrip() {
-    let (package, _, clause) =
-        packages("eventually holds(true)", "quire.temporal.infinite-trace/v1");
+    let (package, _, clause) = packages(
+        "eventually holds(true)",
+        "filament.temporal.infinite-trace/v1",
+    );
     let subject = temporal_subject(&package, &clause).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct_tl_formula(
@@ -590,7 +592,7 @@ fn unbounded_source_retains_original_infinite_trace_classification_and_codes_rou
 fn all_owner_unsupported_dimensions_are_retained_in_order() {
     let (package, _, clause) = packages(
         "eventually[0,2] (once[0,1] holds(true))",
-        "quire.temporal.timestamped-event.finite-window/v1",
+        "filament.temporal.timestamped-event.finite-window/v1",
     );
     let subject = temporal_subject(&package, &clause).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");

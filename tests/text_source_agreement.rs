@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-186 text comparison through checked FSL source and the exact runtime.
 
+use filament_eval::FamilyOutcome;
+use filament_exact::{
+    admit_text, compare_text, ChargePoint, ComparisonOperator, IllTyped, IllTypedCause, Incomplete,
+    InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Text, TextPayload,
+    TextProfile, TextProvenance, TextType, Value,
+};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, QualificationVector, TestCase};
 use ix_trace_rs::trace;
 use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use qsl_package::CheckedPackage;
 use qsl_semantics::check::{CheckCause, PackageDeclarations};
 use qsl_semantics::model::intake::SelectedModels;
 use qsl_semantics::model::object_environment::ObjectEnvironment;
-use quire_eval::FamilyOutcome;
-use quire_exact::{
-    admit_text, compare_text, ChargePoint, ComparisonOperator, IllTyped, IllTypedCause, Incomplete,
-    InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Text, TextPayload,
-    TextProfile, TextProvenance, TextType, Value,
-};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, QualificationVector, TestCase};
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {
@@ -107,7 +107,7 @@ fn checked_text_literal(
 ) -> Result<Text, CheckCause> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function literal using v(): Text[{}, {}; {}] pure {{ Text({literal}) }}\n",
         bounds.0,
         bounds.1,
@@ -195,7 +195,7 @@ fn checked_compare_with_limits(
     };
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function equal using v(a: Text[{min}, {max}; {profile}], b: Text[{min}, {max}; {profile}]): \
          Boolean pure {{ a {symbol} b }}\n",
         min = bounds.0,
@@ -357,7 +357,7 @@ fn tc186_t03_compatibility_profiles_agree_from_checked_source_to_runtime() {
 fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
     selected_vector("T05b");
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function invalid using v(a: Text): Boolean pure { a = a }\n";
     let parsed = qsl_cst::parse(
         qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
@@ -544,7 +544,7 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
     // Branch-gating FSpec profile spelling: this row selects binary UTF-8.
     assert!(row.inputs.contains("binary-utf8"));
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function wrong using v(a: Text[0, 16; nfc], b: Text[0, 16; binary-utf8]): \
          Boolean pure { a = b }\n";
     let parsed = qsl_cst::parse(
@@ -1021,20 +1021,20 @@ fn tc186_t16_admission_limit_precedence_is_exact() {
 }
 
 mod enum_rows {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{
+        ChargePoint, ComparisonOperator, IllTypedCause, LimitKind, Meter, Outcome, ScalarLimits,
+        Value,
+    };
+    use filament_semantic_value::checking::CheckingLimits;
+    use filament_semantic_value::enumeration::{compare_enum, EnumValue};
+    use filament_specification::{vectors_of, TestCase};
     use ix_trace_rs::trace;
     use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
     use qsl_package::CheckedPackage;
     use qsl_semantics::check::{EnumBinding, PackageDeclarations};
     use qsl_semantics::model::intake::SelectedModels;
     use qsl_semantics::model::object_environment::ObjectEnvironment;
-    use quire_eval::FamilyOutcome;
-    use quire_exact::{
-        ChargePoint, ComparisonOperator, IllTypedCause, LimitKind, Meter, Outcome, ScalarLimits,
-        Value,
-    };
-    use quire_semantic_value::checking::CheckingLimits;
-    use quire_semantic_value::enumeration::{compare_enum, EnumValue};
-    use quire_specification::{vectors_of, TestCase};
 
     const UNBOUNDED: ScalarLimits = ScalarLimits {
         integer_bits: u64::MAX,
@@ -1080,7 +1080,7 @@ mod enum_rows {
     fn assemble_with_package(body: &str, package_name: &str) -> PackageDeclarations {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"quire.value.complete/v1\";\n{body}\n"
+             profile v = \"filament.value.complete/v1\";\n{body}\n"
         );
         let parsed = qsl_cst::parse(
             qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),

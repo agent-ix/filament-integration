@@ -17,9 +17,11 @@ mod source;
 
 use std::num::NonZeroU64;
 
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_exact::{
+    ChargePoint, InjectedDenial, Integer, Outcome, Rational, ScalarLimits, Value,
+};
 use ix_trace_rs::trace;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use quire_exact::{ChargePoint, InjectedDenial, Integer, Outcome, Rational, ScalarLimits, Value};
 
 const EXTRA: &str = "dimension Area = Distance ^ 2; unit m2 : Area = rational(1, 1);
  unit cm2 : Area = rational(1, 10000) * m2;
@@ -70,7 +72,7 @@ fn assert_value(
     unit: Option<&str>,
 ) {
     let (evaluation, _) = source::evaluate(original, name, child, roomy(1024));
-    let quire_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) =
+    let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) =
         evaluation.outcome
     else {
         panic!(

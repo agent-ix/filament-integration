@@ -3,16 +3,16 @@
 
 use std::sync::LazyLock;
 
-use ix_trace_rs::trace;
-use qsl_semantics::library::LibraryName;
-use quire_contract_ir::{
+use filament_contract_ir::{
     read_checked_package, CheckedOccurrenceRole, CheckedPackageDispatchResult, CheckedTerm,
 };
-use quire_driver::monitor::{
+use filament_driver::monitor::{
     admit_monitor_final_subject, MonitorPreparationError, MonitorPreparationErrorCode,
     MonitorPreparationRequest, MonitorSelectionField,
 };
-use quire_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause};
+use ix_trace_rs::trace;
+use qsl_semantics::library::LibraryName;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
@@ -133,9 +133,9 @@ fn another_subject_mapping_in_the_same_emission_cannot_replace_the_selected_clau
 #[trace("FR-015-AC-15")]
 #[test]
 fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
+    use filament_exact::{Origin, Role};
     use qsl_foundation::source::provenance::OccurrenceKey;
     use qsl_replay::MonitorSubject;
-    use quire_exact::{Origin, Role};
     for case in 0..5 {
         with_request(&FIRST, |request| {
             let original = FIRST.subject();
@@ -307,7 +307,7 @@ fn independent_clause_full_occurrence_and_existing_subject_must_still_match() {
 #[test]
 fn native_acquisition_refusals_and_limits_keep_their_complete_original_payloads() {
     with_request(&FIRST, |request| {
-        let evidence = quire_contract_ir::CheckedPackageEvidence::new();
+        let evidence = filament_contract_ir::CheckedPackageEvidence::new();
         let CheckedPackageDispatchResult::Refused(expected) =
             read_checked_package(FIRST.emission().package().bytes(), read_limits(), &evidence)
         else {
@@ -427,9 +427,9 @@ fn final_subject_cancellation_work_and_clock_continuation_preserve_the_original_
 #[trace("FR-015-AC-15")]
 #[test]
 fn producer_material_is_charged_before_early_identity_mismatches() {
+    use filament_exact::{NodeKey, Origin, PathSegment, Role};
     use qsl_foundation::source::provenance::OccurrenceKey;
     use qsl_replay::MonitorSubject;
-    use quire_exact::{NodeKey, Origin, PathSegment, Role};
     for case in 0..4 {
         with_request(&FIRST, |mut request| {
             let original = FIRST.subject();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently check original operation source through public FSL APIs.
+use filament_semantic_value::checking::CheckingLimits;
 use qsl_package::CheckedPackage;
 use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
-use quire_semantic_value::checking::CheckingLimits;
 
 /// Check the authored operation source without reusing producer evaluation state.
 pub fn checked(source: &str) -> CheckedPackage {

@@ -3,18 +3,18 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::{Integer, NodeKey, Rational};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{Integer, NodeKey, Rational};
-use quire_specification::{vectors_of, TestCase};
 
 fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = qsl_cst::parse(
         qsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-local-values"),

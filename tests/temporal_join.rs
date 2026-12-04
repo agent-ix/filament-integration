@@ -7,10 +7,14 @@ mod owners;
 mod projection_support;
 mod support;
 
+use filament_eval::CallFailure;
+use filament_exact::Meter;
 use filament_integration::temporal::{
     join_tl, project_tl, read_tl_join, ExpectedTlJoin, NativeProjectionInput, TlJoinCause,
     TlJoinDecision, TlJoinError, TlLimits, TlProjectionLimit, ValidatedTlProjection,
 };
+use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
+use filament_observation::authority::OpenClosed;
 use ix_trace_rs::trace;
 use owners::*;
 use projection_support::{with_case, with_case_scopes};
@@ -18,10 +22,6 @@ use qsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use qsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
 use qsl_package::checked_views::Closure;
 use qsl_package::BarePackage;
-use quire_eval::CallFailure;
-use quire_exact::Meter;
-use quire_mltl::report::{self, AssessmentExecution, ResultRelationInput};
-use quire_observation::authority::OpenClosed;
 use serde_json::{json, Value};
 use tl_mltl::wire::OwnerLimits;
 
@@ -450,7 +450,7 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
         missing.as_object_mut().unwrap().remove("native");
         mutations.push(serde_json::to_vec(&missing).unwrap());
         let mut version = original.clone();
-        version["version"] = json!("quire.native-temporal-join/v2");
+        version["version"] = json!("filament.native-temporal-join/v2");
         mutations.push(serde_json::to_vec(&version).unwrap());
         let mut decision = original.clone();
         decision["value"] = json!(false);
@@ -464,7 +464,7 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
         let mut duplicate = b"{\"value\":true,".to_vec();
         duplicate.extend_from_slice(&joined.bytes()[1..]);
         mutations.push(duplicate);
-        let mut out_of_order = b"{\"version\":\"quire.native-temporal-join/v1\",".to_vec();
+        let mut out_of_order = b"{\"version\":\"filament.native-temporal-join/v1\",".to_vec();
         let mut without_version = original.clone();
         without_version.as_object_mut().unwrap().remove("version");
         out_of_order.extend_from_slice(&serde_json::to_vec(&without_version).unwrap()[1..]);
@@ -1053,7 +1053,7 @@ fn actual_correction_request(
     advanced: projection_support::Case<'_>,
 ) -> qsl_eval::temporal::evidence::EvidenceRequest {
     let input = projection.native();
-    let selected = quire_contract_ir::CheckedOccurrence {
+    let selected = filament_contract_ir::CheckedOccurrence {
         role: input.occurrence.role.clone(),
         ordinal: input.occurrence.ordinal,
     };
@@ -1237,7 +1237,7 @@ fn with_progress_correction(
             let refusal = package
                 .evaluate_temporal_evidence(&input.occurrence.node, &unchanged, &mut meter)
                 .expect_err("ledger/relation alone must refuse unchanged input");
-            assert!(matches!(refusal, quire_eval::CallFailure::Admission(_)));
+            assert!(matches!(refusal, filament_eval::CallFailure::Admission(_)));
             let subject = qsl_package::checked_views::temporal_subject(
                 original.package(),
                 &input.occurrence.node,
@@ -1430,7 +1430,7 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
         let foreign = foreign.expect("genuine result for another request");
         let pair = |projection: &ValidatedTlProjection<'_>,
                     native: Option<&Result<EvaluatedEvidence, CallFailure>>,
-                    mapped: Option<&quire_mltl::contract_ir::ValidatedMappedResult>,
+                    mapped: Option<&filament_mltl::contract_ir::ValidatedMappedResult>,
                     decision: TlJoinDecision,
                     causes: &[TlJoinCause],
                     name: &str| {
@@ -1631,7 +1631,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
             .as_ref()
             .expect_err("the actual owner refuses a different clock binding");
         assert!(matches!(original, CallFailure::Admission(_)));
-        assert_eq!(meter.consumed(quire_exact::LimitKind::WorkUnits), 0);
+        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let joined = join_tl(
             &projection,
             Some(&outcome),
@@ -1653,20 +1653,20 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         assert_eq!(joined.causes().first(), Some(&TlJoinCause::ResultRefused));
         let record: Value = serde_json::from_slice(joined.bytes()).unwrap();
         assert_eq!(record["native"]["failure"], "admission");
-        let quire_eval::CallFailure::Admission(admission) = original else {
+        let filament_eval::CallFailure::Admission(admission) = original else {
             unreachable!()
         };
         let diagnostic = match admission.as_ref() {
-            quire_eval::CallAdmissionFailure::Refused(record)
-            | quire_eval::CallAdmissionFailure::Incomplete(record) => record,
+            filament_eval::CallAdmissionFailure::Refused(record)
+            | filament_eval::CallAdmissionFailure::Incomplete(record) => record,
         };
-        let quire_eval::CallAdmissionLocus::Member { name, index } = &diagnostic.locus else {
+        let filament_eval::CallAdmissionLocus::Member { name, index } = &diagnostic.locus else {
             panic!("the original clock refusal names its request member");
         };
         assert!(diagnostic.record.path.is_empty());
         assert!(diagnostic.record.kernel.is_none());
         let expected = json!({
-            "version": "quire.native-temporal-join/v1",
+            "version": "filament.native-temporal-join/v1",
             "correspondence": hex(projection.bytes()),
             "native": {
                 "failure": "admission", "kind": "refused",
@@ -1685,9 +1685,9 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         });
         assert_eq!(
             joined.bytes(),
-            quire_canonical::to_vec(
+            filament_canonical::to_vec(
                 &expected,
-                quire_canonical::Limits::new(TlLimits::default().max_bytes)
+                filament_canonical::Limits::new(TlLimits::default().max_bytes)
             )
             .unwrap(),
             "typed native records retain the complete established canonical wire bytes"
@@ -1752,7 +1752,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         .unwrap();
         assert_eq!(reread.bytes(), joined.bytes());
         assert_eq!(reread.native_call_failure(), Some(original));
-        assert_eq!(meter.consumed(quire_exact::LimitKind::WorkUnits), 0);
+        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let absent = join_tl(
             &projection,
             None,

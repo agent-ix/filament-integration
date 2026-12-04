@@ -12,10 +12,10 @@ mod oracle_observation;
 )]
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_eval::FamilyOutcome;
+use filament_exact::{LimitKind, ScalarLimits};
 use ix_trace_rs::trace;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use quire_eval::FamilyOutcome;
-use quire_exact::{LimitKind, ScalarLimits};
 const EXTRA:&str="unit inch : Distance = rational(127,5000) * m;
  dimension Area = Distance ^ 2; unit m2 : Area = rational(1,1); unit cm2 : Area = rational(1,10000) * m2;
  dimension Mass; unit kg : Mass = rational(1,1);
@@ -124,10 +124,10 @@ fn check_operation(
     name: &str,
     child: bool,
     l: ScalarLimits,
-    evaluation: &quire_eval::Evaluation,
-    meter: &quire_exact::Meter,
+    evaluation: &filament_eval::Evaluation,
+    meter: &filament_exact::Meter,
 ) {
-    use quire_exact::{ChargePoint as P, Incomplete, Integer, Outcome, Value};
+    use filament_exact::{ChargePoint as P, Incomplete, Integer, Outcome, Value};
     let FamilyOutcome::Evaluated(outcome) = &evaluation.outcome else {
         panic!("quantity operation family");
     };
@@ -147,7 +147,7 @@ fn check_operation(
         };
         assert_eq!(
             q.magnitude(),
-            &quire_exact::Rational::from_integer(Integer::from(3_i64))
+            &filament_exact::Rational::from_integer(Integer::from(3_i64))
         );
         assert_eq!(
             q.unit(),
@@ -194,7 +194,7 @@ fn check_operation(
             };
             assert_eq!(
                 q.magnitude(),
-                &quire_exact::Rational::new(Integer::from(127_i64), Integer::from(500_000_i64))
+                &filament_exact::Rational::new(Integer::from(127_i64), Integer::from(500_000_i64))
                     .expect("independent product")
             );
             assert_eq!(
@@ -273,8 +273,8 @@ fn check_operation(
 }
 
 fn refused_source(expression: &str, result: &str, nonzero: bool) -> qsl_forms::Expression {
+    use filament_semantic_value::checking::CheckingLimits;
     use qsl_semantics::check::{CheckCause, Obligation, PackageDeclarations};
-    use quire_semantic_value::checking::CheckingLimits;
     let functions = format!("function refused using v(): {result} pure {{ {expression} }}");
     let text = source::source_text(EXTRA, &functions);
     let parsed = qsl_cst::parse(
@@ -325,7 +325,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> qsl_forms::E
         if nonzero {
             CheckCause::Unproved(Obligation::Nonzero)
         } else {
-            CheckCause::IllTyped(quire_exact::IllTypedCause::TypeMismatch)
+            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
         }
     );
     let region = regions
@@ -353,15 +353,15 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> qsl_forms::E
 )]
 #[test]
 fn original_static_controls_and_public_zero_division_expression_keep_distinct_axes() {
-    use qsl_eval::value::CheckedPackageEvaluation;
-    use quire_exact::{
+    use filament_exact::{
         ChargePoint as P, IllTyped, IllTypedCause, Incomplete, Integer, Meter, Outcome, Quantity,
         Rational, Undefined,
     };
-    use quire_semantic_value::checking::{CheckMode, CheckingLimits};
-    use quire_semantic_value::quantity::{
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::quantity::{
         QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitTable,
     };
+    use qsl_eval::value::CheckedPackageEvaluation;
     source::bind(
         "U20",
         &["1 u1 + 2 u1", "1 u3 * 1 m", "L(0,0,0,0,0,0)"],
@@ -428,17 +428,17 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
                 QuantityOperation::Multiply(left, right)
             };
             assert_eq!(
-                quire_semantic_value::quantity::evaluate_quantity(operation, &mut meter),
+                filament_semantic_value::quantity::evaluate_quantity(operation, &mut meter),
                 Err(QuantityRefusal::IllTyped(IllTyped { cause }))
             );
         } else {
             let op = if operation == 2 {
-                quire_exact::ComparisonOperator::Less
+                filament_exact::ComparisonOperator::Less
             } else {
-                quire_exact::ComparisonOperator::Equal
+                filament_exact::ComparisonOperator::Equal
             };
             assert_eq!(
-                quire_semantic_value::quantity::compare_quantity(op, left, right, &mut meter),
+                filament_semantic_value::quantity::compare_quantity(op, left, right, &mut meter),
                 Err(IllTyped { cause })
             );
         }
@@ -454,7 +454,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     ));
     let mut meter = Meter::new(limits(0, 0, 0, 0, 0));
     assert!(matches!(
-        quire_semantic_value::quantity::convert_quantity(
+        filament_semantic_value::quantity::convert_quantity(
             table.resolve(&torque).expect("torque unit"),
             &target,
             &QuantityTarget::Exact,
@@ -555,12 +555,14 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
 )]
 #[test]
 fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence() {
-    use qsl_eval::value::CheckedPackageEvaluation;
-    use quire_exact::{
+    use filament_exact::{
         ChargePoint as P, Incomplete, Integer, Meter, Outcome, Quantity, Rational, Value,
     };
-    use quire_semantic_value::checking::{CheckMode, CheckingLimits};
-    use quire_semantic_value::quantity::{ConvertedValue, QuantityTarget, QuantityUnit, UnitTable};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::quantity::{
+        ConvertedValue, QuantityTarget, QuantityUnit, UnitTable,
+    };
+    use qsl_eval::value::CheckedPackageEvaluation;
     let original = source::original_with(EXTRA, FUNCTIONS);
     source::bind(
         "U22",
@@ -583,7 +585,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         ("areaCentimetres", "cm2", 40_000),
     ] {
         let (evaluation, _) = source::evaluate(&original, name, false, limits(128, 8, 8, 64, 4));
-        let FamilyOutcome::Evaluated(Outcome::Completed(quire_exact::Value::Quantity(q))) =
+        let FamilyOutcome::Evaluated(Outcome::Completed(filament_exact::Value::Quantity(q))) =
             evaluation.outcome
         else {
             panic!(
@@ -624,7 +626,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         &mut preparation,
     )
     .expect("original power preparation");
-    let FamilyOutcome::Evaluated(Outcome::Completed(quire_exact::Value::Quantity(area))) =
+    let FamilyOutcome::Evaluated(Outcome::Completed(filament_exact::Value::Quantity(area))) =
         evaluated.outcome
     else {
         panic!("original 4 square metres");
@@ -713,7 +715,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
             if target_name == "m2" { 3 } else { 6 },
             1,
         ));
-        let actual = quire_semantic_value::quantity::convert_quantity(
+        let actual = filament_semantic_value::quantity::convert_quantity(
             table
                 .resolve(&area)
                 .expect("original compound value resolved"),
@@ -829,7 +831,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         )),
     ] {
         let mut meter = Meter::new(limits(1, 0, 1, 3, 1));
-        let actual = quire_semantic_value::quantity::convert_quantity(
+        let actual = filament_semantic_value::quantity::convert_quantity(
             table
                 .resolve(&current)
                 .expect("prior explicit step identity retained"),

@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path};
 
-use quire_contract_ir::{
+use filament_contract_ir::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original source lifecycle helpers for the namespace and emission tests.
 
+use filament_contract_ir::{
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+};
+use filament_specification::{vectors_of, TestCase};
 use qsl_foundation::source::provenance::RawSourceRef;
 use qsl_package::{emit_checked, CheckedPackage};
 use qsl_semantics::check::CheckedGraph;
-use quire_contract_ir::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-};
-use quire_specification::{vectors_of, TestCase};
 use serde_json::Value;
 
 /// Complete source language and value profile selections.
 pub const HEADER: &str =
-    "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n";
+    "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 /// Original time dimension and millisecond unit declarations.
 pub const UNITS: &str =
     "dimension T;\nunit s : T = rational(1, 1);\nunit ms : T = rational(1, 1000) * s;\n";

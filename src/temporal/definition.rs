@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Integration-owned public bridge definition and strict selected membership.
 
-use quire_canonical::FixedShape;
+use filament_canonical::FixedShape;
 use serde::{Deserialize, Serialize};
 
 use super::{TlLimits, TlProjectionUsage};
@@ -101,8 +101,9 @@ pub fn read_tl_bridge_definition(
         });
     }
     let definition: Definition = serde_json::from_slice(bytes).map_err(|_| Refusal::Shape)?;
-    let canonical = quire_canonical::to_vec(&definition, quire_canonical::Limits::new(max_bytes))
-        .map_err(|_| Refusal::Canonical)?;
+    let canonical =
+        filament_canonical::to_vec(&definition, filament_canonical::Limits::new(max_bytes))
+            .map_err(|_| Refusal::Canonical)?;
     if canonical != bytes {
         return Err(Refusal::Canonical);
     }

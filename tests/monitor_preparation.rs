@@ -6,20 +6,20 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use ix_trace_rs::trace;
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedCallableReadErrorCode, CheckedMonitorClock, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedRational, CheckedTerm, ClockConfiguration,
     ExactTypeProjectionErrorCode, NativeJoinBudget, SelectedExactIdentities, TemporalBinding,
 };
-use quire_driver::monitor::{
+use filament_driver::monitor::{
     admit_monitor_clock_selection, admit_monitor_selection, project_monitor_initializer,
     MonitorPreparationError, MonitorPreparationErrorCode, MonitorPreparationRequest,
     MonitorSelection, MonitorSelectionField,
 };
-use quire_driver::monitor_refusal::TargetPremise;
-use quire_exact::{Cancel, CancelCause};
+use filament_driver::monitor_refusal::TargetPremise;
+use filament_exact::{Cancel, CancelCause};
+use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
@@ -639,8 +639,8 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
 #[test]
 fn native_operation_and_key_invariant_failures_retain_their_payloads() {
     // Direct decoding does not grant the native operation admission proof.
-    let operation: quire_contract_ir::CheckedApplicationOperation = serde_json::from_value(
-        serde_json::json!({"identity": "quire.op.integer.add", "mode": null,
+    let operation: filament_contract_ir::CheckedApplicationOperation = serde_json::from_value(
+        serde_json::json!({"identity": "filament.op.integer.add", "mode": null,
             "laws": [], "member": null, "constraints": [], "leaves": []}),
     )
     .unwrap();
@@ -656,9 +656,9 @@ fn native_operation_and_key_invariant_failures_retain_their_payloads() {
 
     // Invalid shape from the native fallible copier is an internal fault, not
     // an ordinary independently selected target inequality or temporal result.
-    let native = quire_exact::NodeKey::try_new("package".to_owned(), Vec::new(), 0)
+    let native = filament_exact::NodeKey::try_new("package".to_owned(), Vec::new(), 0)
         .expect_err("an empty original key path has no canonical shape");
-    assert_eq!(native, quire_exact::InvalidNodeKey::EmptyPath);
+    assert_eq!(native, filament_exact::InvalidNodeKey::EmptyPath);
     let wrapped = MonitorPreparationError::from(native);
     assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Internal);
     let MonitorPreparationError::Key(preserved) = wrapped else {

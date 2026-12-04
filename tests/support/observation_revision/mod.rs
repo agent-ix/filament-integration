@@ -4,17 +4,17 @@
 
 #![allow(dead_code)] // Each target uses a different part of the fixture.
 
-use quire_observation::authority::{
+use filament_observation::authority::{
     self as a, bundle, AuthoritySelection, Context, Document, History, Limits, OpenClosed,
     SubjectSelection, TemporalBoundary,
 };
-use quire_observation::{
+use filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
     Identity, Member, ObservationBinding, PackageSelection, QualifiedObservation, QualifiedSubject,
     ResourceLimits, ScopeKind, ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind,
     ValueState, Visibility, NATIVE_LINKED_PACKAGE_FORMAT, PRODUCER_INTERFACE_VERSION,
 };
-use quire_observation::{ProducerConfiguration, Revision};
+use filament_observation::{ProducerConfiguration, Revision};
 
 pub fn id(text: &str) -> Identity {
     Identity::new(text)

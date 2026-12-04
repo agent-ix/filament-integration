@@ -4,12 +4,12 @@
 #[path = "support/tc187_p8_source.rs"]
 mod source;
 
+use filament_exact::{Cancel, ValueType};
+use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
 use qsl_foundation::Code;
 use qsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{Cancel, ValueType};
-use quire_semantic_value::checking::CheckingLimits;
 
 fn u32() {
     source::vector(
@@ -80,17 +80,17 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
             })
         })
         .expect("inspect emitted");
-    let quire_contract_ir::CheckedTerm::Aggregate { members } = admitted
+    let filament_contract_ir::CheckedTerm::Aggregate { members } = admitted
         .term(&function.node_id)
         .expect("original function term")
     else {
         panic!("function aggregate");
     };
-    let quire_contract_ir::CheckedTerm::Binding { name, value } = &members[0] else {
+    let filament_contract_ir::CheckedTerm::Binding { name, value } = &members[0] else {
         panic!("parameters binding");
     };
     assert_eq!(name.as_ref(), "parameters");
-    let quire_contract_ir::CheckedTerm::Aggregate {
+    let filament_contract_ir::CheckedTerm::Aggregate {
         members: parameters,
     } = value.as_ref()
     else {
@@ -98,7 +98,7 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
     };
     assert_eq!(parameters.len(), 2);
     for (parameter, expected) in parameters.iter().zip([record, unit]) {
-        let quire_contract_ir::CheckedTerm::Reference { target } = parameter else {
+        let filament_contract_ir::CheckedTerm::Reference { target } = parameter else {
             panic!("original parameter reference");
         };
         let parameter = nodes

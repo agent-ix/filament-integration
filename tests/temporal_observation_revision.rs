@@ -8,8 +8,8 @@ use filament_integration::temporal::{
     read_observation_revision, ObservationAdmissionCode, ObservationAdmissionError,
     ObservationAdmissionLimit, ObservationAdmissionLimits,
 };
+use filament_observation::authority::{self as a, bundle, ErrorCode, Limits};
 use ix_trace_rs::trace;
-use quire_observation::authority::{self as a, bundle, ErrorCode, Limits};
 use support::Fixture;
 
 fn limits() -> ObservationAdmissionLimits {

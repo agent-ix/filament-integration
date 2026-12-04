@@ -5,10 +5,18 @@
 mod observation;
 use crate::support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
 use filament_integration::temporal::{
     project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
     TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
 };
+use filament_mltl::request::ObservationInputs;
+use filament_observation::authority::{self as a, bundle, Limits, OpenClosed};
+use filament_semantic_value::checking::CheckingLimits;
 use qsl_eval::temporal::{evidence::native_atom_operands, Valuation};
 use qsl_eval::temporal::{
     evidence::{
@@ -28,14 +36,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
-use quire_mltl::request::ObservationInputs;
-use quire_observation::authority::{self as a, bundle, Limits, OpenClosed};
-use quire_semantic_value::checking::CheckingLimits;
 use tl_mltl::wire::OwnerLimits;
 
 /// Parse and check original source without bypassing native temporal admission.
@@ -49,7 +49,7 @@ pub(crate) fn checked_formula(
     let source = if let Some(body) = formula.strip_prefix("@value ") {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
+profile v = "filament.value.complete/v1";
 profile t = "{profile}";
 temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     {body}
@@ -59,7 +59,7 @@ temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     } else {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.model.complete/v1";
+profile v = "filament.model.complete/v1";
 profile t = "{profile}";
 model M = "acme/orders";
 temporal Due using t over (g: M::Gadget) clock "events" on origin {{
@@ -282,8 +282,8 @@ pub(crate) fn packages(
     (first, second, clause.clone())
 }
 
-pub(crate) const EVENT: &str = "quire.temporal.event-position.false-extension/v1";
-pub(crate) const SAMPLE: &str = "quire.temporal.fixed-sample.false-extension/v1";
+pub(crate) const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
+pub(crate) const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Case<'a> {
@@ -575,7 +575,7 @@ pub(crate) fn with_case_watermark(
             clock_name: binding.clock_name.clone(),
             parameters: binding.clock.clone(),
         },
-        occurrence: Some(quire_contract_ir::CheckedOccurrence {
+        occurrence: Some(filament_contract_ir::CheckedOccurrence {
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
         }),

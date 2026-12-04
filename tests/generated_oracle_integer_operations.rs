@@ -12,18 +12,18 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
-use ix_trace_rs::trace;
-use qsl_package::emit_checked;
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
     ExactScalarOperation, OperationProvenance,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{Integer, LimitKind, Meter, Outcome, Value};
+use filament_eval::FamilyOutcome;
+use filament_exact::{Integer, LimitKind, Meter, Outcome, Value};
+use ix_trace_rs::trace;
+use qsl_package::emit_checked;
 
 #[derive(Clone, Copy)]
 enum ResultKind {
@@ -165,7 +165,7 @@ fn input_cases(row: &Row) -> Vec<(&[i64], ResultKind)> {
 #[test]
 fn original_integer_operations_agree_with_generated_native_observations() {
     let mut source = String::from(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n",
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
     );
     for row in ROWS {
         let result_type = match row.expected {
@@ -185,7 +185,7 @@ fn original_integer_operations_agree_with_generated_native_observations() {
     .expect("original checked source emits");
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -229,7 +229,7 @@ fn original_integer_operations_agree_with_generated_native_observations() {
     let mut driver = String::from(
         r#"
 mod oracle_observation;
-use quire_exact::{Integer,Meter,Outcome,ScalarLimits,Value};
+use filament_exact::{Integer,Meter,Outcome,ScalarLimits,Value};
 fn lift<T>(outcome: Outcome<T>, value: impl FnOnce(T)->Value)->Outcome<Value> {
     match outcome { Outcome::Completed(v)=>Outcome::Completed(value(v)), Outcome::Undefined(v)=>Outcome::Undefined(v), Outcome::Refused(v)=>Outcome::Refused(v), Outcome::Incomplete(v)=>Outcome::Incomplete(v) }
 }
@@ -349,9 +349,9 @@ fn observe() {
                     .join(", ");
                 driver.push_str(&format!(r#"
 {{ let mut meter=Meter::new({:?});
-let actual=quire_exact_scalar_oracles::{}({}, &mut meter).expect("original scalar operand admission");
+let actual=filament_exact_scalar_oracles::{}({}, &mut meter).expect("original scalar operand admission");
 let actual=lift(actual,{});
-let losses=Vec::<quire_semantic_value::loss::ValueLoss>::new();
+let losses=Vec::<filament_semantic_value::loss::ValueLoss>::new();
 println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter)); }}
 "#, family_scalar_limits::limits(work), generated.symbol, arguments, lift));
             }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Run checked FSL scalar source against the public runtime operation.
 
+use filament_eval::FamilyOutcome;
+use filament_exact::{
+    DivisionMember, DivisionProfile, Integer, IntegerDomain, LimitKind, Meter, Outcome,
+    ScalarLimits, Value,
+};
+use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
 use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use qsl_package::CheckedPackage;
 use qsl_semantics::check::PackageDeclarations;
 use qsl_semantics::model::intake::SelectedModels;
 use qsl_semantics::model::object_environment::ObjectEnvironment;
-use quire_eval::FamilyOutcome;
-use quire_exact::{
-    DivisionMember, DivisionProfile, Integer, IntegerDomain, LimitKind, Meter, Outcome,
-    ScalarLimits, Value,
-};
-use quire_semantic_value::checking::CheckingLimits;
 
 #[path = "ir669_div07_backend.rs"]
 mod div07_backend;
@@ -33,7 +33,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
 fn assert_scalar_counters(fsl: &Meter, runtime: &Meter) {
     assert_eq!(
         fsl.admitted_charges()[0].point,
-        quire_exact::ChargePoint::FunctionCall
+        filament_exact::ChargePoint::FunctionCall
     );
     for counter in LimitKind::ALL {
         let call_work = u64::from(counter == LimitKind::WorkUnits);
@@ -46,7 +46,7 @@ fn assert_scalar_counters(fsl: &Meter, runtime: &Meter) {
 }
 
 fn assert_fspec_row(id: &str) {
-    let rows: Vec<_> = quire_specification::vectors_of(quire_specification::TestCase::Tc192)
+    let rows: Vec<_> = filament_specification::vectors_of(filament_specification::TestCase::Tc192)
         .filter(|row| row.id == id)
         .collect();
     let [row] = rows.as_slice() else {
@@ -59,7 +59,11 @@ fn assert_fspec_row(id: &str) {
     assert!(!row.expected.is_empty(), "{id} needs authored expectation");
 }
 
-fn pending_fsl_case(vector: &quire_specification::QualificationVector, ticket: &str, reason: &str) {
+fn pending_fsl_case(
+    vector: &filament_specification::QualificationVector,
+    ticket: &str,
+    reason: &str,
+) {
     assert!(
         !vector.inputs.is_empty(),
         "{} needs authored inputs",
@@ -77,7 +81,7 @@ fn pending_fsl_case(vector: &quire_specification::QualificationVector, ticket: &
 #[test]
 fn tc192_dispatches_every_lock_selected_row() {
     let mut seen = std::collections::BTreeSet::new();
-    for vector in quire_specification::vectors_of(quire_specification::TestCase::Tc192) {
+    for vector in filament_specification::vectors_of(filament_specification::TestCase::Tc192) {
         assert!(
             seen.insert(vector.id),
             "duplicate FSpec TC-192 ID {}",
@@ -134,7 +138,7 @@ fn tc192_dispatches_every_lock_selected_row() {
 }
 
 fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
-    let mut declarations = assembled_source(source, "quire.value.complete/v1");
+    let mut declarations = assembled_source(source, "filament.value.complete/v1");
     if let Some(profile) = profile {
         use qsl_semantics::value::{admit_integer_division, DefinitionRole};
         let role = match profile {
@@ -194,7 +198,7 @@ fn modulo_through_fsl_matches_runtime() {
     assert_eq!(runtime_value, Integer::from(2_i64));
     assert_eq!(
         qsl_meter.admitted_charges()[0].point,
-        quire_exact::ChargePoint::FunctionCall
+        filament_exact::ChargePoint::FunctionCall
     );
     assert_eq!(
         &qsl_meter.admitted_charges()[1..],
@@ -235,7 +239,7 @@ fn checked_modulo(
         .expect("the checked function evaluates");
 
     let mut runtime_meter = Meter::new(runtime_limits);
-    let runtime = quire_eval::modulo(
+    let runtime = filament_eval::modulo(
         &Integer::from(a),
         &Integer::from(b),
         &domain,
@@ -288,7 +292,7 @@ fn checked_division_with_limits(
         panic!("FSL division did not reach evaluation: {:?}", fsl.outcome);
     };
     let mut runtime_meter = Meter::new(runtime_limits);
-    let runtime_outcome = quire_exact::divide(
+    let runtime_outcome = filament_exact::divide(
         profile,
         member,
         &Integer::from(a),
@@ -441,10 +445,10 @@ fn modulus_charge_prefix_and_denials_match_runtime() {
         result_units: 1,
     };
     for (work, expected_point) in [
-        (0, quire_exact::ChargePoint::IntegerModulusOperands),
-        (1, quire_exact::ChargePoint::IntegerModulusArithmetic),
-        (2, quire_exact::ChargePoint::IntegerModulusDomain),
-        (3, quire_exact::ChargePoint::IntegerModulusResultRetain),
+        (0, filament_exact::ChargePoint::IntegerModulusOperands),
+        (1, filament_exact::ChargePoint::IntegerModulusArithmetic),
+        (2, filament_exact::ChargePoint::IntegerModulusDomain),
+        (3, filament_exact::ChargePoint::IntegerModulusResultRetain),
     ] {
         let runtime_limits = ScalarLimits {
             work_units: work,
@@ -634,7 +638,7 @@ fn modulus_does_not_follow_selected_division_law() {
             panic!("DIV-02 FSL result under {profile:?}: {:?}", fsl.outcome);
         };
         let mut rt_meter = Meter::new(LIMITS);
-        let rt = quire_eval::modulo(
+        let rt = filament_eval::modulo(
             &Integer::from(-7_i64),
             &Integer::from(3_i64),
             &IntegerDomain::Mathematical,
@@ -655,8 +659,8 @@ fn modulus_does_not_follow_selected_division_law() {
 fn integer_division_definition_admission_precedes_evaluation() {
     assert_fspec_row("DIV-03");
     assert_fspec_row("DIV-09");
+    use filament_semantic_value::definition::{PackageCause, PackageRefusal};
     use qsl_semantics::value::{admit_integer_division, DefinitionRole};
-    use quire_semantic_value::definition::{PackageCause, PackageRefusal};
 
     let truncating = DefinitionRole::IntegerDivisionTruncating.reference();
     let floor = DefinitionRole::IntegerDivisionFloor.reference();
@@ -735,7 +739,7 @@ fn integer_operator_source_spans_survive_form_building() {
     for expression in ["7 rem 3", "-7 mod 3"] {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"quire.value.complete/v1\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
              function op using v(): Integer pure {{ {expression} }}"
         );
         let parsed = qsl_cst::parse(
@@ -768,7 +772,7 @@ fn rational_slash_never_becomes_integer_division() {
     assert_fspec_row("DIV-18");
     let no_rational_expectation = assembled_source(
         "function op using v(): Integer pure { 7 / 3 }",
-        "quire.value.complete/v1",
+        "filament.value.complete/v1",
     )
     .check(CheckingLimits::default());
     assert!(
@@ -793,24 +797,24 @@ fn rational_slash_never_becomes_integer_division() {
     else {
         panic!("DIV-18 rational slash result: {:?}", evaluation.outcome);
     };
-    let seven = quire_exact::Rational::from_integer(Integer::from(7_i64));
-    let three = quire_exact::Rational::from_integer(Integer::from(3_i64));
+    let seven = filament_exact::Rational::from_integer(Integer::from(7_i64));
+    let three = filament_exact::Rational::from_integer(Integer::from(3_i64));
     let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = quire_exact::evaluate_rational_arithmetic(
-        quire_exact::RationalArithmetic::Divide(&seven, &three),
+    let runtime = filament_exact::evaluate_rational_arithmetic(
+        filament_exact::RationalArithmetic::Divide(&seven, &three),
         None,
         &mut runtime_meter,
     );
     assert_eq!(runtime, Outcome::Completed(qsl_value.clone()));
     assert_eq!(
         qsl_value,
-        quire_exact::Rational::new(Integer::from(7_i64), Integer::from(3_i64))
+        filament_exact::Rational::new(Integer::from(7_i64), Integer::from(3_i64))
             .expect("nonzero denominator")
     );
     assert!(qsl_meter
         .admitted_charges()
         .iter()
-        .any(|charge| charge.point == quire_exact::ChargePoint::RationalArithmeticOperands));
+        .any(|charge| charge.point == filament_exact::ChargePoint::RationalArithmeticOperands));
     assert_eq!(
         &qsl_meter.admitted_charges()[1..],
         runtime_meter.admitted_charges()
@@ -927,15 +931,18 @@ fn integer_arithmetic_size_charge_is_exact_and_one_under() {
 fn arithmetic_charge_injection_stops_before_result_allocation() {
     use std::num::NonZeroU64;
     for (operator, point) in [
-        ("div", quire_exact::ChargePoint::IntegerDivisionArithmetic),
-        ("mod", quire_exact::ChargePoint::IntegerModulusArithmetic),
+        (
+            "div",
+            filament_exact::ChargePoint::IntegerDivisionArithmetic,
+        ),
+        ("mod", filament_exact::ChargePoint::IntegerModulusArithmetic),
     ] {
         let source = format!(
             "function op using v(a: Integer, b: Integer): Integer pure {{ a {operator} b }}"
         );
         let profile = (operator == "div").then_some(DivisionProfile::Truncating);
         let package = checked_package(&source, profile);
-        let denial = quire_exact::InjectedDenial {
+        let denial = filament_exact::InjectedDenial {
             point,
             occurrence: NonZeroU64::new(1).expect("one occurrence"),
         };
@@ -956,7 +963,7 @@ fn arithmetic_charge_injection_stops_before_result_allocation() {
         };
         let mut runtime_meter = Meter::new(LIMITS).with_injected_denial(denial);
         let runtime = if operator == "div" {
-            quire_exact::divide(
+            filament_exact::divide(
                 DivisionProfile::Truncating,
                 DivisionMember::Quotient,
                 &Integer::from(7_i64),
@@ -965,7 +972,7 @@ fn arithmetic_charge_injection_stops_before_result_allocation() {
                 &mut runtime_meter,
             )
         } else {
-            quire_eval::modulo(
+            filament_eval::modulo(
                 &Integer::from(7_i64),
                 &Integer::from(3_i64),
                 &IntegerDomain::Mathematical,

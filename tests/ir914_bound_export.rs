@@ -12,6 +12,24 @@ use std::fs;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
+use filament_checked::key::DeclarationKey;
+use filament_contract_codegen::{
+    execute_kani_obligation, execute_kani_scalar_native, BackendDescriptor, BackendKind,
+    BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
+    ContractRequestPosition, GenerationContexts, KaniExecutionRequest, KaniInstallation,
+    KaniRunOutcome, KaniScalarNativeRequest, KindOutput, ObligationDisposition, RoutedGeneration,
+    RoutedGenerationError, RoutedGenerationItem, ScalarLimits,
+};
+use filament_contract_ir::{
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageV2, ContractPackageV1,
+};
+use filament_driver::{
+    build_registry, drive, CompileInput, Driven, DriverRefusal, GenerationInput, KaniInput,
+    ProviderManifest, QslCg, Upstream,
+};
+use filament_eval::FamilyOutcome;
+use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
 use ix_trace_rs::trace;
 use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use qsl_foundation::source::provenance::OccurrenceKey;
@@ -23,24 +41,6 @@ use qsl_route::Candidate;
 use qsl_semantics::check::AbstractionKey;
 use qsl_semantics::model::intake::{package_input, PackageInput};
 use qsl_semantics::value::DefinitionRole;
-use quire_checked::key::DeclarationKey;
-use quire_contract_codegen::{
-    execute_kani_obligation, execute_kani_scalar_native, BackendDescriptor, BackendKind,
-    BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
-    ContractRequestPosition, GenerationContexts, KaniExecutionRequest, KaniInstallation,
-    KaniRunOutcome, KaniScalarNativeRequest, KindOutput, ObligationDisposition, RoutedGeneration,
-    RoutedGenerationError, RoutedGenerationItem, ScalarLimits,
-};
-use quire_contract_ir::{
-    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, ContractPackageV1,
-};
-use quire_driver::{
-    build_registry, drive, CompileInput, Driven, DriverRefusal, GenerationInput, KaniInput,
-    ProviderManifest, QslCg, Upstream,
-};
-use quire_eval::FamilyOutcome;
-use quire_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
 
 struct ExportVector {
     envelope: RefCell<Option<BackendProviderEnvelope>>,
@@ -224,7 +224,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
         None,
         GenerationInput {
             kani: Some(KaniInput {
-                ceilings: quire_contract_codegen::ProofCeilings {
+                ceilings: filament_contract_codegen::ProofCeilings {
                     memory_bytes: NonZeroU64::new(64 * 1024 * 1024).expect("positive ceiling"),
                     wall_clock: Duration::from_secs(30),
                 },
@@ -290,7 +290,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
     );
 }
 
-fn kani_registry() -> quire_driver::AdmittedRegistry {
+fn kani_registry() -> filament_driver::AdmittedRegistry {
     build_registry(&[ProviderManifest {
         identity: "kani".to_owned(),
         advertises: vec![(
@@ -307,7 +307,7 @@ fn kani_registry() -> quire_driver::AdmittedRegistry {
 fn generation_input() -> GenerationInput<'static> {
     GenerationInput {
         kani: Some(KaniInput {
-            ceilings: quire_contract_codegen::ProofCeilings {
+            ceilings: filament_contract_codegen::ProofCeilings {
                 memory_bytes: NonZeroU64::new(64 * 1024 * 1024).expect("positive ceiling"),
                 wall_clock: Duration::from_secs(30),
             },
@@ -515,7 +515,7 @@ fn drive_integer_step() -> Driven {
         None,
         GenerationInput {
             kani: Some(KaniInput {
-                ceilings: quire_contract_codegen::ProofCeilings {
+                ceilings: filament_contract_codegen::ProofCeilings {
                     memory_bytes: NonZeroU64::new(16 * 1024 * 1024 * 1024)
                         .expect("positive ceiling"),
                     wall_clock: Duration::from_secs(600),
@@ -625,7 +625,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
     .unwrap_or_else(|error| panic!("generated scalar proof/native run: {:?}", error.class()));
     assert_eq!(
         receipt.proof_evidence().outcome,
-        quire_contract_codegen::KaniRunOutcome::Verified
+        filament_contract_codegen::KaniRunOutcome::Verified
     );
     assert!(receipt.proof_evidence().success_checks > 0);
     let qsl = driven
@@ -730,6 +730,7 @@ fn qsl_integer_addition_mutant_falsifies_the_generated_scalar_proof() {
     };
     assert!(counterexample.contains(mutant.identity.harness_symbol.as_str()));
     assert!(counterexample.contains("Check for `assertion`"));
-    assert!(counterexample
-        .contains("the oracle must complete with exactly the native quire.op.integer.add result"));
+    assert!(counterexample.contains(
+        "the oracle must complete with exactly the native filament.op.integer.add result"
+    ));
 }

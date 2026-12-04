@@ -160,7 +160,7 @@ pub(crate) fn expected_members(
         })).collect::<Vec<_>>(),
         "intervals": case.subject.formula_graph().iter().map(|node| {
             let (lower, upper) = match &node.interval {
-                Some(quire_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
+                Some(filament_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
                     (dec(lower), upper.as_ref().map_or(Value::Null, dec)),
                 _ => (Value::Null, Value::Null),
             };
@@ -211,9 +211,9 @@ pub(crate) fn expected_members(
 
 /// RFC 8785 bytes of the expected members.
 pub(crate) fn canonical(members: &Map<String, Value>) -> Vec<u8> {
-    quire_canonical::to_vec(
+    filament_canonical::to_vec(
         &Value::Object(members.clone()),
-        quire_canonical::Limits::new(1 << 30),
+        filament_canonical::Limits::new(1 << 30),
     )
     .expect("canonical expected record")
 }

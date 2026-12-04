@@ -16,21 +16,21 @@ mod source;
 
 use std::collections::BTreeMap;
 
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_eval::FamilyOutcome;
+use filament_exact::{
+    ChargePoint, Incomplete, Integer, LimitKind, Meter, Outcome, ScalarLimits, Undefined, Value,
+};
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
+use filament_semantic_value::unit::compound_unit_id;
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use qsl_package::CheckedPackage;
 use qsl_semantics::check::PackageDeclarations;
 use qsl_semantics::model::intake::SelectedModels;
 use qsl_semantics::model::object_environment::ObjectEnvironment;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use quire_eval::FamilyOutcome;
-use quire_exact::{
-    ChargePoint, Incomplete, Integer, LimitKind, Meter, Outcome, ScalarLimits, Undefined, Value,
-};
-use quire_semantic_value::checking::{CheckMode, CheckingLimits};
-use quire_semantic_value::semantic_node::IDENTITY_LIMITS;
-use quire_semantic_value::unit::compound_unit_id;
-use quire_specification::{vectors_of, TestCase};
 
 const U13_INPUTS: &str = "Raise `2 m` to integer power `18446744073709551616` with `ScalarLimitsV1 { integer_bits: 64, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 0, value_occurrences: 1, work_units: 5, result_units: 1 }`";
 const U13_EXPECTED: &str = "`incomplete { limit_kind: integer_bits, limit: 64, consumed: 2, next_charge: 36893488147419103232, charge_point: unit.rational-arithmetic }` before the power is computed, since the amount is `abs(n) × maxparts(2) = 2^64 × 2`; `next_charge` exceeds `u64::MAX` and is reported exactly";
@@ -53,7 +53,7 @@ fn bind_vector(id: &str, input: &str, expected: &str) {
 fn source(declarations: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     )
 }
 

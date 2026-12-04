@@ -12,20 +12,20 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
-use ix_trace_rs::trace;
-use qsl_package::{emit_checked, EmitLimits};
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
     ExactScalarOperation, OperationProvenance,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{
+use filament_eval::FamilyOutcome;
+use filament_exact::{
     admit_text, LimitKind, Meter, Outcome, Text, TextPayload, TextProfile, TextType, Value,
 };
+use ix_trace_rs::trace;
+use qsl_package::{emit_checked, EmitLimits};
 
 struct Row {
     name: &'static str,
@@ -146,7 +146,7 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
         })
         .collect::<Vec<_>>();
     let mut source = String::from(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n",
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
     );
     for case in &cases {
         source.push_str(&format!(
@@ -162,7 +162,7 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
     .expect("original checked source emits");
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -191,8 +191,8 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
     let mut driver = String::from(
         r#"
 mod oracle_observation;
-use quire_exact::{admit_text,Meter,Outcome,ScalarLimits,TextPayload,TextProfile,TextType,Value};
-fn text(value: &str, profile: TextProfile) -> quire_exact::Text {
+use filament_exact::{admit_text,Meter,Outcome,ScalarLimits,TextPayload,TextProfile,TextType,Value};
+fn text(value: &str, profile: TextProfile) -> filament_exact::Text {
     admit_text(&TextPayload::from_utf8(value.as_bytes()).expect("authored UTF-8"),
         &TextType::new(0,16,profile).expect("authored text bounds"),
         &mut Meter::new(ScalarLimits { integer_bits:1024,decimal_digits:1024,scale_expansion:1024,text_input_bytes:1024,text_scalars:1024,normalized_scalars:1024,unit_edges:1024,value_occurrences:1024,work_units:1024,result_units:1024 }))
@@ -288,8 +288,8 @@ fn observe() {
                 expected.push(oracle_observation::snapshot(&outcome, &losses, &meter));
                 driver.push_str(&format!(r#"
 {{ let left=text({:?},TextProfile::{:?}); let right=text({:?},TextProfile::{:?}); let mut meter=Meter::new({:?});
-let actual=quire_exact_scalar_oracles::{}(&left,&right,&mut meter).expect("original text operand admission");
-let losses=Vec::<quire_semantic_value::loss::ValueLoss>::new();
+let actual=filament_exact_scalar_oracles::{}(&left,&right,&mut meter).expect("original text operand admission");
+let losses=Vec::<filament_semantic_value::loss::ValueLoss>::new();
 println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&lift(actual),&losses,&meter)); }}
 "#, left_input, case.profile, right_input, case.profile, family_scalar_limits::limits(work), generated.symbol));
             }

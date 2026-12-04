@@ -12,10 +12,10 @@ mod oracle_observation;
 )]
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_eval::FamilyOutcome;
+use filament_exact::{LimitKind, ScalarLimits};
 use ix_trace_rs::trace;
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use quire_eval::FamilyOutcome;
-use quire_exact::{LimitKind, ScalarLimits};
 
 const EXTRA: &str = "unit inch : Distance = rational(127,5000) * m;
  dimension Temperature; unit K : Temperature = rational(1,1);
@@ -51,7 +51,7 @@ fn limits(i: u64, d: u64, e: u64, o: u64, w: u64, r: u64) -> ScalarLimits {
     }
 }
 fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
-    use quire_exact::{
+    use filament_exact::{
         ChargePoint as P, Incomplete, InexactTarget, Integer, IntegerInterval, Outcome, Refusal,
         RoundingMode, Value,
     };
@@ -228,7 +228,7 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
         };
         assert_eq!(
             actual.magnitude(),
-            &quire_exact::Rational::new(Integer::from(n), Integer::from(d))
+            &filament_exact::Rational::new(Integer::from(n), Integer::from(d))
                 .expect("independent rational")
         );
         assert_eq!(
@@ -247,7 +247,7 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
             panic!("one rounded carrier loss");
         };
         assert_eq!(&loss.location, function.body.location());
-        let quire_semantic_value::loss::ValueLoss::Decimal(decimal) = &loss.loss else {
+        let filament_semantic_value::loss::ValueLoss::Decimal(decimal) = &loss.loss else {
             panic!("decimal rounding loss");
         };
         assert_eq!(decimal.exact_numerator(), &Integer::from(127_i64));

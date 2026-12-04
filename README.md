@@ -65,7 +65,7 @@ lock file.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lock-dark.svg">
-  <img alt="The version lock is Cargo.lock. It pins quire-spec-language, filament-core-data, quire-canonical, quire-contract-ir, quire-eval, quire-semantic-value, ix-trace-rs, quire-contract-codegen, quire-contract-runtime, quire-driver, quire-exact, quire-mltl, quire-observation, quire-rs, quire-specification, quire-verification-contracts, quire-walk, tl-mltl, tl-syntax each to one exact commit, so every crate of a repository resolves to a single copy." src="docs/images/lock-light.svg">
+  <img alt="The version lock is Cargo.lock. It pins filament-spec-language, filament-core-data, filament-canonical, filament-contract-ir, filament-eval, filament-semantic-value, ix-trace-rs, filament-contract-codegen, filament-contract-runtime, filament-driver, filament-exact, filament-mltl, filament-observation, quire-rs, filament-specification, filament-verification-contracts, filament-walk, tl-mltl, tl-syntax each to one exact commit, so every crate of a repository resolves to a single copy." src="docs/images/lock-light.svg">
 </picture>
 
 To move the lock, run `cargo update -p <crate>` for the repository you want and
@@ -75,7 +75,7 @@ commit the new `Cargo.lock` together with a passing test run.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ecosystem-dark.svg">
-  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, quire-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
+  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, filament-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
 ## Building and testing

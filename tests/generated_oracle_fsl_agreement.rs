@@ -6,15 +6,15 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
-use ix_trace_rs::trace;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
-use quire_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
-use quire_contract_ir::{
+use filament_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
+use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };
-use quire_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::checking::CheckingLimits;
+use ix_trace_rs::trace;
+use qsl_package::{emit_checked, CheckedPackage};
+use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
 
 /// The actual producer package and its independently read emitted V2 package.
 struct Admitted {
@@ -25,7 +25,7 @@ struct Admitted {
 fn admit(source: &str) -> Admitted {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{source}"
+         profile v = \"filament.value.complete/v1\";\n{source}"
     );
     let parsed = qsl_cst::parse(
         qsl_foundation::SourceIdentity::new("agent-ix", "oracle-agreement"),
@@ -90,8 +90,8 @@ fn operation_nodes(package: &CheckedPackageV2, identity: &str) -> Vec<CheckedNod
     nodes
 }
 
-fn limits() -> quire_exact::ScalarLimits {
-    quire_exact::ScalarLimits {
+fn limits() -> filament_exact::ScalarLimits {
+    filament_exact::ScalarLimits {
         integer_bits: 1024,
         decimal_digits: 1024,
         scale_expansion: 1024,
@@ -106,9 +106,9 @@ fn limits() -> quire_exact::ScalarLimits {
 }
 
 fn boolean_outcome(
-    outcome: quire_exact::Outcome<quire_exact::Value>,
-) -> quire_exact::Outcome<bool> {
-    use quire_exact::{Outcome, Value};
+    outcome: filament_exact::Outcome<filament_exact::Value>,
+) -> filament_exact::Outcome<bool> {
+    use filament_exact::{Outcome, Value};
     match outcome {
         Outcome::Completed(Value::Boolean(value)) => Outcome::Completed(value),
         Outcome::Completed(other) => panic!("the authority must return Boolean: {other:?}"),
@@ -124,7 +124,7 @@ fn boolean_outcome(
 #[test]
 fn generated_boolean_negation_matches_the_actual_fsl_body() {
     let admitted = admit("function negation using v(): Boolean pure { not false }");
-    let nodes = operation_nodes(&admitted.ir, "quire.op.boolean.not");
+    let nodes = operation_nodes(&admitted.ir, "filament.op.boolean.not");
     let items = derive_exact_scalar_items(&admitted.ir, &nodes)
         .into_iter()
         .map(|item| item.expect("admitted scalar derives"))
@@ -134,7 +134,7 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
     let [claim] = output.claim_map.items.as_slice() else {
         panic!("one negation claim")
     };
-    let quire_contract_codegen::ClaimDisposition::Generated(generated) = &claim.result else {
+    let filament_contract_codegen::ClaimDisposition::Generated(generated) = &claim.result else {
         panic!("real negation must generate: {:?}", claim.result);
     };
     let identity = admitted
@@ -147,7 +147,7 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
         .graph()
         .function_by_identity(identity)
         .expect("the admitted function body");
-    let mut qsl_meter = quire_exact::Meter::new(limits());
+    let mut qsl_meter = filament_exact::Meter::new(limits());
     let qsl = qsl_eval::value::evaluate_closed_with_frame(
         &admitted.qsl,
         body.body,
@@ -157,7 +157,7 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
         &mut qsl_meter,
     )
     .expect("the actual closed FSL body evaluates");
-    let quire_eval::FamilyOutcome::Evaluated(qsl_outcome) = qsl.outcome else {
+    let filament_eval::FamilyOutcome::Evaluated(qsl_outcome) = qsl.outcome else {
         panic!("the actual FSL body must reach its value family");
     };
     assert!(
@@ -173,13 +173,13 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
     let driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Meter, ScalarLimits}};
+use filament_exact::{{Meter, ScalarLimits}};
 #[test]
 fn observe() {{
     let mut meter = Meter::new({:?});
-    let actual = quire_exact_scalar_oracles::{}(false, &mut meter)
+    let actual = filament_exact_scalar_oracles::{}(false, &mut meter)
         .expect("generated operand admission");
-    let losses = Vec::<quire_semantic_value::loss::ValueLoss>::new();
+    let losses = Vec::<filament_semantic_value::loss::ValueLoss>::new();
     println!("IT019_OBSERVATION {{}}", oracle_observation::snapshot(&actual, &losses, &meter));
 }}
 "#,
@@ -198,9 +198,9 @@ fn observe() {{
 #[test]
 fn unbounded_fsl_integer_source_retains_the_codegen_bound_refusal() {
     let admitted = admit("function unbounded using v(): Integer pure { 4 + 1 }");
-    let nodes = operation_nodes(&admitted.ir, "quire.op.integer.add");
+    let nodes = operation_nodes(&admitted.ir, "filament.op.integer.add");
     let results = derive_exact_scalar_items(&admitted.ir, &nodes);
-    let [Err(quire_contract_codegen::ExactScalarRefusal::RequiresBound { unbounded_type })] =
+    let [Err(filament_contract_codegen::ExactScalarRefusal::RequiresBound { unbounded_type })] =
         results.as_slice()
     else {
         panic!("the unbounded source retains RequiresBound: {results:?}")
@@ -222,11 +222,11 @@ fn unbounded_fsl_integer_source_retains_the_codegen_bound_refusal() {
 #[trace("TC-099")]
 #[test]
 fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operation() {
+    use filament_exact::{Integer, Meter, Outcome, Value};
     use qsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
     use qsl_semantics::model::object_environment::ObjectEnvironment;
-    use quire_exact::{Integer, Meter, Outcome, Value};
     let admitted = admit("function step using v(x: Int[0, 9]): Int[0,10] pure { x + 1 }");
-    let nodes = operation_nodes(&admitted.ir, "quire.op.integer.add");
+    let nodes = operation_nodes(&admitted.ir, "filament.op.integer.add");
     assert_eq!(
         nodes.len(),
         1,
@@ -244,9 +244,9 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
     assert_eq!(claim.node_id, nodes[0]);
     assert_eq!(
         claim.operation.provenance,
-        quire_contract_codegen::OperationProvenance::IrConfirmed
+        filament_contract_codegen::OperationProvenance::IrConfirmed
     );
-    let quire_contract_codegen::ClaimDisposition::Generated(oracle) = &claim.result else {
+    let filament_contract_codegen::ClaimDisposition::Generated(oracle) = &claim.result else {
         panic!("the source claim must really generate: {:?}", claim.result);
     };
     assert!(
@@ -310,7 +310,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
     };
     assert_eq!(selected_value, &Integer::from(5_i64));
     assert_eq!(narrowed_value, selected_value);
-    let quire_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(returned))) =
+    let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(returned))) =
         &evaluation.outcome
     else {
         panic!("the typed call must complete: {:?}", evaluation.outcome)
@@ -321,14 +321,14 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
     let driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Integer, Meter, ScalarLimits}};
+use filament_exact::{{Integer, Meter, ScalarLimits}};
 #[test]
 fn observe() {{
     let mut meter = Meter::new({:?});
-    let actual = quire_exact_scalar_oracles::{}(&Integer::from(4_i64), &Integer::from(1_i64), &mut meter)
+    let actual = filament_exact_scalar_oracles::{}(&Integer::from(4_i64), &Integer::from(1_i64), &mut meter)
         .expect("generated operand admission");
     println!("IT019_OBSERVATION {{:?}}", actual);
-    let losses = Vec::<quire_semantic_value::loss::ValueLoss>::new();
+    let losses = Vec::<filament_semantic_value::loss::ValueLoss>::new();
     println!("IT019_OBSERVATION {{}}", oracle_observation::snapshot(&actual, &losses, &meter));
 }}
 "#,
@@ -368,14 +368,14 @@ fn bounded_scalar_entry_retains_the_real_quantity_value_position_refusals() {
         function qless using v(a: Quantity<m>, b: Quantity<m>): Boolean pure { a < b }\n",
     );
     for identity in [
-        "quire.op.quantity.add",
-        "quire.op.quantity.convert",
-        "quire.op.quantity.lt",
+        "filament.op.quantity.add",
+        "filament.op.quantity.convert",
+        "filament.op.quantity.lt",
     ] {
         let nodes = operation_nodes(&admitted.ir, identity);
         assert_eq!(nodes.len(), 1, "one real {identity} source application");
         let results = derive_exact_scalar_items(&admitted.ir, &nodes);
-        let [Err(quire_contract_codegen::ExactScalarRefusal::RequiresBound { unbounded_type })] =
+        let [Err(filament_contract_codegen::ExactScalarRefusal::RequiresBound { unbounded_type })] =
             results.as_slice()
         else {
             panic!("current bounded-profile {identity}: {results:?}")
@@ -407,11 +407,11 @@ mod function_agreement;
 #[test]
 fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting() {
     for (syntax, identity) in [
-        ("and", "quire.op.boolean.and"),
-        ("or", "quire.op.boolean.or"),
-        ("implies", "quire.op.boolean.implies"),
-        ("=", "quire.op.boolean.eq"),
-        ("!=", "quire.op.boolean.ne"),
+        ("and", "filament.op.boolean.and"),
+        ("or", "filament.op.boolean.or"),
+        ("implies", "filament.op.boolean.implies"),
+        ("=", "filament.op.boolean.eq"),
+        ("!=", "filament.op.boolean.ne"),
     ] {
         for left in [false, true] {
             for right in [false, true] {
@@ -428,7 +428,8 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                 let [claim] = output.claim_map.items.as_slice() else {
                     panic!("one truth claim");
                 };
-                let quire_contract_codegen::ClaimDisposition::Generated(generated) = &claim.result
+                let filament_contract_codegen::ClaimDisposition::Generated(generated) =
+                    &claim.result
                 else {
                     panic!("actual Boolean family must generate: {:?}", claim.result);
                 };
@@ -441,7 +442,7 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                 for work in [1024, 0, 1] {
                     let mut allowance = limits();
                     allowance.work_units = work;
-                    let mut meter = quire_exact::Meter::new(allowance);
+                    let mut meter = filament_exact::Meter::new(allowance);
                     let result = qsl_eval::value::evaluate_closed_with_frame(
                         &admitted.qsl,
                         function.body,
@@ -451,7 +452,7 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                         &mut meter,
                     )
                     .expect("genuine closed Boolean body");
-                    let quire_eval::FamilyOutcome::Evaluated(outcome) = result.outcome else {
+                    let filament_eval::FamilyOutcome::Evaluated(outcome) = result.outcome else {
                         panic!("actual Boolean value family");
                     };
                     let losses = result
@@ -467,27 +468,27 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                 }
                 let lazy = matches!(
                     items[0].operation,
-                    quire_contract_codegen::ExactScalarOperation::Boolean {
+                    filament_contract_codegen::ExactScalarOperation::Boolean {
                         right_may_stop: true,
                         ..
                     }
                 );
                 let arguments = if lazy {
-                    format!("{left}, || quire_exact::Outcome::Completed({right})")
+                    format!("{left}, || filament_exact::Outcome::Completed({right})")
                 } else {
                     format!("{left}, {right}")
                 };
                 let driver = format!(
                     r#"
 mod oracle_observation;
-use quire_exact::{{Meter,ScalarLimits}};
+use filament_exact::{{Meter,ScalarLimits}};
 #[test]
 fn observe() {{
     for work in [1024,0,1] {{
         let mut allowance = {:?}; allowance.work_units = work;
         let mut meter = Meter::new(allowance);
-        let actual = quire_exact_scalar_oracles::{}({},&mut meter).expect("actual admitted Boolean arguments");
-        let losses=Vec::<quire_semantic_value::loss::ValueLoss>::new();
+        let actual = filament_exact_scalar_oracles::{}({},&mut meter).expect("actual admitted Boolean arguments");
+        let losses=Vec::<filament_semantic_value::loss::ValueLoss>::new();
         println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter));
     }}
 }}

@@ -13,6 +13,18 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
+use filament_contract_codegen::{
+    derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
+    ExactScalarOperation,
+};
+use filament_contract_ir::{
+    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageV2ReadResult, CheckedTerm,
+};
+use filament_eval::FamilyOutcome;
+use filament_exact::{LimitKind, Meter, Outcome, Value};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{ACME_COLORS_COMPARISON_SOURCE, ACME_COLORS_DOMAIN_PACKAGE};
 use ix_trace_rs::trace;
 use qsl_semantics::{
     check::PackageDeclarations,
@@ -21,18 +33,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_codegen::{
-    derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
-    ExactScalarOperation,
-};
-use quire_contract_ir::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedTerm,
-};
-use quire_eval::FamilyOutcome;
-use quire_exact::{LimitKind, Meter, Outcome, Value};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{ACME_COLORS_COMPARISON_SOURCE, ACME_COLORS_DOMAIN_PACKAGE};
 
 /// Work allowances: ample, exhausted before the first charge, and exhausted after one to three
 /// admitted charges.
@@ -41,23 +41,23 @@ const WORK: [u64; 5] = [1024, 0, 1, 2, 3];
 /// Host-side reconstruction of the genuine `Red` and `Green` members, run inside the generated
 /// crate's driver so the generated oracle receives the same model members FSL evaluates.
 const MEMBERS: &str = r#"
-fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, quire_semantic_value::enumeration::EnumValue> {
+fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, filament_semantic_value::enumeration::EnumValue> {
     let compiled = qsl_replay::compile_admitted(
         qsl_replay::CompileUnit { source: qsl_replay::SourceIdentity::new("agent-ix", "enum-comparison"), package_name: "agent-ix/enum-comparison".to_owned(), path: "enum-comparison.native", bytes: source.as_bytes() },
         [document.as_bytes()], &qsl_replay::DependencyInput::default(), qsl_replay::StageLimits::default(), qsl_replay::ReplayLimits::default(),
     ).expect("original colors source compiles");
     let wire: serde_json::Value = serde_json::from_slice(compiled.package().bytes()).expect("emission JSON");
-    let mut evidence = quire_contract_model::CheckedPackageEvidence::new();
+    let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().expect("features") { evidence.support_feature(feature.as_str().expect("feature")); }
     evidence.insert_domain_package_document("acme/colors", document.as_bytes()).expect("colors evidence");
-    let quire_contract_model::CheckedPackageV2ReadResult::Admitted(package) = quire_contract_model::CheckedPackageV2::read(compiled.package().bytes(), quire_contract_model::CheckedPackageReadLimits::bounded(), &evidence) else { panic!("enum package admits"); };
+    let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) = filament_contract_model::CheckedPackageV2::read(compiled.package().bytes(), filament_contract_model::CheckedPackageReadLimits::bounded(), &evidence) else { panic!("enum package admits"); };
     let term_data = package.checked_term_data().expect("term data");
     let mut witnesses = std::collections::BTreeMap::new();
     for decision in &term_data.equality_decisions { for member in &decision.enum_members { witnesses.insert(member.case.to_string(), member); } }
     let first = witnesses["Red"];
     let declared = package.resolved_graph().nodes.iter().find(|node| node.node_id == first.enum_type).expect("enum declaration");
     let graph = compiled.context().wire_graph();
-    let declaration = quire_semantic_value::enumeration::EnumDeclaration::new(graph.key(&declared.node_id).expect("declaration key"), false, witnesses.keys().cloned().collect()).expect("declaration");
+    let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(graph.key(&declared.node_id).expect("declaration key"), false, witnesses.keys().cloned().collect()).expect("declaration");
     witnesses.into_iter().map(|(case, witness)| { let value = declaration.member(&case, graph.key(&witness.member).expect("member key")).expect("member"); (case, value) }).collect()
 }
 "#;
@@ -132,10 +132,10 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
         .into_iter()
         .zip(functions)
         .zip([
-            quire_exact::ComparisonOperator::Equal,
-            quire_exact::ComparisonOperator::Equal,
-            quire_exact::ComparisonOperator::NotEqual,
-            quire_exact::ComparisonOperator::NotEqual,
+            filament_exact::ComparisonOperator::Equal,
+            filament_exact::ComparisonOperator::Equal,
+            filament_exact::ComparisonOperator::NotEqual,
+            filament_exact::ComparisonOperator::NotEqual,
         ])
         .map(|((derived, (name, _, _)), operator)| {
             let item = derived.unwrap_or_else(|error| panic!("{name}: CG derivation: {error:?}"));
@@ -152,8 +152,8 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
             assert_eq!(
                 operation.identity(),
                 Some(match operator {
-                    quire_exact::ComparisonOperator::Equal => "quire.op.enum.eq",
-                    _ => "quire.op.enum.ne",
+                    filament_exact::ComparisonOperator::Equal => "filament.op.enum.eq",
+                    _ => "filament.op.enum.ne",
                 })
             );
             item
@@ -167,7 +167,7 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     let mut driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Meter, Outcome, ScalarLimits, Value}};
+use filament_exact::{{Meter, Outcome, ScalarLimits, Value}};
 fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
     match outcome {{ Outcome::Completed(v) => Outcome::Completed(Value::Boolean(v)), Outcome::Undefined(v) => Outcome::Undefined(v), Outcome::Refused(v) => Outcome::Refused(v), Outcome::Incomplete(v) => Outcome::Incomplete(v) }}
 }}
@@ -251,7 +251,7 @@ let red = &members["Red"];
             driver.push_str(&format!(
                 r#"
 {{ let mut meter=Meter::new({allowance:?}); meter.enable_charge_capture(64,256);
-let actual=lift(quire_exact_scalar_oracles::{oracle}(red,&members[{right:?}],&mut meter).expect("genuine members are valid input"));
+let actual=lift(filament_exact_scalar_oracles::{oracle}(red,&members[{right:?}],&mut meter).expect("genuine members are valid input"));
 let capture=meter.take_charge_capture().expect("capture enabled").expect("complete capture");
 let (admitted,denied)=oracle_observation::split(capture.events());
 println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&admitted,&denied,&meter)); }}
@@ -268,10 +268,10 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
             &output.artifacts,
             &driver,
             concat!(
-                "quire-eval = { git = \"https://github.com/agent-ix/quire-eval\", branch = \"main\", default-features = false }\n",
-                "qsl-replay = { git = \"https://github.com/agent-ix/quire-spec-language\", branch = \"main\" }\n",
-                "quire-contract-model = { git = \"https://github.com/agent-ix/quire-contract-ir\", branch = \"main\" }\n",
-                "quire-semantic-value = { git = \"https://github.com/agent-ix/quire-semantic-value\", branch = \"main\" }\n",
+                "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
+                "qsl-replay = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
+                "filament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", branch = \"main\" }\n",
+                "filament-semantic-value = { git = \"https://github.com/agent-ix/filament-semantic-value\", branch = \"main\" }\n",
                 "serde_json = \"1\"\n",
             ),
         ),

@@ -5,6 +5,7 @@ mod support;
 
 use std::fs;
 
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
@@ -13,7 +14,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_specification::{vectors_of, TestCase};
 use serde_json::{json, Value};
 
 const P: &str = "acme/orders";
@@ -95,7 +95,7 @@ fn assemble_refusal(
     };
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          {P_SELECTION}\n{q_selection}{declarations}"
     );
     let parsed = qsl_cst::parse(

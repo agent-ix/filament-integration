@@ -12,19 +12,19 @@ mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
 
-use ix_trace_rs::trace;
-use qsl_package::emit_checked;
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
     ExactScalarOperation, OperationProvenance,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{Decimal, Integer, LimitKind, Meter, Outcome, Value};
-use quire_semantic_value::loss::ValueLoss;
+use filament_eval::FamilyOutcome;
+use filament_exact::{Decimal, Integer, LimitKind, Meter, Outcome, Value};
+use filament_semantic_value::loss::ValueLoss;
+use ix_trace_rs::trace;
+use qsl_package::emit_checked;
 
 /// What the work-1024 observation must be.
 #[derive(Clone, Copy)]
@@ -236,7 +236,7 @@ fn decimal(coefficient: i64, scale: u32) -> Decimal {
 #[test]
 fn original_decimal_operations_agree_with_generated_native_observations() {
     let mut source = String::from(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n",
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
     );
     for row in ROWS {
         source.push_str(&format!(
@@ -252,7 +252,7 @@ fn original_decimal_operations_agree_with_generated_native_observations() {
     .expect("original Decimal source emits");
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -282,9 +282,9 @@ fn original_decimal_operations_agree_with_generated_native_observations() {
     let mut driver = String::from(
         r#"
 mod oracle_observation;
-use quire_exact::{Decimal,Integer,Meter,Outcome,ScalarLimits,Value};
-use quire_semantic_value::loss::ValueLoss;
-fn decimal_observation(outcome: Outcome<quire_exact::DecimalResult>)->(Outcome<Value>,Vec<ValueLoss>) {
+use filament_exact::{Decimal,Integer,Meter,Outcome,ScalarLimits,Value};
+use filament_semantic_value::loss::ValueLoss;
+fn decimal_observation(outcome: Outcome<filament_exact::DecimalResult>)->(Outcome<Value>,Vec<ValueLoss>) {
     match outcome {
         Outcome::Completed(result)=>{ let losses=result.loss().cloned().map(ValueLoss::Decimal).into_iter().collect(); (Outcome::Completed(Value::Decimal(result.value().clone())),losses) }
         Outcome::Undefined(v)=>(Outcome::Undefined(v),Vec::new()),
@@ -408,7 +408,7 @@ fn observe() {
                 driver.push_str(&format!(
                     r#"
 {{ let mut meter=Meter::new({:?});
-let actual=quire_exact_scalar_oracles::{}({}, &mut meter).expect("Decimal operand admission");
+let actual=filament_exact_scalar_oracles::{}({}, &mut meter).expect("Decimal operand admission");
 let (actual,losses)={observe}(actual);
 println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter)); }}
 "#,

@@ -5,6 +5,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_ir::{
+    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+};
+use filament_observation::authority::{
+    bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
+    OpenClosed,
+};
 use qsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
     Valuation,
@@ -19,13 +26,6 @@ use qsl_eval::temporal::{
 use qsl_package::checked_views::instance_bound_atoms;
 use qsl_package::checked_views::{
     Activation, Classification, Closure, Support, Target, TemporalSubjectView,
-};
-use quire_contract_ir::{
-    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
-};
-use quire_observation::authority::{
-    bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
-    OpenClosed,
 };
 
 use super::{

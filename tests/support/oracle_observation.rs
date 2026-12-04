@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mechanical observation shared by the host and generated native test.
 
-use quire_exact::{ChargeAdmission, ChargeEvent, ChargePoint, LimitKind, Meter, Outcome};
+use filament_exact::{ChargeAdmission, ChargeEvent, ChargePoint, LimitKind, Meter, Outcome};
 
 /// Preserve the entire typed result, loss descriptors, ordered admitted charges
 /// and all counters. This formats observations; it evaluates no operation.

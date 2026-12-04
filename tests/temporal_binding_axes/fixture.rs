@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-source packages for capture and shared-declaration correspondence.
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    TemporalForm,
+};
 use filament_integration::temporal::NativeProjectionInput;
+use filament_semantic_value::checking::CheckingLimits;
 use qsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
 use qsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
@@ -16,12 +22,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
-};
-use quire_semantic_value::checking::CheckingLimits;
 
 use crate::{
     projection_support::{self, Case, EVENT},
@@ -35,7 +35,7 @@ pub(super) fn declarations(body: &str) -> String {
 pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.model.complete/v1\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
          profile t = \"{EVENT}\";\n\
          model M = \"acme/orders\";\n{declarations}\n"
     );

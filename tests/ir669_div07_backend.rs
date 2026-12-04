@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
+use filament_contract_codegen::ProofCeilings;
+use filament_driver::{
+    build_registry, drive, CompileInput, GenerationInput, KaniInput, ProviderManifest, QslCg,
+};
+use filament_exact::Cancel;
 use ix_trace_rs::trace;
 use qsl_foundation::SourceIdentity;
 use qsl_replay::spine::SpineLimits;
-use quire_contract_codegen::ProofCeilings;
-use quire_driver::{
-    build_registry, drive, CompileInput, GenerationInput, KaniInput, ProviderManifest, QslCg,
-};
-use quire_exact::Cancel;
 
-fn finite_kani_registry() -> quire_driver::AdmittedRegistry {
+fn finite_kani_registry() -> filament_driver::AdmittedRegistry {
     build_registry(&[ProviderManifest {
         identity: "kani".to_owned(),
         advertises: vec![(
@@ -34,7 +34,7 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
     let declaration = "function op using v(a: Int[0, 9], b: Int[1, 3]): Integer pure { a mod b }";
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"quire.value.complete/v1\";\n{declaration}\n"
+             profile v = \"filament.value.complete/v1\";\n{declaration}\n"
     );
     let driven = drive(
         &QslCg,
@@ -63,7 +63,7 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
     )
     .expect("typed FSL division request reaches negotiation");
     assert_eq!(driven.settlements.len(), 1, "result bound");
-    let quire_contract_codegen::Disposition::Unsupported { cause } = &driven.settlements[0]
+    let filament_contract_codegen::Disposition::Unsupported { cause } = &driven.settlements[0]
         .backend
         .as_ref()
         .expect("backend settled")
@@ -74,7 +74,7 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
             driven.settlements
         );
     };
-    let quire_contract_codegen::Cause::KaniFormRefused {
+    let filament_contract_codegen::Cause::KaniFormRefused {
         form,
         refusal,
         backend,
@@ -85,21 +85,21 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
     assert_eq!(backend, "kani");
     assert_eq!(
         form.operation_identity.as_deref(),
-        Some("quire.op.integer.mod")
+        Some("filament.op.integer.mod")
     );
-    let quire_contract_codegen::UnsupportedObligation::OperationNotRendered {
+    let filament_contract_codegen::UnsupportedObligation::OperationNotRendered {
         operation_identity,
         derived_domains,
     } = refusal
     else {
         panic!("native operation refusal: {refusal:?}");
     };
-    assert_eq!(operation_identity, "quire.op.integer.mod");
+    assert_eq!(operation_identity, "filament.op.integer.mod");
     assert_eq!(derived_domains.len(), 2);
     for (domain, (expected_lower, expected_upper)) in
         derived_domains.iter().zip([("0", "9"), ("1", "3")])
     {
-        let quire_contract_codegen::DerivedDomain::IntegerRange {
+        let filament_contract_codegen::DerivedDomain::IntegerRange {
             bound,
             lower,
             upper,

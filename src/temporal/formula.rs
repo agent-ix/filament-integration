@@ -3,11 +3,11 @@
 
 use std::{collections::BTreeMap, io};
 
+use filament_contract_ir::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
 use qsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
-use quire_contract_ir::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
 use tl_syntax::{
     FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
     SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,

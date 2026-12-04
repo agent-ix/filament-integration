@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-022: atomic projection through the original native and TL owner APIs.
 
-use qsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
-use qsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
-use quire_contract_ir::{CheckedNodeId, CheckedPackageV2};
-use quire_mltl::request::{
+use filament_contract_ir::{CheckedNodeId, CheckedPackageV2};
+use filament_mltl::request::{
     self, ObservationInputs, RequestInput, TemporalInput, ValidatedTemporalRequest,
 };
-use quire_observation::authority::clock;
+use filament_observation::authority::clock;
+use qsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
+use qsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
 use tl_mltl::{
     past::history::ValidatedPositionHistory,
     wire::{OwnerLimits, OwnerReadError, ValidatedTrace},
@@ -332,7 +332,7 @@ pub enum TlProjectionError {
     NonIntegerNumber,
     /// Original canonical writer refusal.
     #[error("correspondence encoding refused: {0}")]
-    Canonical(#[source] quire_canonical::Error),
+    Canonical(#[source] filament_canonical::Error),
     /// Supplied record bytes differ from the reconstructed record.
     #[error("projection correspondence differs from the complete expected value")]
     Correspondence,
@@ -405,7 +405,7 @@ impl TlInput {
 pub struct ValidatedTlProjection<'a> {
     package: &'a CheckedPackageV2,
     bytes: Vec<u8>,
-    source: &'a quire_contract_ir::CheckedSourceMapEntry,
+    source: &'a filament_contract_ir::CheckedSourceMapEntry,
     formula: TlFormulaComponent,
     propositions: PropositionMapDocument,
     input: TlInput,
@@ -439,7 +439,7 @@ impl<'a> ValidatedTlProjection<'a> {
         &self.bytes
     }
     /// Original admitted source occurrence and all exact half-open source spans.
-    pub fn source(&self) -> &'a quire_contract_ir::CheckedSourceMapEntry {
+    pub fn source(&self) -> &'a filament_contract_ir::CheckedSourceMapEntry {
         self.source
     }
     /// Actual owner-admitted formula and original predicate relation.
@@ -553,8 +553,8 @@ fn check_intervals(
     subject: &TemporalSubjectView<'_>,
     budget: &mut Budget,
 ) -> Result<(), TlProjectionError> {
+    use filament_contract_ir::CheckedOperationInterval as Interval;
     use qsl_package::checked_views::FormulaOperation as Op;
-    use quire_contract_ir::CheckedOperationInterval as Interval;
     budget.charge(subject.formula_graph().len(), None)?;
     for node in subject.formula_graph() {
         if !matches!(

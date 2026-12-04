@@ -5,6 +5,9 @@ mod support;
 
 use std::fs;
 
+use filament_exact::{Integer, Rational};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_foundation::SourceIdentity;
 use qsl_package::{emit_checked, CheckedPackage};
@@ -16,9 +19,6 @@ use qsl_semantics::{
     },
     value::nominal_payload::NominalPayload,
 };
-use quire_exact::{Integer, Rational};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, TestCase};
 use serde_json::{json, Value};
 
 const MODEL_IDENTITY: &str = "acme/orders";
@@ -74,7 +74,7 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
     public_u11r();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          model P = \"{MODEL_IDENTITY}\";\n\
          unit cm : P::L = rational(1, 100) * P::m;\n\
          function use_cm using v(d: Quantity<cm>): Boolean pure {{ true }}\n"

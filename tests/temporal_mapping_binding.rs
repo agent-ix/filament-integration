@@ -3,7 +3,13 @@
 
 mod support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    TemporalForm,
+};
 use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
+use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
 use qsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
 use qsl_semantics::{
@@ -13,12 +19,6 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
-};
-use quire_semantic_value::checking::CheckingLimits;
 
 /// Emit once and admit twice: the packages have equal contents and distinct owners.
 fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
@@ -26,8 +26,8 @@ fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
     let source = r#"language "ix:native" edition "1-draft";
-profile v = "quire.model.complete/v1";
-profile t = "quire.temporal.event-position.false-extension/v1";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.event-position.false-extension/v1";
 model M = "acme/orders";
 temporal Due using t over (g: M::Gadget) clock "events" on origin {
     eventually[0,2] holds(true)

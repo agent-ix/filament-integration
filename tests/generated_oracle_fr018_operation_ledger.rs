@@ -4,7 +4,7 @@
 //! outcome, every ordered admitted per-charge request and every counter.
 //!
 //! The FSL side is the public `call_observing_applications` ledger. The
-//! generated side is quire-exact's production scoped charge capture around the
+//! generated side is filament-exact's production scoped charge capture around the
 //! generated oracle call. Neither side subtracts or precharges anything.
 
 #[path = "support/family_function_selection.rs"]
@@ -21,31 +21,31 @@ mod oracle_observation;
 use family_function_selection::body;
 use family_scalar_limits::limits;
 
+use filament_contract_codegen::{
+    generate_composite_equality_oracles, routed_contract_lowering_profile, ClaimDisposition,
+    CompositeEqualityItem, CompositeEqualityRefusal, ContractDriverResultSelection,
+    ContractRequestPosition, EqualityOperandDescriptor, EqualityOperatorKind,
+};
+use filament_contract_ir::{
+    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
+    ContractPackageWireV1,
+};
+use filament_eval::FamilyOutcome;
+use filament_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
+use filament_semantic_value::object_closure::ObjectClosure;
 use ix_trace_rs::trace;
 use qsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
 use qsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
 };
-use quire_contract_codegen::{
-    generate_composite_equality_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    CompositeEqualityItem, CompositeEqualityRefusal, ContractDriverResultSelection,
-    ContractRequestPosition, EqualityOperandDescriptor, EqualityOperatorKind,
-};
-use quire_contract_ir::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
-    ContractPackageWireV1,
-};
-use quire_eval::FamilyOutcome;
-use quire_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
-use quire_semantic_value::object_closure::ObjectClosure;
 
 /// Original declarations, closed input constructors and one comparison per
 /// operator for each selected shape.
 const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\n",
-    "profile v = \"quire.value.complete/v1\";\n",
+    "profile v = \"filament.value.complete/v1\";\n",
     "tuple Pair(Boolean, Boolean);\n",
     "union Choice { First, Second }\n",
     "union PayloadChoice { Left(Int[0,9]), Right(Int[0,9]) }\n",
@@ -134,7 +134,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
     )
     .expect("original FR-018 source checks and emits");
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquisition.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -283,7 +283,7 @@ fn composite_equality_ledgers_match_the_generated_oracle() {
     let mut driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Meter, Outcome, ScalarLimits, Value}};
+use filament_exact::{{Meter, Outcome, ScalarLimits, Value}};
 fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
     match outcome {{ Outcome::Completed(v) => Outcome::Completed(Value::Boolean(v)), Outcome::Undefined(v) => Outcome::Undefined(v), Outcome::Refused(v) => Outcome::Refused(v), Outcome::Incomplete(v) => Outcome::Incomplete(v) }}
 }}
@@ -291,9 +291,9 @@ fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
 fn observe() {{
 let source={SOURCE:?};
 let acquired=qsl_replay::acquire_checked_closure(qsl_replay::CompileUnit {{source:qsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&qsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
-let mut evidence=quire_contract_model::CheckedPackageEvidence::new();
-evidence.support_feature("quire.value.complete/v1");
-let quire_contract_model::CheckedPackageV2ReadResult::Admitted(package)=quire_contract_model::CheckedPackageV2::read(acquired.package().bytes(),quire_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
+let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
+evidence.support_feature("filament.value.complete/v1");
+let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
 let handle=acquired.handle();
 let owner=qsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
 let construct=|name:&str| -> Value {{
@@ -301,11 +301,11 @@ let construct=|name:&str| -> Value {{
     let [declaration]=declarations.as_slice() else {{panic!("original constructor declaration");}};
     let key=acquired.context().wire_graph().key(&declaration.node_id).expect("constructor key");
     let selected=handle.lookup_callable(&owner,&key).expect("constructor selection");
-    let environment=qsl_replay::ApplicationEnvironment::new(quire_semantic_value::object_closure::ObjectClosure::default());
+    let environment=qsl_replay::ApplicationEnvironment::new(filament_semantic_value::object_closure::ObjectClosure::default());
     let mut registry=handle.registry();
     let mut meter=Meter::new({ample:?});
     let evaluation=registry.begin_call(&selected,Vec::new(),&environment,&mut meter).expect("constructor admission").run().expect("constructor evaluation");
-    match evaluation.outcome {{ quire_eval::FamilyOutcome::Evaluated(Outcome::Completed(value))=>value, _=>panic!("constructor completes") }}
+    match evaluation.outcome {{ filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value))=>value, _=>panic!("constructor completes") }}
 }};
 "#,
         ample = limits(1024),
@@ -338,7 +338,7 @@ let construct=|name:&str| -> Value {{
             expected.push(format!("input {left:?} {right:?}"));
             driver.push_str(&format!(
                 r#"
-{{ let prepared=quire_composite_equality_oracles::{environment}(Some(acquired.context())).expect("prepared environment");
+{{ let prepared=filament_composite_equality_oracles::{environment}(Some(acquired.context())).expect("prepared environment");
 let left=construct({left_name:?}); let right=construct({right_name:?});
 println!("IT019_OBSERVATION input {{:?}} {{:?}}",left,right);
 "#,
@@ -423,7 +423,7 @@ println!("IT019_OBSERVATION input {{:?}} {{:?}}",left,right);
                 driver.push_str(&format!(
                     r#"
 {{ let mut meter=Meter::new({allowance:?}); meter.enable_charge_capture(64,256);
-let actual=lift(quire_composite_equality_oracles::{oracle}(&prepared,&left,&right,&mut meter));
+let actual=lift(filament_composite_equality_oracles::{oracle}(&prepared,&left,&right,&mut meter));
 let capture=meter.take_charge_capture().expect("capture enabled").expect("complete capture");
 let (admitted,denied)=oracle_observation::split(capture.events());
 println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&admitted,&denied,&meter)); }}
@@ -445,7 +445,7 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
         generated_oracle::execute_with(
             &output.artifacts,
             &driver,
-            "quire-eval = { git = \"https://github.com/agent-ix/quire-eval\", branch = \"main\", default-features = false }\n",
+            "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
         ),
         expected
     );
@@ -520,7 +520,7 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
     let flag_type = items[1].left.source_type.clone();
     changed[1].left = EqualityOperandDescriptor::typed(pair_type.clone());
     let refused = generate(&changed);
-    let claim = |output: &quire_contract_codegen::CompositeEqualityOracles,
+    let claim = |output: &filament_contract_codegen::CompositeEqualityOracles,
                  node: &CheckedNodeId| {
         output
             .claim_map
@@ -580,7 +580,7 @@ fn family_checked(source: &str) -> qsl_package::CheckedPackage {
             Vec::new(),
         )
         .expect("original source assembles")
-        .check(quire_semantic_value::checking::CheckingLimits::default())
+        .check(filament_semantic_value::checking::CheckingLimits::default())
         .expect("original source checks"),
     )
 }

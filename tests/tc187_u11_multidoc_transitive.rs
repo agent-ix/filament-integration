@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 document-order and transitive-dimension first refusals.
 
+use filament_exact::{Cancel, Integer, Rational};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_foundation::source::provenance::RawSourceRef;
 use qsl_semantics::check::{
@@ -8,8 +10,6 @@ use qsl_semantics::check::{
     TopologyRetained,
 };
 use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{Cancel, Integer, Rational};
-use quire_specification::{vectors_of, TestCase};
 
 const U11Q_INPUTS: &str = "Document 1 declares `dimension T;` and `unit z : T = 0;`; document 2 declares `dimension L;` and `unit u_self : L = 1 * u_self;`; the request lists document 1 before document 2; then the request lists document 2 before document 1";
 const U11Q_EXPECTED: &str = "the first run: `invalid_package`/`invalid-value` at `z` (`T` is processed first); the second run: `invalid_package`/`definition-cycle` retaining `u_self -> u_self` (`L` is processed first) (FR-142-AC-17)";
@@ -33,7 +33,7 @@ fn vector(id: &str, inputs: &str, expected: &str) {
 fn source(declarations: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     )
 }
 

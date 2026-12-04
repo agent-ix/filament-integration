@@ -3,23 +3,23 @@
 
 use std::num::NonZeroU64;
 
+use filament_eval::FamilyOutcome;
+use filament_exact::{
+    AdmittedCharge, ChargePoint, Incomplete, InjectedDenial, Integer, LimitKind, Meter, Outcome,
+    Quantity, Rational, ScalarLimits, Value,
+};
+use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
+use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
 use qsl_replay::{
     AdmittedContext, AdmittedUnit, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{
-    AdmittedCharge, ChargePoint, Incomplete, InjectedDenial, Integer, LimitKind, Meter, Outcome,
-    Quantity, Rational, ScalarLimits, Value,
-};
-use quire_semantic_value::quantity::{convert_quantity, QuantityTarget};
-use quire_specification::{vectors_of, TestCase};
 
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;
 
 const HEADER: &str =
-    "language \"ix:native\" edition \"1-draft\"; profile v = \"quire.value.complete/v1\";";
+    "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\";";
 const LENGTH: &str = "dimension L; unit m : L = rational(1, 1); unit cm : L = rational(1, 100) * m; unit metre_alias : L = rational(1, 1) * m;";
 const TEMPERATURE: &str = "dimension Theta; unit K : Theta = rational(1, 1); unit degC : Theta = rational(1, 1) * K + rational(5463, 20); unit degF : Theta = rational(5, 9) * K + rational(45967, 180);";
 
@@ -298,8 +298,8 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
         unit(&context, "m").quantity_unit().dimension()
     );
     let (
-        quire_semantic_value::quantity::QuantityUnit::Declared(alias),
-        quire_semantic_value::quantity::QuantityUnit::Declared(metre),
+        filament_semantic_value::quantity::QuantityUnit::Declared(alias),
+        filament_semantic_value::quantity::QuantityUnit::Declared(metre),
     ) = (
         unit(&context, "metre_alias").quantity_unit(),
         unit(&context, "m").quantity_unit(),
@@ -395,9 +395,9 @@ fn native_normalization_uses_original_admitted_dimension_maps() {
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
-    use quire_checked::node::NodeKind;
-    use quire_exact::{ArithmeticOperator, ValueType};
-    use quire_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation, UnitScope};
+    use filament_checked::node::NodeKind;
+    use filament_exact::{ArithmeticOperator, ValueType};
+    use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation, UnitScope};
 
     bind("U02", "Normalize `(L*T)/T` and `L^0`", "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map");
     for expression in ["(1 m * 1 s) / 1 s", "1 m ^ 0"] {
@@ -521,7 +521,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     assert!(terms.is_empty());
                     assert_eq!(identified.unit().dimension().exponents().count(), 0);
                 } else {
-                    let quire_semantic_value::quantity::QuantityUnit::Declared(m) =
+                    let filament_semantic_value::quantity::QuantityUnit::Declared(m) =
                         unit(&context, "m").quantity_unit()
                     else {
                         panic!("original declared m");

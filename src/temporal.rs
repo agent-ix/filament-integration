@@ -3,10 +3,10 @@
 //!
 //! This check admits no TL projection and invokes neither evaluator.
 
+use filament_contract_ir::CheckedPackageV2;
 use qsl_package::checked_views::{
     mapping_support, Classification, Closure, MappingRefusal, TemporalSubjectView,
 };
-use quire_contract_ir::CheckedPackageV2;
 
 /// Why a supplied classification cannot be consumed for this admitted subject.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

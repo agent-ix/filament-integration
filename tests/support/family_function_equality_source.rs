@@ -12,7 +12,7 @@ use qsl_replay::{
 /// Original declarations, selected call occurrences and closed input constructors.
 pub const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\n",
-    "profile v = \"quire.value.complete/v1\";\n",
+    "profile v = \"filament.value.complete/v1\";\n",
     "tuple Pair(Boolean, Boolean);\n",
     "record Flag { flag: Boolean; }\n",
     "union Choice { First, Second }\n",
@@ -71,7 +71,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
     )
     .expect("original equality source checks and emits");
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquisition.package().bytes(),
         CheckedPackageReadLimits::bounded(),
