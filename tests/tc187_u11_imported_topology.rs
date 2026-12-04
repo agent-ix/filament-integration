@@ -7,7 +7,6 @@ use std::fs;
 
 use filament_exact::{Integer, Rational};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
     model::{
@@ -15,6 +14,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const MODEL_IDENTITY: &str = "acme/orders";

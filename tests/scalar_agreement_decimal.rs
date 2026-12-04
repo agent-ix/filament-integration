@@ -12,13 +12,13 @@ use filament_exact::{
 };
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
+use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,

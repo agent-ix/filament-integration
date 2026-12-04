@@ -3,11 +3,11 @@
 
 use filament_exact::{Integer, Rational};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 fn vector(id: &str, inputs: &[&str], expectations: &[&str]) {
     let matches: Vec<_> = vectors_of(TestCase::Tc187)

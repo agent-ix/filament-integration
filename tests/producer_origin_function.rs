@@ -28,8 +28,8 @@ use filament_semantic_value::{
     },
     object_closure::ObjectClosure,
 };
-use ix_trace_rs::trace;
 use fsl_foundation::node_wire::node_key_from_json;
+use ix_trace_rs::trace;
 
 const SOURCE_PATH: &str = "program.native";
 const MODEL_PATH: &str = "tests/fixtures/spine-model.semantic-ir.json";

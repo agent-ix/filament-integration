@@ -10,7 +10,6 @@ use filament_contract_ir::{
 };
 use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
 use fsl_semantics::{
     check::PackageDeclarations,
@@ -19,6 +18,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 
 /// Emit once and admit twice: the packages have equal contents and distinct owners.
 fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {

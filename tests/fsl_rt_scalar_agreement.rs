@@ -7,12 +7,12 @@ use filament_exact::{
     ScalarLimits, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
 
 #[path = "ir669_div07_backend.rs"]
 mod div07_backend;

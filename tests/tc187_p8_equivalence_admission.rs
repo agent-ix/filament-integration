@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use filament_exact::{NodeKey, Rational};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_semantics::{
     check::{
@@ -17,6 +16,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const PACKAGE: &str = "agent-ix/tc111-equivalence";

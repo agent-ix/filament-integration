@@ -2,9 +2,9 @@
 //! Selected public TC-187 U11 topology rows through FSL's public intake.
 
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyFault, TopologyRetained};
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 fn assemble(
     declarations: &str,

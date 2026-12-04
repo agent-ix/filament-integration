@@ -13,7 +13,6 @@ use filament_semantic_value::{
     unit::{NominalUnitForm, Unit},
 };
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
@@ -22,6 +21,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input, SelectedModels},
     },
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const LT: &str =

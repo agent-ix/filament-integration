@@ -12,9 +12,9 @@ use filament_semantic_value::{
     quantity::{convert_quantity, Conversion, ConvertedValue, QuantityTarget},
 };
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use ix_trace_rs::trace;
 
 fn bind(id: &str, inputs: &str, expected: &str) {
     let rows: Vec<_> = vectors_of(TestCase::Tc187)

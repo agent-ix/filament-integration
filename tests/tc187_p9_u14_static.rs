@@ -11,9 +11,9 @@ use filament_semantic_value::quantity::{
     evaluate_quantity, QuantityOperation, QuantityRefusal, UnitTable,
 };
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 const DECLARATIONS: &str = "\
     language \"ix:native\" edition \"1-draft\";\n\

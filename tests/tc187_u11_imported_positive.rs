@@ -8,7 +8,6 @@ use std::fs;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{
@@ -19,6 +18,7 @@ use fsl_semantics::{
     },
     value::nominal_payload::NominalPayload,
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const MODEL_IDENTITY: &str = "acme/orders";

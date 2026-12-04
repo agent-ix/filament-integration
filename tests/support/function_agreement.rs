@@ -17,11 +17,11 @@ use filament_contract_ir::{
     CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
     ContractPackageWireV1,
 };
-use ix_trace_rs::trace;
 use fsl_replay::{
     acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
     StageLimits,
 };
+use ix_trace_rs::trace;
 
 #[trace("TC-099", "IT-019-SC-01", "IT-019-SC-02")]
 #[test]

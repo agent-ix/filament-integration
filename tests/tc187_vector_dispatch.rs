@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Integer, Rational};
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AdmissionCase {

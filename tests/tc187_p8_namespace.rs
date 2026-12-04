@@ -6,10 +6,10 @@ mod source;
 
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_foundation::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 fn u32() {
     source::vector(

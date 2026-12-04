@@ -16,7 +16,6 @@ use filament_integration::temporal::{
     TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
     ValidatedTlProjection,
 };
-use ix_trace_rs::trace;
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
 use fsl_eval::temporal::{
     evidence::{EvaluatedEvidence, EvidencePackage},
@@ -24,6 +23,7 @@ use fsl_eval::temporal::{
 };
 use fsl_package::BarePackage;
 use fsl_package::NativeJoinBudget;
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {

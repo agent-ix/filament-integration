@@ -17,7 +17,6 @@ use filament_contract_ir::{
     CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{
@@ -27,6 +26,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 use serde_json::Value;
 
 /// The version the authored domain package document carries.

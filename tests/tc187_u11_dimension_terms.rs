@@ -2,9 +2,9 @@
 //! Public TC-187 U11 dimension-term first refusals through FSL intake.
 
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 fn vector(id: &str, inputs: &str, expected: &str) -> String {
     let matches: Vec<_> = vectors_of(TestCase::Tc187)

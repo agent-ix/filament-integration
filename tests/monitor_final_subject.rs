@@ -11,8 +11,8 @@ use filament_driver::monitor::{
     MonitorPreparationRequest, MonitorSelectionField,
 };
 use filament_exact::{Cancel, CancelCause};
-use ix_trace_rs::trace;
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]

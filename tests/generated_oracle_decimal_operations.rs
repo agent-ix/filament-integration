@@ -23,8 +23,8 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{Decimal, Integer, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::loss::ValueLoss;
-use ix_trace_rs::trace;
 use fsl_package::emit_checked;
+use ix_trace_rs::trace;
 
 /// What the work-1024 observation must be.
 #[derive(Clone, Copy)]

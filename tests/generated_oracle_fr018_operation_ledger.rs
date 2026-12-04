@@ -34,12 +34,12 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
-use ix_trace_rs::trace;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
 use fsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
 };
+use ix_trace_rs::trace;
 
 /// Original declarations, closed input constructors and one comparison per
 /// operator for each selected shape.

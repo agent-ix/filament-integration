@@ -24,8 +24,8 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{
     admit_text, LimitKind, Meter, Outcome, Text, TextPayload, TextProfile, TextType, Value,
 };
-use ix_trace_rs::trace;
 use fsl_package::{emit_checked, EmitLimits};
+use ix_trace_rs::trace;
 
 struct Row {
     name: &'static str,

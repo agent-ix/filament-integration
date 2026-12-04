@@ -10,10 +10,10 @@ use filament_exact::{
 };
 use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_replay::{
     AdmittedContext, AdmittedUnit, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
 };
+use ix_trace_rs::trace;
 
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;

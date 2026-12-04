@@ -25,7 +25,6 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{ACME_COLORS_COMPARISON_SOURCE, ACME_COLORS_DOMAIN_PACKAGE};
-use ix_trace_rs::trace;
 use fsl_semantics::{
     check::PackageDeclarations,
     model::{
@@ -33,6 +32,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 
 /// Work allowances: ample, exhausted before the first charge, and exhausted after one to three
 /// admitted charges.

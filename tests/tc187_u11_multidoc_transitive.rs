@@ -3,13 +3,13 @@
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyLimits, AssemblyRefusal, PackageDeclarations, TopologyFault,
     TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 const U11Q_INPUTS: &str = "Document 1 declares `dimension T;` and `unit z : T = 0;`; document 2 declares `dimension L;` and `unit u_self : L = 1 * u_self;`; the request lists document 1 before document 2; then the request lists document 2 before document 1";
 const U11Q_EXPECTED: &str = "the first run: `invalid_package`/`invalid-value` at `z` (`T` is processed first); the second run: `invalid_package`/`definition-cycle` retaining `u_self -> u_self` (`L` is processed first) (FR-142-AC-17)";

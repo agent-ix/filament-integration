@@ -5,8 +5,8 @@ use filament_driver::monitor::{
     collect_monitor_closure_rows, MonitorPreparationErrorCode, MonitorPreparationLimits,
 };
 use filament_exact::{Cancel, Integer, Rational};
-use ix_trace_rs::trace;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
+use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]

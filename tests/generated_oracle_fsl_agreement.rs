@@ -12,9 +12,9 @@ use filament_contract_ir::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use ix_trace_rs::trace;
 
 /// The actual producer package and its independently read emitted V2 package.
 struct Admitted {

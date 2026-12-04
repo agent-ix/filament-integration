@@ -9,12 +9,12 @@ use filament_exact::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use ix_trace_rs::trace;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {
@@ -1029,12 +1029,12 @@ mod enum_rows {
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::enumeration::{compare_enum, EnumValue};
     use filament_specification::{vectors_of, TestCase};
-    use ix_trace_rs::trace;
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{EnumBinding, PackageDeclarations};
     use fsl_semantics::model::intake::SelectedModels;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
+    use ix_trace_rs::trace;
 
     const UNBOUNDED: ScalarLimits = ScalarLimits {
         integer_bits: u64::MAX,

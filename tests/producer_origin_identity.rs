@@ -23,8 +23,8 @@ use filament_semantic_value::{
     semantic_node::SemanticGraphCause,
     unit::{CompoundUnitCause, DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use ix_trace_rs::trace;
 use fsl_foundation::node_wire::node_key_from_json;
+use ix_trace_rs::trace;
 use serde_json::Value;
 
 /// The path given to the producer is fixed and relative to its working directory.

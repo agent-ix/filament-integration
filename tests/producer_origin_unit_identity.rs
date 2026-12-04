@@ -9,9 +9,9 @@ use filament_semantic_value::{
     semantic_node::IdentityRefusal,
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{CompileUnit, ReplayLimits, StageLimits};
+use ix_trace_rs::trace;
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses

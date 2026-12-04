@@ -91,7 +91,7 @@ receives only its own measured credit; full family completion remains Planned.
 
 ## Expected Results
 
-`generated_oracle_family_function_equality::primitive_and_nominal_function_equality_matches_fresh_qsl_sessions`
+`generated_oracle_family_function_equality::primitive_and_nominal_function_equality_matches_fresh_fsl_sessions`
 passes 96 whole-call comparisons, 38 input refusals and twelve changed-owner
 refusals. Each work stop and completed Boolean has an independent required
 shape, and both sides compare full typed outcome, location, located loss,

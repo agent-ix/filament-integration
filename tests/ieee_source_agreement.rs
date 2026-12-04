@@ -12,13 +12,13 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use ix_trace_rs::trace;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {

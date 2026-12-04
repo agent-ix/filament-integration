@@ -25,12 +25,11 @@ use filament_contract_ir::{
     CheckedPackageV2, ContractPackageV1,
 };
 use filament_driver::{
-    build_registry, drive, CompileInput, Driven, DriverRefusal, GenerationInput, KaniInput,
-    ProviderManifest, FslCg, Upstream,
+    build_registry, drive, CompileInput, Driven, DriverRefusal, FslCg, GenerationInput, KaniInput,
+    ProviderManifest, Upstream,
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
-use ix_trace_rs::trace;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
@@ -41,6 +40,7 @@ use fsl_route::Candidate;
 use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::model::intake::{package_input, PackageInput};
 use fsl_semantics::value::DefinitionRole;
+use ix_trace_rs::trace;
 
 struct ExportVector {
     envelope: RefCell<Option<BackendProviderEnvelope>>,

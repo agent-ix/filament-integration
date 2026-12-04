@@ -99,13 +99,13 @@ use filament_contract_runtime::monitor::{
 };
 use filament_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
 use filament_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
-use ix_trace_rs::trace;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorTarget;
 use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
 use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use ix_trace_rs::trace;
 
 // SAFETY: The shared allocator delegates successful requests to System and denies only one
 // request on the armed test thread. All producer preparation and assertion formatting happens

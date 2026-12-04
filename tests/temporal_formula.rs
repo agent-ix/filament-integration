@@ -13,7 +13,6 @@ use filament_integration::temporal::{
     TlFormulaLimit, TlFormulaLimits,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use ix_trace_rs::trace;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
 use fsl_semantics::{
     check::{CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations, TemporalCause},
@@ -22,6 +21,7 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
+use ix_trace_rs::trace;
 use tl_syntax::{
     FormulaDocument, FormulaSchemaVersion, Interval, NodeId, NodeKind, PropositionId,
     SemanticProfile, SyntaxArtifactLimits,

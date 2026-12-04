@@ -9,11 +9,11 @@ use filament_contract_ir::{
     SelectedFactFieldId, SelectedFactIds, SelectedFactRows, SelectedFactsErrorCode,
 };
 use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
-use ix_trace_rs::trace;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
 use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use ix_trace_rs::trace;
 
 // An original model source for the representable record-field selection.
 // The monitor subject remains the separate FSL-owned ConfigVersion model.

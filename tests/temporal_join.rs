@@ -15,13 +15,13 @@ use filament_integration::temporal::{
 };
 use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
 use filament_observation::authority::OpenClosed;
-use ix_trace_rs::trace;
-use owners::*;
-use projection_support::{with_case, with_case_scopes};
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
 use fsl_package::checked_views::Closure;
 use fsl_package::BarePackage;
+use ix_trace_rs::trace;
+use owners::*;
+use projection_support::{with_case, with_case_scopes};
 use serde_json::{json, Value};
 use tl_mltl::wire::OwnerLimits;
 

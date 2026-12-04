@@ -9,10 +9,10 @@ use filament_integration::temporal::{
 };
 use filament_mltl::request::TemporalLane;
 use filament_observation::authority::OpenClosed;
-use ix_trace_rs::trace;
 use fsl_eval::temporal::ProgressClosure;
 use fsl_eval::temporal::Valuation;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
+use ix_trace_rs::trace;
 use tl_mltl::wire::OwnerReadErrorCode;
 use tl_syntax::PropositionId;
 

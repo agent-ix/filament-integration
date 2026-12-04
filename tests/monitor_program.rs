@@ -23,8 +23,8 @@ use filament_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use ix_trace_rs::{string_edge, trace};
 use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use ix_trace_rs::{string_edge, trace};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[global_allocator]

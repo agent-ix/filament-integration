@@ -7,7 +7,6 @@ use filament_contract_ir::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{
@@ -18,6 +17,7 @@ use fsl_semantics::{
         refusal::ModelRefusalCause,
     },
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const LOCAL: &str = "dimension Time; unit s : Time = rational(1, 1);";

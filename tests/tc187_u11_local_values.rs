@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!(

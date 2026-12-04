@@ -4,10 +4,10 @@
 use filament_exact::{UnitId, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
-use ix_trace_rs::trace;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 const TIME_UNITS: &str = "dimension T;\n\
     unit s : T = rational(1, 1);\n\

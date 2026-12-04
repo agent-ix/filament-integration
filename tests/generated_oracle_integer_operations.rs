@@ -22,8 +22,8 @@ use filament_contract_ir::{
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{Integer, LimitKind, Meter, Outcome, Value};
-use ix_trace_rs::trace;
 use fsl_package::emit_checked;
+use ix_trace_rs::trace;
 
 #[derive(Clone, Copy)]
 enum ResultKind {
