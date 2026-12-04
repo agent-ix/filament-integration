@@ -3,17 +3,17 @@
 
 mod support;
 
-use ix_trace_rs::trace;
-use qsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
-use qsl_foundation::SourceIdentity;
-use qsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use qsl_semantics::{library::LibraryName, model::intake::package_input};
-use quire_contract_ir::{
+use filament_contract_ir::{
     read_checked_package, AdmittedEqualityReadErrorCode, CheckedPackageDispatchResult,
     CheckedPackageReadLimits, NativeJoinBudget, SelectedExactIdentities, SelectedFactEqualityId,
     SelectedFactFieldId, SelectedFactIds, SelectedFactRows, SelectedFactsErrorCode,
 };
-use quire_exact::{Cancel, Integer, Presence, Rational, ValueType};
+use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
+use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use ix_trace_rs::trace;
 
 // An original model source for the representable record-field selection.
 // The monitor subject remains the separate FSL-owned ConfigVersion model.
@@ -36,7 +36,7 @@ fn selected_record_document() -> Vec<u8> {
             "kind": {"module": "agent-ix/selected-facts-model", "name": "record"},
             "moduleVersion": "1.0.0",
             "construct": {"identity": "none", "shape": "record", "members": {},
-                          "meaning": "quire.meaning.model.record-value-type/v1"}
+                          "meaning": "filament.meaning.model.record-value-type/v1"}
         }],
         "types": [{
             "identity": "ix://agent-ix/selected-facts-model/Snapshot", "displayName": "Snapshot",
@@ -46,7 +46,7 @@ fn selected_record_document() -> Vec<u8> {
             "supertypes": [],
             "fields": [{
                 "identity": "ix://agent-ix/selected-facts-model/Snapshot/count", "name": "count",
-                "typeRef": "ix://quire/native/Integer", "presence": "required",
+                "typeRef": "ix://filament/native/Integer", "presence": "required",
                 "nullable": false, "defaultKind": "none",
                 "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
                 "origin": origin("ix://agent-ix/selected-facts-model/Snapshot/count")
@@ -72,9 +72,9 @@ fn real_plan_root_rows_join_selected_model_and_equality_facts() {
         .expect("both original model documents admit");
     let text = format!(
         r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
-profile timed = "quire.temporal.timed/v1";
-profile complete = "quire.temporal.complete/v1";
+profile v = "filament.value.complete/v1";
+profile timed = "filament.temporal.timed/v1";
+profile complete = "filament.temporal.complete/v1";
 model Selected = "{identity}";
 model Facts = "agent-ix/selected-facts-model";
 function selected_count using v(snapshot: Facts::Snapshot): Integer pure {{ snapshot.count }}

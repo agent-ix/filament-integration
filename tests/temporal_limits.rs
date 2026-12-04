@@ -18,7 +18,7 @@ use projection_support::{with_case, Case};
 
 const HIGH: u64 = 1 << 40;
 
-fn valuation_count(request: &qsl_eval::temporal::evidence::EvidenceRequest) -> usize {
+fn valuation_count(request: &fsl_eval::temporal::evidence::EvidenceRequest) -> usize {
     request
         .positions
         .iter()

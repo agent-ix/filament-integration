@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Scalar allowances shared by the generated family observations.
 
-use quire_exact::ScalarLimits;
+use filament_exact::ScalarLimits;
 
 /// Keep every scalar allowance at 1024 except the selected work allowance.
 pub fn limits(work: u64) -> ScalarLimits {

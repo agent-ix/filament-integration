@@ -17,7 +17,7 @@ node is keyed by the content-only `ModelOwner`, which carries no version.
 ## Target Integration
 
 FSL parse → forms → domain-package intake → assemble → check → link → emit
-`quire.checked-package/v2` bytes → contract IR `read_checked_package`.
+`filament.checked-package/v2` bytes → contract IR `read_checked_package`.
 
 ## Preconditions
 

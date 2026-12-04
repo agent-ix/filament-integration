@@ -6,11 +6,11 @@
 #![allow(dead_code)] // Each target uses a different subset of these helpers.
 
 use filament_integration::temporal::{TlInput, ValidatedTlProjection};
-use qsl_eval::temporal::{
+use fsl_eval::temporal::{
     evidence::{EvidenceRef, ExecutionDisposition},
     ProgressClosure, ProgressCompleteness,
 };
-use qsl_package::checked_views::Closure;
+use fsl_package::checked_views::Closure;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -101,10 +101,10 @@ pub(crate) fn expected_members(
             })
         })
         .collect();
-    let operands = qsl_eval::temporal::evidence::native_atom_operands(case.subject);
-    let bound = qsl_eval::temporal::evidence::bound_atom_indices(
+    let operands = fsl_eval::temporal::evidence::native_atom_operands(case.subject);
+    let bound = fsl_eval::temporal::evidence::bound_atom_indices(
         case.subject.formula_graph(),
-        &qsl_package::checked_views::instance_bound_atoms(case.subject).unwrap(),
+        &fsl_package::checked_views::instance_bound_atoms(case.subject).unwrap(),
     )
     .unwrap();
     let mut cells = std::collections::BTreeMap::new();
@@ -124,8 +124,8 @@ pub(crate) fn expected_members(
                 supplied.valuations.get(&atom)
             };
             let value = match value {
-                Some(qsl_eval::temporal::Valuation::True) => true,
-                Some(qsl_eval::temporal::Valuation::False) => false,
+                Some(fsl_eval::temporal::Valuation::True) => true,
+                Some(fsl_eval::temporal::Valuation::False) => false,
                 other => panic!("expected admitted Boolean cell: {other:?}"),
             };
             cells.insert((position, operand), value);
@@ -160,7 +160,7 @@ pub(crate) fn expected_members(
         })).collect::<Vec<_>>(),
         "intervals": case.subject.formula_graph().iter().map(|node| {
             let (lower, upper) = match &node.interval {
-                Some(quire_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
+                Some(filament_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
                     (dec(lower), upper.as_ref().map_or(Value::Null, dec)),
                 _ => (Value::Null, Value::Null),
             };
@@ -211,9 +211,9 @@ pub(crate) fn expected_members(
 
 /// RFC 8785 bytes of the expected members.
 pub(crate) fn canonical(members: &Map<String, Value>) -> Vec<u8> {
-    quire_canonical::to_vec(
+    filament_canonical::to_vec(
         &Value::Object(members.clone()),
-        quire_canonical::Limits::new(1 << 30),
+        filament_canonical::Limits::new(1 << 30),
     )
     .expect("canonical expected record")
 }

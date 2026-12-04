@@ -16,18 +16,18 @@ mod family_function_envelope {
 }
 use family_function_envelope::same_envelope;
 
-use qsl_replay::{
+use fsl_replay::{
     ApplicationBeginRefusal, ApplicationEnvironment, DependencyInput, LibraryName, ReplayLimits,
     SourceIdentity, StageLimits,
 };
-use quire_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
-use quire_contract_model::{
+use filament_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
+use filament_contract_model::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::{CallFailure, Evaluation, FamilyOutcome};
-use quire_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
-use quire_semantic_value::{
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
+use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
+use filament_semantic_value::{
     call::InputRefusal, location::ExpressionOwner, object_closure::ObjectClosure,
 };
 
@@ -55,7 +55,7 @@ fn generated(
         body_resources: Default::default(),
     };
     match name {
-        "boolEqual" => quire_exact_function_oracles::__SYMBOL_0__(
+        "boolEqual" => filament_exact_function_oracles::__SYMBOL_0__(
             source,
             package,
             package,
@@ -63,7 +63,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "boolNotEqual" => quire_exact_function_oracles::__SYMBOL_1__(
+        "boolNotEqual" => filament_exact_function_oracles::__SYMBOL_1__(
             source,
             package,
             package,
@@ -71,7 +71,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "intEqual" => quire_exact_function_oracles::__SYMBOL_2__(
+        "intEqual" => filament_exact_function_oracles::__SYMBOL_2__(
             source,
             package,
             package,
@@ -79,7 +79,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "intNotEqual" => quire_exact_function_oracles::__SYMBOL_3__(
+        "intNotEqual" => filament_exact_function_oracles::__SYMBOL_3__(
             source,
             package,
             package,
@@ -87,7 +87,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "pairEqual" => quire_exact_function_oracles::__SYMBOL_4__(
+        "pairEqual" => filament_exact_function_oracles::__SYMBOL_4__(
             source,
             package,
             package,
@@ -95,7 +95,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "pairNotEqual" => quire_exact_function_oracles::__SYMBOL_5__(
+        "pairNotEqual" => filament_exact_function_oracles::__SYMBOL_5__(
             source,
             package,
             package,
@@ -103,7 +103,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "flagEqual" => quire_exact_function_oracles::__SYMBOL_6__(
+        "flagEqual" => filament_exact_function_oracles::__SYMBOL_6__(
             source,
             package,
             package,
@@ -111,7 +111,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "flagNotEqual" => quire_exact_function_oracles::__SYMBOL_7__(
+        "flagNotEqual" => filament_exact_function_oracles::__SYMBOL_7__(
             source,
             package,
             package,
@@ -119,7 +119,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "choiceEqual" => quire_exact_function_oracles::__SYMBOL_8__(
+        "choiceEqual" => filament_exact_function_oracles::__SYMBOL_8__(
             source,
             package,
             package,
@@ -127,7 +127,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "choiceNotEqual" => quire_exact_function_oracles::__SYMBOL_9__(
+        "choiceNotEqual" => filament_exact_function_oracles::__SYMBOL_9__(
             source,
             package,
             package,
@@ -135,7 +135,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "payloadChoiceEqual" => quire_exact_function_oracles::__SYMBOL_10__(
+        "payloadChoiceEqual" => filament_exact_function_oracles::__SYMBOL_10__(
             source,
             package,
             package,
@@ -143,7 +143,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "payloadChoiceNotEqual" => quire_exact_function_oracles::__SYMBOL_11__(
+        "payloadChoiceNotEqual" => filament_exact_function_oracles::__SYMBOL_11__(
             source,
             package,
             package,

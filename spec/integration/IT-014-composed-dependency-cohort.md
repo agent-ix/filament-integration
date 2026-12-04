@@ -31,8 +31,8 @@ The named shared type packages are `filament-semantic-value`,
 for each is the same as its package name, except `filament-contract-model` and
 `filament-contract-ir` both come from `filament-contract-ir`, and `fsl-foundation`
 and `fsl-replay` both come from `filament-spec-language`.
-The canonical source contributes `quire-canonical` and
-`quire-canonical-derive`. The normal graph selects `quire-rs`; its optional
+The canonical source contributes `filament-canonical` and
+`filament-canonical-derive`. The normal graph selects `quire-rs`; its optional
 extraction and parser packages need not be present.
 
 ## Test Procedure

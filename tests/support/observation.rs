@@ -3,11 +3,11 @@
 // Copied from the FSL authority tests so the progress view is the owner's real one.
 #![allow(dead_code, missing_docs)]
 
-use quire_observation::authority::{
+use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, Limits, OpenClosed,
     SubjectSelection, TemporalBoundary,
 };
-use quire_observation::{
+use filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
     Identity, Member, ObservationBinding, PackageSelection, ProducerConfiguration,
     QualifiedSubject, ResourceLimits, Revision, ScopeKind, ScopeSelection, StaticProducerBundle,
@@ -179,10 +179,10 @@ pub fn admitted_with_progress_limits(
     Ok((view, subject))
 }
 
-use qsl_analyze::monitor_root::PlanRoot;
-use qsl_semantics::check::TimeSourceKind;
+use fsl_analyze::monitor_root::PlanRoot;
+use fsl_semantics::check::TimeSourceKind;
 
-fn node(key: quire_exact::NodeKey) -> progress::NodeIdentity {
+fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
     progress::NodeIdentity::from_key(key, authority::Limits::owner_max()).unwrap()
 }
 

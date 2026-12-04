@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently check original IEEE operation source through public FSL APIs.
-use qsl_package::CheckedPackage;
-use qsl_semantics::{
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_package::CheckedPackage;
+use fsl_semantics::{
     check::PackageDeclarations,
     model::intake::SelectedModels,
     value::{admit_ieee_profile, DefinitionRole},
 };
-use quire_semantic_value::checking::CheckingLimits;
 
 /// Check the authored IEEE source with the selected IEEE profile admitted.
 pub fn checked(source: &str) -> CheckedPackage {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
         "scalar-operations.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/scalar-operations".to_owned(),

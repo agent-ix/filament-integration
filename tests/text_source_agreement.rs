@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-186 text comparison through checked FSL source and the exact runtime.
 
-use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::{CheckCause, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
-use qsl_semantics::model::object_environment::ObjectEnvironment;
-use quire_eval::FamilyOutcome;
-use quire_exact::{
+use filament_eval::FamilyOutcome;
+use filament_exact::{
     admit_text, compare_text, ChargePoint, ComparisonOperator, IllTyped, IllTypedCause, Incomplete,
     InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Text, TextPayload,
     TextProfile, TextProvenance, TextType, Value,
 };
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, QualificationVector, TestCase};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, QualificationVector, TestCase};
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {
@@ -107,21 +107,21 @@ fn checked_text_literal(
 ) -> Result<Text, CheckCause> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function literal using v(): Text[{}, {}; {}] pure {{ Text({literal}) }}\n",
         bounds.0,
         bounds.1,
         profile.as_str(),
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text-type.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses bounded Text");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds bounded Text");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds bounded Text");
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -195,22 +195,22 @@ fn checked_compare_with_limits(
     };
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function equal using v(a: Text[{min}, {max}; {profile}], b: Text[{min}, {max}; {profile}]): \
          Boolean pure {{ a {symbol} b }}\n",
         min = bounds.0,
         max = bounds.1,
         profile = profile.as_str(),
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the text source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the text source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the text source");
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
@@ -357,13 +357,13 @@ fn tc186_t03_compatibility_profiles_agree_from_checked_source_to_runtime() {
 fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
     selected_vector("T05b");
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function invalid using v(a: Text): Boolean pure { a = a }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "bare-text.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 recognizes the source envelope");
     assert!(!parsed.is_admissible(), "bare Text has no required bounds");
@@ -371,7 +371,7 @@ fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
         parsed
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.code == qsl_foundation::Code::InvalidSyntax),
+            .any(|diagnostic| diagnostic.code == fsl_foundation::Code::InvalidSyntax),
         "S1 must report invalid syntax: {:?}",
         parsed.diagnostics()
     );
@@ -394,14 +394,14 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
         })
         .expect("T06 names reader bytes");
     assert_eq!(bytes.len(), 2, "T06 has two reader bytes");
-    let source_refusal = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let source_refusal = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "invalid-text.native",
         &bytes,
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect_err("S1 rejects invalid UTF-8 before source parsing");
-    assert_eq!(source_refusal.code, qsl_foundation::Code::InvalidUtf8);
+    assert_eq!(source_refusal.code, fsl_foundation::Code::InvalidUtf8);
     let runtime_refusal = TextPayload::from_utf8(&bytes)
         .expect_err("runtime payload reader rejects invalid UTF-8 before text admission");
     assert_eq!(runtime_refusal.valid_up_to, 0);
@@ -544,18 +544,18 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
     // Branch-gating FSpec profile spelling: this row selects binary UTF-8.
     assert!(row.inputs.contains("binary-utf8"));
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function wrong using v(a: Text[0, 16; nfc], b: Text[0, 16; binary-utf8]): \
          Boolean pure { a = b }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "mixed-profiles.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses mixed profiles");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds mixed profiles");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds mixed profiles");
     let refusals = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -568,7 +568,7 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
     .expect_err("S4 refuses distinct text profiles");
     assert!(refusals
         .iter()
-        .any(|refusal| refusal.cause.code() == qsl_foundation::Code::IllTyped));
+        .any(|refusal| refusal.cause.code() == fsl_foundation::Code::IllTyped));
     let left = text("é", TextProfile::Nfc);
     let right = text("é", TextProfile::BinaryUtf8);
     let mut meter = Meter::new(LIMITS);
@@ -1021,20 +1021,20 @@ fn tc186_t16_admission_limit_precedence_is_exact() {
 }
 
 mod enum_rows {
-    use ix_trace_rs::trace;
-    use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-    use qsl_package::CheckedPackage;
-    use qsl_semantics::check::{EnumBinding, PackageDeclarations};
-    use qsl_semantics::model::intake::SelectedModels;
-    use qsl_semantics::model::object_environment::ObjectEnvironment;
-    use quire_eval::FamilyOutcome;
-    use quire_exact::{
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{
         ChargePoint, ComparisonOperator, IllTypedCause, LimitKind, Meter, Outcome, ScalarLimits,
         Value,
     };
-    use quire_semantic_value::checking::CheckingLimits;
-    use quire_semantic_value::enumeration::{compare_enum, EnumValue};
-    use quire_specification::{vectors_of, TestCase};
+    use filament_semantic_value::checking::CheckingLimits;
+    use filament_semantic_value::enumeration::{compare_enum, EnumValue};
+    use filament_specification::{vectors_of, TestCase};
+    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_package::CheckedPackage;
+    use fsl_semantics::check::{EnumBinding, PackageDeclarations};
+    use fsl_semantics::model::intake::SelectedModels;
+    use fsl_semantics::model::object_environment::ObjectEnvironment;
+    use ix_trace_rs::trace;
 
     const UNBOUNDED: ScalarLimits = ScalarLimits {
         integer_bits: u64::MAX,
@@ -1080,17 +1080,17 @@ mod enum_rows {
     fn assemble_with_package(body: &str, package_name: &str) -> PackageDeclarations {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"quire.value.complete/v1\";\n{body}\n"
+             profile v = \"filament.value.complete/v1\";\n{body}\n"
         );
-        let parsed = qsl_cst::parse(
-            qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+        let parsed = fsl_cst::parse(
+            fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
             "enum.native",
             source.as_bytes(),
-            qsl_cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("S1 parses enum source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let unit = qsl_forms::build_unit(&parsed).expect("S2 builds enum source");
+        let unit = fsl_forms::build_unit(&parsed).expect("S2 builds enum source");
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             package_name.to_owned(),
@@ -1146,7 +1146,7 @@ mod enum_rows {
         assert!(
             refusals
                 .iter()
-                .any(|refusal| refusal.cause.code() == qsl_foundation::Code::IllTyped),
+                .any(|refusal| refusal.cause.code() == fsl_foundation::Code::IllTyped),
             "{refusals:?}"
         );
     }

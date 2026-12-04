@@ -5,28 +5,28 @@
 //!
 //! The unit selects `acme/orders`, the domain package document FSL authors at
 //! `tests/fixtures/spine-model.semantic-ir.json`; that file is read from the
-//! `quire-spec-language` checkout Cargo resolved, never copied here.
+//! `filament-spec-language` checkout Cargo resolved, never copied here.
 
 mod support;
 
 use std::{collections::BTreeMap, fs};
 
-use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeOwner, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedTerm,
+};
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeOwner, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedTerm,
-};
-use quire_semantic_value::checking::CheckingLimits;
+use ix_trace_rs::trace;
 use serde_json::Value;
 
 /// The version the authored domain package document carries.
@@ -34,7 +34,7 @@ const AUTHORED_VERSION: &str = "1.0.0";
 
 /// The domain package identity and every ordinary object it declares. FSL FR-094
 /// "Model declaration nodes" roots every object of the selected document, including
-/// the unit's unused `Rock` (FSL `qsl-package` emit tests, `model_key("Rock")`).
+/// the unit's unused `Rock` (FSL `fsl-package` emit tests, `model_key("Rock")`).
 const IDENTITY: &str = "acme/orders";
 const DECLARATIONS: [&str; 3] = ["Gadget", "Rock", "Widget"];
 
@@ -55,7 +55,7 @@ fn domain_package(version: &str) -> Vec<u8> {
 fn unit_selecting() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          model M = \"{IDENTITY}\";\n\
          function keep using v(g: M::Gadget): M::Gadget pure {{ g }}\n\
          function held using v(w: Reference<M::Widget>): Boolean pure {{ true }}\n\
@@ -67,16 +67,16 @@ fn unit_selecting() -> String {
 /// FSL's emitted package for `unit`: parse, form, model intake, assemble,
 /// check, link and emit, through the crates' public APIs.
 fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "test:model-owner"),
         "program.native",
         unit.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document]).expect("domain package has its declared identity"),
@@ -90,7 +90,7 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
             .expect("the package checks");
     let emission = emit_checked(
         &CheckedPackage::link(graph),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the package emits");
     assert_eq!(emission.omitted(), []);
@@ -166,7 +166,7 @@ fn model_node_ids(package: &CheckedPackageV2) -> BTreeMap<String, CheckedNodeId>
 fn operation_nodes(
     package: &CheckedPackageV2,
     operation: &str,
-) -> Vec<quire_contract_ir::CheckedNodeId> {
+) -> Vec<filament_contract_ir::CheckedNodeId> {
     let node_ids = package
         .resolved_graph()
         .nodes
@@ -190,14 +190,14 @@ fn operation_nodes(
 fn generated_scalar_claims(
     package: &CheckedPackageV2,
     operation: &str,
-) -> Vec<quire_contract_codegen::ExactScalarClaim> {
+) -> Vec<filament_contract_codegen::ExactScalarClaim> {
     let node_ids = operation_nodes(package, operation);
-    let derived = quire_contract_codegen::derive_exact_scalar_items(package, &node_ids);
+    let derived = filament_contract_codegen::derive_exact_scalar_items(package, &node_ids);
     let [item] = derived.as_slice() else {
         panic!("one derived scalar item");
     };
     let item = item.clone().expect("checked operation has a scalar plan");
-    let generated = quire_contract_codegen::generate_exact_scalar_oracles(package, &[item])
+    let generated = filament_contract_codegen::generate_exact_scalar_oracles(package, &[item])
         .expect("CG renders the checked scalar operation");
     generated.claim_map.items
 }
@@ -281,14 +281,15 @@ fn a_version_only_change_of_the_domain_package_keys_the_same_model_nodes() {
 #[trace("IT-013-SC-02")]
 fn v2_checked_integer_operation_generates_a_cg_scalar_claim() {
     let package = admitted(AUTHORED_VERSION);
-    let claims = generated_scalar_claims(&package, "quire.op.integer.add");
+    let claims = generated_scalar_claims(&package, "filament.op.integer.add");
     assert_eq!(claims.len(), 1);
-    assert_eq!(claims[0].operation.identity, "quire.op.integer.add");
+    assert_eq!(claims[0].operation.identity, "filament.op.integer.add");
     assert_eq!(
         claims[0].operation.provenance,
-        quire_contract_codegen::OperationProvenance::IrConfirmed
+        filament_contract_codegen::OperationProvenance::IrConfirmed
     );
-    let quire_contract_codegen::ClaimDisposition::Generated(generated) = &claims[0].result else {
+    let filament_contract_codegen::ClaimDisposition::Generated(generated) = &claims[0].result
+    else {
         panic!("integer addition did not generate")
     };
     assert!(!generated.source_map.is_empty());
@@ -299,21 +300,21 @@ fn v2_checked_integer_operation_generates_a_cg_scalar_claim() {
 #[trace("IT-013-SC-03")]
 fn v2_checked_boolean_operation_generates_a_cg_scalar_claim() {
     let package = admitted(AUTHORED_VERSION);
-    let node_ids = operation_nodes(&package, "quire.op.boolean.not");
+    let node_ids = operation_nodes(&package, "filament.op.boolean.not");
     assert!(package
         .source_map()
         .iter()
         .any(|entry| entry.node_id == node_ids[0] && !entry.regions.is_empty()));
-    let claims = generated_scalar_claims(&package, "quire.op.boolean.not");
+    let claims = generated_scalar_claims(&package, "filament.op.boolean.not");
     let [claim] = claims.as_slice() else {
         panic!("one generated Boolean claim: {claims:?}");
     };
-    assert_eq!(claim.operation.identity, "quire.op.boolean.not");
+    assert_eq!(claim.operation.identity, "filament.op.boolean.not");
     assert_eq!(
         claim.operation.provenance,
-        quire_contract_codegen::OperationProvenance::IrConfirmed
+        filament_contract_codegen::OperationProvenance::IrConfirmed
     );
-    let quire_contract_codegen::ClaimDisposition::Generated(generated) = &claim.result else {
+    let filament_contract_codegen::ClaimDisposition::Generated(generated) = &claim.result else {
         panic!("the admitted Boolean node generates: {:?}", claim.result);
     };
     assert!(!generated.source_map.is_empty());

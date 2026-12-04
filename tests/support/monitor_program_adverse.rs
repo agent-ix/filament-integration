@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original AC3 inputs passed through the public FSL producer and strict IR reader.
 
-use qsl_analyze::{
+use filament_contract_ir::{
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+};
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::{
     monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES},
     monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest},
 };
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire};
-use qsl_replay::{
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire};
+use fsl_replay::{
     spine::{check, parse, select, ParseRequest, SpineLimits},
     DependencyInput, MonitorTarget, TimingObligationSettings,
 };
-use qsl_semantics::{library::LibraryName, model::intake::package_input};
-use quire_contract_ir::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
-};
-use quire_exact::{Cancel, Integer, Rational};
+use fsl_semantics::{library::LibraryName, model::intake::package_input};
 
 /// Producer outputs retained intact for driver preparation, including its witnesses.
 pub struct Produced {
@@ -81,9 +81,9 @@ impl Produced {
         let identity = domain["package"]["identity"].as_str().unwrap().to_owned();
         let source = format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
-profile timed = "quire.temporal.timed/v1";
-profile complete = "quire.temporal.complete/v1";
+profile v = "filament.value.complete/v1";
+profile timed = "filament.temporal.timed/v1";
+profile complete = "filament.temporal.complete/v1";
 model Selected = "{identity}";
 dimension Time;
 unit second : Time = rational(1, 1);
@@ -176,7 +176,7 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
         .into_value();
         let emitted = emit_checked(
             checked.package(),
-            qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
         )
         .unwrap();
         let mut evidence = emitted.evidence().clone();
@@ -218,8 +218,8 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
                 renamed_records: &["Instance", "Activation", "LimitReached"],
                 renames: &WIRE_FIELD_NAMES,
             },
-            qsl_package::V2ReadLimits::bounded(qsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
-            qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
+            fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
         )
         .expect("the producer rekeys the real checked entry and its retained witnesses");
         let package = read(&emission, &self.identity, &self.document);

@@ -12,35 +12,35 @@ use std::fs;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_foundation::source::provenance::OccurrenceKey;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
-use qsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
-use qsl_route::routing::Disposition;
-use qsl_route::Candidate;
-use qsl_semantics::check::AbstractionKey;
-use qsl_semantics::model::intake::{package_input, PackageInput};
-use qsl_semantics::value::DefinitionRole;
-use quire_checked::key::DeclarationKey;
-use quire_contract_codegen::{
+use filament_checked::key::DeclarationKey;
+use filament_contract_codegen::{
     execute_kani_obligation, execute_kani_scalar_native, BackendDescriptor, BackendKind,
     BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
     ContractRequestPosition, GenerationContexts, KaniExecutionRequest, KaniInstallation,
     KaniRunOutcome, KaniScalarNativeRequest, KindOutput, ObligationDisposition, RoutedGeneration,
     RoutedGenerationError, RoutedGenerationItem, ScalarLimits,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     CheckedPackageV2, ContractPackageV1,
 };
-use quire_driver::{
-    build_registry, drive, CompileInput, Driven, DriverRefusal, GenerationInput, KaniInput,
-    ProviderManifest, QslCg, Upstream,
+use filament_driver::{
+    build_registry, drive, CompileInput, Driven, DriverRefusal, FslCg, GenerationInput, KaniInput,
+    ProviderManifest, Upstream,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
+use filament_eval::FamilyOutcome;
+use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::SourceIdentity;
+use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
+use fsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
+use fsl_route::routing::Disposition;
+use fsl_route::Candidate;
+use fsl_semantics::check::AbstractionKey;
+use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::value::DefinitionRole;
+use ix_trace_rs::trace;
 
 struct ExportVector {
     envelope: RefCell<Option<BackendProviderEnvelope>>,
@@ -107,7 +107,7 @@ impl Upstream for ExportVector {
     fn has_abstraction_relation(&self, package: &CheckedPackage) -> bool {
         match self.mode {
             ExportMode::Injected | ExportMode::ForceRelation => true,
-            ExportMode::Natural => QslCg.has_abstraction_relation(package),
+            ExportMode::Natural => FslCg.has_abstraction_relation(package),
         }
     }
 
@@ -119,7 +119,7 @@ impl Upstream for ExportVector {
         *self.export_calls.borrow_mut() += 1;
         let results = match self.mode {
             ExportMode::Natural | ExportMode::ForceRelation => {
-                qsl_package::export_bindings(package, items)
+                fsl_package::export_bindings(package, items)
             }
             ExportMode::Injected => {
                 assert_eq!(items.len(), 3);
@@ -153,7 +153,7 @@ impl Upstream for ExportVector {
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        QslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
     }
 
     fn read_package(
@@ -162,11 +162,11 @@ impl Upstream for ExportVector {
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
     ) -> CheckedPackageDispatchResult {
-        QslCg.read_package(emitted, limits, evidence)
+        FslCg.read_package(emitted, limits, evidence)
     }
 
     fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
-        QslCg.backend_kind(descriptor)
+        FslCg.backend_kind(descriptor)
     }
 
     fn negotiate(
@@ -178,11 +178,11 @@ impl Upstream for ExportVector {
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
         *self.envelope.borrow_mut() = Some(envelope.clone());
         *self.positions.borrow_mut() = Some(positions.to_vec());
-        QslCg.negotiate(source, package, positions, envelope)
+        FslCg.negotiate(source, package, positions, envelope)
     }
 
     fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>> {
-        QslCg.route(dispositions)
+        FslCg.route(dispositions)
     }
 
     fn generate(
@@ -193,7 +193,7 @@ impl Upstream for ExportVector {
         routed: &[RoutedGenerationItem],
         contexts: &GenerationContexts<'_>,
     ) -> Result<RoutedGeneration, RoutedGenerationError> {
-        QslCg.generate(source, package, positions, routed, contexts)
+        FslCg.generate(source, package, positions, routed, contexts)
     }
 }
 
@@ -224,7 +224,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
         None,
         GenerationInput {
             kani: Some(KaniInput {
-                ceilings: quire_contract_codegen::ProofCeilings {
+                ceilings: filament_contract_codegen::ProofCeilings {
                     memory_bytes: NonZeroU64::new(64 * 1024 * 1024).expect("positive ceiling"),
                     wall_clock: Duration::from_secs(30),
                 },
@@ -290,7 +290,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
     );
 }
 
-fn kani_registry() -> quire_driver::AdmittedRegistry {
+fn kani_registry() -> filament_driver::AdmittedRegistry {
     build_registry(&[ProviderManifest {
         identity: "kani".to_owned(),
         advertises: vec![(
@@ -307,7 +307,7 @@ fn kani_registry() -> quire_driver::AdmittedRegistry {
 fn generation_input() -> GenerationInput<'static> {
     GenerationInput {
         kani: Some(KaniInput {
-            ceilings: quire_contract_codegen::ProofCeilings {
+            ceilings: filament_contract_codegen::ProofCeilings {
                 memory_bytes: NonZeroU64::new(64 * 1024 * 1024).expect("positive ceiling"),
                 wall_clock: Duration::from_secs(30),
             },
@@ -376,7 +376,7 @@ fn relationless_production_flow_skips_export_and_sends_every_item_to_codegen() {
         generation_input(),
     )
     .expect("relationless production flow completes");
-    assert!(!QslCg.has_abstraction_relation(driven.package().package()));
+    assert!(!FslCg.has_abstraction_relation(driven.package().package()));
     assert_eq!(upstream.export_calls(), 0);
     assert!(driven.item_refusals.is_empty());
     assert_eq!(driven.request_items.len(), 3);
@@ -398,7 +398,7 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
         generation_input(),
     )
     .expect("real per-item FSL export refusal leaves siblings running");
-    assert!(!QslCg.has_abstraction_relation(driven.package().package()));
+    assert!(!FslCg.has_abstraction_relation(driven.package().package()));
     assert_eq!(upstream.export_calls(), 1);
     let results = upstream.export_results();
     assert_eq!(
@@ -501,7 +501,7 @@ fn drive_integer_step() -> Driven {
     );
     let registry = kani_registry();
     drive(
-        &QslCg,
+        &FslCg,
         CompileInput {
             source: SourceIdentity::new("agent-ix", "it013-kani"),
             path: "it013.native",
@@ -515,7 +515,7 @@ fn drive_integer_step() -> Driven {
         None,
         GenerationInput {
             kani: Some(KaniInput {
-                ceilings: quire_contract_codegen::ProofCeilings {
+                ceilings: filament_contract_codegen::ProofCeilings {
                     memory_bytes: NonZeroU64::new(16 * 1024 * 1024 * 1024)
                         .expect("positive ceiling"),
                     wall_clock: Duration::from_secs(600),
@@ -566,7 +566,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         .call(
             &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
-            &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut Meter::new(qsl_limits),
         )
         .expect("FSL evaluates the checked function");
@@ -625,7 +625,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
     .unwrap_or_else(|error| panic!("generated scalar proof/native run: {:?}", error.class()));
     assert_eq!(
         receipt.proof_evidence().outcome,
-        quire_contract_codegen::KaniRunOutcome::Verified
+        filament_contract_codegen::KaniRunOutcome::Verified
     );
     assert!(receipt.proof_evidence().success_checks > 0);
     let qsl = driven
@@ -634,7 +634,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
         .call(
             &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
-            &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut Meter::new(FslScalarLimits {
                 integer_bits: limits.integer_bits,
                 decimal_digits: limits.decimal_digits,
@@ -730,6 +730,7 @@ fn qsl_integer_addition_mutant_falsifies_the_generated_scalar_proof() {
     };
     assert!(counterexample.contains(mutant.identity.harness_symbol.as_str()));
     assert!(counterexample.contains("Check for `assertion`"));
-    assert!(counterexample
-        .contains("the oracle must complete with exactly the native quire.op.integer.add result"));
+    assert!(counterexample.contains(
+        "the oracle must complete with exactly the native filament.op.integer.add result"
+    ));
 }

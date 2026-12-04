@@ -11,25 +11,25 @@ use std::{
     sync::OnceLock,
 };
 
-use ix_trace_rs::trace;
-use qsl_foundation::node_wire::node_key_from_json;
-use quire_contract_ir::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
-use quire_contract_runtime::exact::{
+use filament_contract_ir::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
+use filament_contract_runtime::exact::{
     plan_call, plan_evaluation, Body, BodyStep, CheckMode, CheckedPackage, CheckingLimits,
     EvaluationRefusal, Frame, FunctionDeclaration, InputRefusal, PackageDeclarations,
 };
-use quire_exact::{
+use filament_exact::{
     ChargePoint, CheckedInvariantCause, EffectiveId, Integer, LimitKind, Meter, NodeKey, ObjectId,
     ObjectReference, OriginalDeclarationKey, Outcome, Refusal, ScalarLimits, UnionMember,
     UnionValue, UniverseId, Value, ValueType,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     declaration::{
         CompositeDeclaration, CompositeShape, ObjectTypeDeclaration, TypeEnvironment,
         UnionMemberDeclaration,
     },
     object_closure::ObjectClosure,
 };
+use fsl_foundation::node_wire::node_key_from_json;
+use ix_trace_rs::trace;
 
 const SOURCE_PATH: &str = "program.native";
 const MODEL_PATH: &str = "tests/fixtures/spine-model.semantic-ir.json";
@@ -58,7 +58,7 @@ fn admitted() -> &'static CheckedPackageV2 {
         let model = support::fsl_root().join(MODEL_PATH);
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"quire.value.complete/v1\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
              model M = \"{MODEL_IDENTITY}\";\n\
              union RefChoice {{ Empty, WithRef(Reference<M::Widget>) }}\n\
              function identity_fn using v(x: Boolean): Boolean pure {{ x }}\n\

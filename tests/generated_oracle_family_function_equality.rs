@@ -8,17 +8,17 @@ mod generated_oracle;
 
 use family_function_selection::{body, declared};
 
-use ix_trace_rs::trace;
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
     ContractDriverResultSelection, ContractRequestPosition, EqualityOperatorKind,
     ExactFunctionBody, ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
     ContractPackageWireV1,
 };
+use ix_trace_rs::trace;
 
 #[path = "support/family_function_equality_source.rs"]
 mod family_function_equality_source;
@@ -164,7 +164,7 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
     .expect("the selected original function rows generate");
     assert_eq!(output.claim_map.items.len(), names.len());
     // These are requests over original source nodes, not rewritten IR.
-    use quire_contract_codegen::ExactFunctionRefusal;
+    use filament_contract_codegen::ExactFunctionRefusal;
     for boundary in [
         "result",
         "capability",
@@ -295,7 +295,7 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
             .collect(),
         result_type: integer,
         body: ExactFunctionBody::Scalar {
-            operator: quire_contract_codegen::oracle::operator_catalog::IntegerOperator::Negate,
+            operator: filament_contract_codegen::oracle::operator_catalog::IntegerOperator::Negate,
         },
         capability_requirements: Vec::new(),
     });
@@ -402,11 +402,11 @@ mod oracle_observation;
 #[test]
 fn primitive_composite_generator_matches_independent_checked_bodies() {
     use family_scalar_limits::limits;
-    use quire_contract_codegen::{
+    use filament_contract_codegen::{
         generate_composite_equality_oracles, CompositeEqualityItem, EqualityOperandDescriptor,
     };
-    use quire_eval::FamilyOutcome;
-    use quire_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
     // Answers are independent authored truth data, not a local evaluator.
     let mut rows = Vec::new();
     for (operator, syntax, answers) in [
@@ -441,7 +441,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         }
     }
     let mut source =
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n"
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n"
             .to_owned();
     for (index, (_, syntax, left, right, _, _)) in rows.iter().enumerate() {
         source.push_str(&format!(
@@ -449,14 +449,14 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         ));
     }
     let producer = family_checked_source::checked(&source);
-    let emission = qsl_package::emit_checked(
+    let emission = fsl_package::emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("actual equality source emits");
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -502,20 +502,20 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
             }
         })
         .collect::<Vec<_>>();
-    let profile = quire_contract_ir::CompleteLoweringProfileV2 {
-        reference: quire_contract_ir::LoweringProfileRef {
+    let profile = filament_contract_ir::CompleteLoweringProfileV2 {
+        reference: filament_contract_ir::LoweringProfileRef {
             authority: "agent-ix".into(),
             identity: "filament.codegen.composite-equality/v1".into(),
         },
         required_source_selections: Vec::new(),
         supported_tags: [
-            quire_contract_ir::CheckedNodeTag::ScalarType,
-            quire_contract_ir::CheckedNodeTag::CompositeType,
-            quire_contract_ir::CheckedNodeTag::BoundedDomain,
-            quire_contract_ir::CheckedNodeTag::Value,
-            quire_contract_ir::CheckedNodeTag::Expression,
-            quire_contract_ir::CheckedNodeTag::Claim,
-            quire_contract_ir::CheckedNodeTag::Correspondence,
+            filament_contract_ir::CheckedNodeTag::ScalarType,
+            filament_contract_ir::CheckedNodeTag::CompositeType,
+            filament_contract_ir::CheckedNodeTag::BoundedDomain,
+            filament_contract_ir::CheckedNodeTag::Value,
+            filament_contract_ir::CheckedNodeTag::Expression,
+            filament_contract_ir::CheckedNodeTag::Claim,
+            filament_contract_ir::CheckedNodeTag::Correspondence,
         ]
         .into(),
         require_bounds: false,
@@ -597,7 +597,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         Default::default(),
     )
     .expect("changed consumer descriptor generation");
-    let claim_for = |output: &quire_contract_codegen::CompositeEqualityOracles, index: usize| {
+    let claim_for = |output: &filament_contract_codegen::CompositeEqualityOracles, index: usize| {
         let claims = output
             .claim_map
             .items
@@ -613,7 +613,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
     let wrong_claim = claim_for(&refused, 8);
     assert!(
         matches!(&wrong_claim.result,
-        ClaimDisposition::Refused { refusal: quire_contract_codegen::CompositeEqualityRefusal::OperandTypeMismatch {
+        ClaimDisposition::Refused { refusal: filament_contract_codegen::CompositeEqualityRefusal::OperandTypeMismatch {
             position: 0, expected, found: Some(found),
         }} if expected == &boolean && found == &integer),
         "wrong descriptor refusal: {wrong_claim:?}"
@@ -633,7 +633,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
     let mut driver = String::from(
         r#"
 mod oracle_observation;
-use quire_exact::{Meter,Outcome,ScalarLimits,Value};
+use filament_exact::{Meter,Outcome,ScalarLimits,Value};
 fn lift(outcome: Outcome<bool>)->Outcome<Value> {
     match outcome { Outcome::Completed(v)=>Outcome::Completed(Value::Boolean(v)), Outcome::Undefined(v)=>Outcome::Undefined(v), Outcome::Refused(v)=>Outcome::Refused(v), Outcome::Incomplete(v)=>Outcome::Incomplete(v) }
 }
@@ -666,7 +666,7 @@ fn observe() {
             .expect("original checked body");
         for work in [1024, 0, 1] {
             let mut meter = Meter::new(limits(work));
-            let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+            let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &authority,
                 function.body,
                 function.slots,
@@ -706,15 +706,15 @@ fn observe() {
                 if *boolean {
                     format!("Value::Boolean({literal})")
                 } else {
-                    format!("Value::Integer(quire_exact::Integer::from({literal}_i64))")
+                    format!("Value::Integer(filament_exact::Integer::from({literal}_i64))")
                 }
             };
             driver.push_str(&format!(
                 r#"
-{{ let prepared=quire_composite_equality_oracles::{}(None).expect("original primitive environment");
+{{ let prepared=filament_composite_equality_oracles::{}(None).expect("original primitive environment");
 let mut meter=Meter::new({:?});
-let actual=lift(quire_composite_equality_oracles::{}(&prepared,&{},&{},&mut meter));
-let losses=Vec::<quire_semantic_value::loss::ValueLoss>::new();
+let actual=lift(filament_composite_equality_oracles::{}(&prepared,&{},&{},&mut meter));
+let losses=Vec::<filament_semantic_value::loss::ValueLoss>::new();
 println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter)); }}
 "#,
                 generated.environment_symbol,

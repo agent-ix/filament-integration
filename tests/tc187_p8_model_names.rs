@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-110: public TC-187 U34/U35 model and source namespace admission.
 
-use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{
+use filament_contract_ir::{
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits,
+};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, TestCase};
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{
     check::{wire_id::structural_id, AssemblyCause, AssemblyRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
@@ -12,12 +17,7 @@ use qsl_semantics::{
         refusal::ModelRefusalCause,
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits,
-};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, TestCase};
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const LOCAL: &str = "dimension Time; unit s : Time = rational(1, 1);";
@@ -130,14 +130,14 @@ fn document(identity: &str, dimension: &str, root: &str, ms: bool, length: bool)
         "source": {"identity": format!("ix://{identity}/namespace-input"), "version": "1.0.0", "dialect": "spec-bundle"},
         "package": {"identity": identity, "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
         "occurrences": [], "extensions": [],
-        "constructs": [{"kind": {"module": identity, "name": "namespace_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "quire.meaning.model.object-type/v1"}}],
+        "constructs": [{"kind": {"module": identity, "name": "namespace_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}}],
         "types": [{"identity": format!("ix://{identity}/NamespaceAnchor"), "displayName": "NamespaceAnchor", "kind": {"module": identity, "name": "namespace_anchor"}, "roles": [], "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject", "supertypes": [], "fields": [], "operations": []}],
         "dimensions": dimensions, "units": units,
     })).expect("native domain input serializes")
 }
 
 fn source(body: &str) -> String {
-    format!("language \"ix:native\" edition \"1-draft\"; profile v = \"quire.value.complete/v1\"; {body}")
+    format!("language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; {body}")
 }
 
 fn assemble(
@@ -145,15 +145,15 @@ fn assemble(
     documents: &[Vec<u8>],
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = source(body);
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
     let input =
         package_input(documents.iter().map(Vec::as_slice)).expect("domain document identities");
     let models = admit_unit(
@@ -185,7 +185,7 @@ fn emitted(
         .expect("namespace checking");
     let emission = emit_checked(
         &CheckedPackage::link(graph),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("native checked emission");
     assert!(emission.omitted().is_empty());
@@ -216,7 +216,7 @@ fn emitted(
     serde_json::to_value(admitted.resolved_graph()).expect("resolved admitted graph view")
 }
 
-fn nominal(assembled: &PackageDeclarations, source: &str, name: &str) -> quire_exact::NodeKey {
+fn nominal(assembled: &PackageDeclarations, source: &str, name: &str) -> filament_exact::NodeKey {
     let keys: Vec<_> = assembled
         .nominal_spans
         .iter()
@@ -310,13 +310,13 @@ fn source_and_model_ms_are_independent_and_tick_uses_model_rate() {
         assert_ne!(source_ms.key(), model_ms.key());
         assert_ne!(source_ms.id(), model_ms.id());
         assert_ne!(source_ms.dimension_node(), model_ms.dimension_node());
-        assert_eq!(source_ms.canonical().scale(), &quire_exact::Rational::new(1_i64.into(), 1000_i64.into()).expect("source millisecond scale"));
-        assert_eq!(model_ms.canonical().scale(), &quire_exact::Rational::from_integer(1000_i64.into()));
+        assert_eq!(source_ms.canonical().scale(), &filament_exact::Rational::new(1_i64.into(), 1000_i64.into()).expect("source millisecond scale"));
+        assert_eq!(model_ms.canonical().scale(), &filament_exact::Rational::from_integer(1000_i64.into()));
         assert_eq!(serde_json::to_value(structural_id(&model_ms.root())).expect("model root ID")["path"], json!(["scalar_type", "unit", "ix://acme/rpc/unit/us"]));
         let tick = nominal(assembled, source, "tick");
         let tick = assembled.units.unit(tick).expect("native tick");
         assert_eq!(serde_json::to_value(structural_id(&tick.dimension_node())).expect("dimension ID"), json!({"package": "acme/rpc", "path": ["scalar_type", "dimension", "ix://acme/rpc/dimension/Rate"], "ordinal": 0}));
-        assert_eq!(tick.canonical().scale(), &quire_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"));
+        assert_eq!(tick.canonical().scale(), &filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"));
     });
     let ms = model_node(&wire, "ix://acme/rpc/unit/ms");
     assert!(
@@ -370,23 +370,23 @@ fn unitless_imported_length_retains_original_first_refusal() {
         "missing_declaration/missing-name"
     );
     assert_eq!(&source[error.span.start..error.span.end], M);
-    let compiled = qsl_replay::compile_package(
-        qsl_replay::CompileUnit {
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "tc110-model-names"),
             package_name: "agent-ix/tc110-model-names".to_owned(),
             path: "model-names.native",
             bytes: source.as_bytes(),
         },
         docs.iter().map(Vec::as_slice),
-        &qsl_replay::DependencyInput::default(),
-        qsl_replay::StageLimits::default(),
-        qsl_replay::ReplayLimits::default(),
+        &fsl_replay::DependencyInput::default(),
+        fsl_replay::StageLimits::default(),
+        fsl_replay::ReplayLimits::default(),
     )
     .expect_err("public compiler also refuses unitless Length");
-    let qsl_replay::ReplayRefusal::Recompile(native) = compiled else {
+    let fsl_replay::ReplayRefusal::Recompile(native) = compiled else {
         panic!("native compile refusal: {compiled:?}")
     };
-    let qsl_replay::CompileRefusal::Assembly {
+    let fsl_replay::CompileRefusal::Assembly {
         refusal: native_refusal,
         region,
     } = *native
@@ -416,7 +416,7 @@ fn three_time_owners_compose_and_missing_names_remain_missing() {
     let wire = emitted(&format!("{RF} {LOCAL} unit tenth : R::Time = rational(1, 10) * R::s; dimension Speed = R::Time ^ -1 * F::Time; function u_local using v(d: Quantity<s>): Boolean pure {{ true }} function u_rpc using v(d: Quantity<R::s>): Boolean pure {{ true }} function u_flow using v(d: Quantity<F::s>): Boolean pure {{ true }}"), &docs, |source, assembled| {
         let tenth = assembled.units.unit(nominal(assembled, source, "tenth")).expect("native tenth");
         assert_eq!(serde_json::to_value(structural_id(&tenth.dimension_node())).expect("dimension ID"), json!({"package": "acme/rpc", "path": ["scalar_type", "dimension", "ix://acme/rpc/dimension/Time"], "ordinal": 0}));
-        assert_eq!(tenth.canonical().scale(), &quire_exact::Rational::new(1_i64.into(), 10_i64.into()).expect("tenth"));
+        assert_eq!(tenth.canonical().scale(), &filament_exact::Rational::new(1_i64.into(), 10_i64.into()).expect("tenth"));
         let speed = assembled.units.dimension(nominal(assembled, source, "Speed")).expect("native composed Speed");
         let powers: Vec<_> = speed.exponents().map(|(key, power)| (serde_json::to_value(structural_id(&key)).expect("base dimension ID"), power.to_string())).collect();
         assert_eq!(powers.len(), 2);
@@ -495,14 +495,14 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
         .push(duplicate);
     let bytes = serde_json::to_vec(&native).expect("duplicate input JSON");
     let text = source(&format!("{M} {LOCAL}"));
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parse");
-    let unit = qsl_forms::build_unit(&parsed).expect("source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
     let input = package_input([bytes.as_slice()]).expect("package input");
     let refused = admit_unit(
         &unit.selections().models,
@@ -533,7 +533,7 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
     );
     assert_eq!(
         first.code,
-        qsl_foundation::diagnostic::Code::InvalidModelBinding
+        fsl_foundation::diagnostic::Code::InvalidModelBinding
     );
     assert_eq!(first.detail, "agent-ix-semantic-ir refused this document at $.dimensions[1].identity (/ir/dimensions/1/identity) on ix://acme/rpc/dimension/Time (agent-ix.semantic-ir.DUPLICATE_IDENTITY): the identity ix://acme/rpc/dimension/Time is already declared");
     assert_eq!(

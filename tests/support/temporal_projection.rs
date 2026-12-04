@@ -5,12 +5,20 @@
 mod observation;
 use crate::support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
 use filament_integration::temporal::{
     project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
     TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
 };
-use qsl_eval::temporal::{evidence::native_atom_operands, Valuation};
-use qsl_eval::temporal::{
+use filament_mltl::request::ObservationInputs;
+use filament_observation::authority::{self as a, bundle, Limits, OpenClosed};
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
+use fsl_eval::temporal::{
     evidence::{
         CompletenessRecord, EvidencePosition, EvidenceRef, EvidenceRequest, ExecutionDisposition,
         ExecutionOrigin, Payload, Relation, SemanticTriggerIdentity, TemporalEvidenceLimits,
@@ -18,24 +26,16 @@ use qsl_eval::temporal::{
     },
     ClockCover, ProgressClosure, ProgressCompleteness,
 };
-use qsl_package::checked_views::{
+use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
 };
-use qsl_semantics::{
+use fsl_semantics::{
     check::{CheckRefusal, CheckedGraph, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
-use quire_mltl::request::ObservationInputs;
-use quire_observation::authority::{self as a, bundle, Limits, OpenClosed};
-use quire_semantic_value::checking::CheckingLimits;
 use tl_mltl::wire::OwnerLimits;
 
 /// Parse and check original source without bypassing native temporal admission.
@@ -49,7 +49,7 @@ pub(crate) fn checked_formula(
     let source = if let Some(body) = formula.strip_prefix("@value ") {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.value.complete/v1";
+profile v = "filament.value.complete/v1";
 profile t = "{profile}";
 temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     {body}
@@ -59,7 +59,7 @@ temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
     } else {
         format!(
             r#"language "ix:native" edition "1-draft";
-profile v = "quire.model.complete/v1";
+profile v = "filament.model.complete/v1";
 profile t = "{profile}";
 model M = "acme/orders";
 temporal Due using t over (g: M::Gadget) clock "events" on origin {{
@@ -68,16 +68,16 @@ temporal Due using t over (g: M::Gadget) clock "events" on origin {{
 "#
         )
     };
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
         "temporal-binding.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the temporal source parses");
     assert!(parsed.diagnostics().is_empty());
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("the temporal unit forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document]).expect("the domain document reads"),
@@ -209,7 +209,7 @@ pub(crate) fn packages(
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|clause| {
-            qsl_package::TemporalClockSelection::new(
+            fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
                 clause.clause().span(),
                 if profile.contains("fixed-sample") {
@@ -242,10 +242,10 @@ pub(crate) fn packages(
             )
         })
         .collect();
-    let emitted = qsl_package::emit_checked_with_temporal_selections(
-        &qsl_package::CheckedPackage::link(graph),
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &fsl_package::CheckedPackage::link(graph),
         &selections,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());
@@ -282,8 +282,8 @@ pub(crate) fn packages(
     (first, second, clause.clone())
 }
 
-pub(crate) const EVENT: &str = "quire.temporal.event-position.false-extension/v1";
-pub(crate) const SAMPLE: &str = "quire.temporal.fixed-sample.false-extension/v1";
+pub(crate) const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
+pub(crate) const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Case<'a> {
@@ -575,7 +575,7 @@ pub(crate) fn with_case_watermark(
             clock_name: binding.clock_name.clone(),
             parameters: binding.clock.clone(),
         },
-        occurrence: Some(quire_contract_ir::CheckedOccurrence {
+        occurrence: Some(filament_contract_ir::CheckedOccurrence {
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
         }),

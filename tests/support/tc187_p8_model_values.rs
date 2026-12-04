@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original model inputs and public intake for this selected-model cohort.
 
-use qsl_package::CheckedPackage;
-use qsl_semantics::{
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_package::CheckedPackage;
+use fsl_semantics::{
     check::{AssemblyRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, package_input},
     },
 };
-use quire_semantic_value::checking::CheckingLimits;
 use serde_json::{json, Value};
 
-pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"quire.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
+pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
 pub const RF: &str = "dimension R::Time ~ F::Time by 1 R::s = 1000 F::ms;";
 pub const RG: &str = "dimension R::Time ~ G::Time by 1 R::s = 1000 G::ms;";
 
@@ -44,7 +44,7 @@ pub fn document(identity: &str, missing_mass_root: bool) -> Vec<u8> {
         "source": {"identity": format!("ix://{identity}/quantity-input"), "version": "1.0.0", "dialect": "spec-bundle"},
         "package": {"identity": identity, "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
         "occurrences": [], "extensions": [],
-        "constructs": [{"kind": {"module": identity, "name": "quantity_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "quire.meaning.model.object-type/v1"}}],
+        "constructs": [{"kind": {"module": identity, "name": "quantity_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}}],
         "types": [{"identity": format!("ix://{identity}/QuantityAnchor"), "displayName": "QuantityAnchor", "kind": {"module": identity, "name": "quantity_anchor"}, "roles": [], "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject", "supertypes": [], "fields": [], "operations": []}],
         "dimensions": dimensions, "units": units,
     })).expect("original domain input serializes")
@@ -66,15 +66,15 @@ pub fn assemble(
     text: &str,
     missing_mass_root: bool,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "tc113-model-values"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "tc113-model-values"),
         "model-values.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
     let documents = [
         document("acme/rpc", false),
         document("acme/flow", missing_mass_root),
@@ -106,8 +106,8 @@ pub fn checked(body: &str, clock: bool) -> CheckedPackage {
     )
 }
 
-pub fn public_row(id: &str) -> &'static quire_specification::QualificationVector {
-    let rows: Vec<_> = quire_specification::vectors_of(quire_specification::TestCase::Tc187)
+pub fn public_row(id: &str) -> &'static filament_specification::QualificationVector {
+    let rows: Vec<_> = filament_specification::vectors_of(filament_specification::TestCase::Tc187)
         .filter(|row| row.id == id)
         .collect();
     let [row] = rows.as_slice() else {
@@ -138,13 +138,13 @@ pub fn imported_unit(
     package: &PackageDeclarations,
     identity: &str,
     name: &str,
-) -> quire_semantic_value::unit::Unit {
+) -> filament_semantic_value::unit::Unit {
     package
         .units
         .units()
         .find(|unit| {
             let actual: Value =
-                serde_json::to_value(qsl_semantics::check::wire_id::structural_id(&unit.key()))
+                serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&unit.key()))
                     .expect("actual original ID");
             actual["path"]
                 == json!([

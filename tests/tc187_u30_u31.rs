@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 U30/U31 quantity type admission through FSL intake.
 
+use filament_exact::{UnitId, ValueType};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_specification::{vectors_of, TestCase};
+use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{UnitId, ValueType};
-use quire_semantic_value::checking::CheckingLimits;
-use quire_specification::{vectors_of, TestCase};
 
 const TIME_UNITS: &str = "dimension T;\n\
     unit s : T = rational(1, 1);\n\
@@ -27,21 +27,21 @@ fn public_cell(id: &str, inputs: &str, expected: &str) {
 fn source(declarations: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          {TIME_UNITS}{declarations}"
     )
 }
 
 fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc187-u30-u31"),
         "tc187-u30-u31.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the selected public case parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("the selected public case forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the selected public case forms");
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u30-u31".to_owned(),

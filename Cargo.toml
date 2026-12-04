@@ -17,15 +17,15 @@ name = "filament_integration"
 path = "src/lib.rs"
 
 [dependencies]
-quire-semantic-value = { git = "https://github.com/agent-ix/quire-semantic-value", branch = "main" }
-quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", branch = "main", features = ["serde_json"] }
-quire-observation = { git = "https://github.com/agent-ix/quire-observation", branch = "main" }
-qsl-package = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-eval = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-quire-eval = { git = "https://github.com/agent-ix/quire-eval", branch = "main", default-features = false }
-quire-spec-language = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-quire-contract-ir = { package = "quire-contract-model", git = "https://github.com/agent-ix/quire-contract-ir", branch = "main" }
-quire-mltl = { git = "https://github.com/agent-ix/quire-mltl", branch = "main" }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
+filament-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "6f636b267b6795ca5fa0a035f68b0cd95d30e029", features = ["serde_json"] }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main" }
+fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
+filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+filament-contract-ir = { package = "filament-contract-model", git = "https://github.com/agent-ix/filament-contract-ir", branch = "main" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", branch = "main" }
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", branch = "main" }
 
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax", branch = "main", features = ["serde"] }
@@ -34,23 +34,23 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-qsv-failing-allocator = { git = "https://github.com/agent-ix/quire-semantic-value", branch = "main" }
-qsl-analyze = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-quire-specification = { package = "quire-specification-qualification", git = "https://github.com/agent-ix/quire-specification", branch = "main" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
+fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", branch = "main" }
 # The composed FSL -> IR -> codegen tests live here, because nothing depends on
 # this crate. Every first-party crate is `branch = "main"`, so each resolves to one copy.
-qsl-foundation = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-replay = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-cst = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-forms = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-route = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-qsl-semantics = { git = "https://github.com/agent-ix/quire-spec-language", branch = "main" }
-quire-eval = { git = "https://github.com/agent-ix/quire-eval", branch = "main", default-features = false }
-quire-checked = { git = "https://github.com/agent-ix/quire-eval", branch = "main", default-features = false }
-quire-contract-runtime = { git = "https://github.com/agent-ix/quire-contract-runtime", branch = "main", features = ["exact"] }
-quire-contract-codegen = { git = "https://github.com/agent-ix/quire-contract-codegen", branch = "main" }
-quire-driver = { git = "https://github.com/agent-ix/quire-driver", branch = "main" }
-quire-exact = { git = "https://github.com/agent-ix/quire-exact", branch = "main", features = ["test-support"] }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
+filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", branch = "main", features = ["exact"] }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "main" }
+filament-driver = { git = "https://github.com/agent-ix/filament-driver", branch = "main" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "main", features = ["test-support"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 serde_json = "1"
 sha2 = "0.10"

@@ -7,22 +7,22 @@ use ix_trace_rs::trace;
 
 use std::collections::BTreeMap;
 
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::{
-    AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
-    PackageDeclarations,
-};
-use quire_eval::FamilyOutcome;
-use quire_exact::{
+use filament_eval::FamilyOutcome;
+use filament_exact::{
     ComparisonOperator, IllTyped, IllTypedCause, Integer, LimitKind, Meter, Outcome, Quantity,
     Rational, ScalarLimits, Value,
 };
-use quire_semantic_value::{
+use filament_semantic_value::{
     checking::CheckingLimits,
     quantity::{
         compare_quantity, convert_quantity, evaluate_quantity_unit, QuantityOperation,
         QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
     },
+};
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::{
+    AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
+    PackageDeclarations,
 };
 #[path = "support/oracle_observation.rs"]
 mod observation;
@@ -89,7 +89,7 @@ fn original_local(
     package: &PackageDeclarations,
     source: &str,
     name: &str,
-) -> quire_semantic_value::unit::Unit {
+) -> filament_semantic_value::unit::Unit {
     let keys: Vec<_> = package
         .nominal_spans
         .iter()
@@ -243,9 +243,9 @@ fn selected(
     package: &CheckedPackage,
     whole: bool,
 ) -> (
-    qsl_semantics::check::CheckedNode<'_>,
+    fsl_semantics::check::CheckedNode<'_>,
     usize,
-    &qsl_semantics::check::FormedUnits,
+    &fsl_semantics::check::FormedUnits,
 ) {
     let function = package.graph().function_state(0).expect("original observe");
     assert_eq!(function.name, "observe");
@@ -263,7 +263,7 @@ fn selected(
 fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, native_meter: &Meter) {
     let (node, slots, formed_units) = selected(package, whole);
     let mut meter = Meter::new(limits());
-    let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
         node,
         slots,
@@ -291,7 +291,7 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, nati
         &Outcome::Completed(quantity.clone()),
         "entire typed quantity outcome"
     );
-    let losses = Vec::<quire_semantic_value::loss::ValueLoss>::new();
+    let losses = Vec::<filament_semantic_value::loss::ValueLoss>::new();
     assert_eq!(
         observation::snapshot(&outcome, &losses, &meter),
         observation::snapshot(&actual, &losses, native_meter),
@@ -491,17 +491,17 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     agree(&package, true, &Outcome::Completed(result), &meter);
 }
 
-fn span(source: &str, text: &str) -> qsl_foundation::Span {
+fn span(source: &str, text: &str) -> fsl_foundation::Span {
     let starts: Vec<_> = source.match_indices(text).map(|(index, _)| index).collect();
     let [start] = starts.as_slice() else {
         panic!("one original {text}: {starts:?}");
     };
-    qsl_foundation::Span {
+    fsl_foundation::Span {
         start: *start,
         end: start + text.len(),
     }
 }
-fn dimension(package: &PackageDeclarations, source: &str, alias: &str) -> quire_exact::NodeKey {
+fn dimension(package: &PackageDeclarations, source: &str, alias: &str) -> filament_exact::NodeKey {
     match alias {
         "R::Time" => model::imported_unit(package, "acme/rpc", "s").dimension_node(),
         "F::Time" => model::imported_unit(package, "acme/flow", "s").dimension_node(),
@@ -534,7 +534,7 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             Some(ratio.clone()),
             "original class root ratio {names:?}"
         );
-        let id = serde_json::to_value(qsl_semantics::check::wire_id::structural_id(&row.key))
+        let id = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&row.key))
             .expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");

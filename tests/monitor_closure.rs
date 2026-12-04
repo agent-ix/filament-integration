@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plan-authority admission and selected type closure from a genuine PlanRoot.
 
-use ix_trace_rs::trace;
-use qsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
-use quire_driver::monitor::{
+use filament_driver::monitor::{
     collect_monitor_closure_rows, MonitorPreparationErrorCode, MonitorPreparationLimits,
 };
-use quire_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
+use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
@@ -18,7 +18,7 @@ pub mod observation;
 fn caps() -> PlanAuthorityValidationCaps {
     PlanAuthorityValidationCaps {
         read: monitor_fixture::read_limits(),
-        order: quire_canonical::Limits::new(1 << 20),
+        order: filament_canonical::Limits::new(1 << 20),
     }
 }
 
@@ -30,8 +30,10 @@ const STEP_ONE: &str = r#"temporal C using timed over (candidate: Selected::Conf
 fn collect(
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-) -> Result<quire_driver::monitor::MonitorClosureRows, quire_driver::monitor::MonitorPreparationError>
-{
+) -> Result<
+    filament_driver::monitor::MonitorClosureRows,
+    filament_driver::monitor::MonitorPreparationError,
+> {
     collect_clause("SelectedMonitor", "", limits, cancel)
 }
 
@@ -40,8 +42,10 @@ fn collect_clause(
     additional: &str,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-) -> Result<quire_driver::monitor::MonitorClosureRows, quire_driver::monitor::MonitorPreparationError>
-{
+) -> Result<
+    filament_driver::monitor::MonitorClosureRows,
+    filament_driver::monitor::MonitorPreparationError,
+> {
     let fixture = monitor_fixture::fixture(selected, "counter", additional);
     let root = fixture.into_root();
     let (progress, subject) = observation::admitted(Some(vec![observation::row(&root)]));
@@ -118,7 +122,7 @@ fn a_starved_budget_stops_with_a_work_or_storage_code() {
 #[test]
 fn cancellation_before_admission_returns_cancelled() {
     let cancel = Cancel::new();
-    cancel.cancel(quire_exact::CancelCause::Requested);
+    cancel.cancel(filament_exact::CancelCause::Requested);
     let error = collect(LIMITS, &cancel).err().expect("cancelled");
     assert_eq!(error.code(), MonitorPreparationErrorCode::Cancelled);
 }
@@ -131,7 +135,7 @@ fn the_step_one_monitor_declarations_admit_into_a_type_environment() {
     let (environment, expected) = rows
         .read_closure(&cancel, |_, closure, facts| {
             let environment =
-                quire_driver::monitor::build_type_environment(closure, facts, LIMITS, &cancel);
+                filament_driver::monitor::build_type_environment(closure, facts, LIMITS, &cancel);
             let expected =
                 facts.source_records.len() + facts.source_tuples.len() + facts.source_unions.len();
             (environment, expected)
@@ -143,12 +147,14 @@ fn the_step_one_monitor_declarations_admit_into_a_type_environment() {
 }
 
 fn derive(
-    rows: &mut quire_driver::monitor::MonitorClosureRows,
+    rows: &mut filament_driver::monitor::MonitorClosureRows,
     cancel: &Cancel,
     wrong_dimension: bool,
-) -> Result<quire_contract_runtime::monitor::Layout, quire_driver::monitor::MonitorPreparationError>
-{
-    use quire_contract_runtime::monitor::{Entries, FunctionId};
+) -> Result<
+    filament_contract_runtime::monitor::Layout,
+    filament_driver::monitor::MonitorPreparationError,
+> {
+    use filament_contract_runtime::monitor::{Entries, FunctionId};
     rows.read_closure(cancel, |authority, closure, _| {
         let package = authority.admitted_package();
         let dimensions = closure.model_types().dimensions();
@@ -168,7 +174,7 @@ fn derive(
             on_watermark: FunctionId(2),
             on_gap: FunctionId(3),
         };
-        quire_driver::monitor::derive_layout(
+        filament_driver::monitor::derive_layout(
             package, authority, closure, entries, expected, LIMITS, cancel,
         )
     })?
@@ -211,8 +217,8 @@ fn prepare(
     additional: &str,
     cancel: &Cancel,
 ) -> Result<
-    std::rc::Rc<quire_contract_runtime::monitor::Program>,
-    quire_driver::monitor::MonitorPreparationError,
+    std::rc::Rc<filament_contract_runtime::monitor::Program>,
+    filament_driver::monitor::MonitorPreparationError,
 > {
     let fixture = monitor_fixture::fixture(selected, "counter", additional);
     // Independent of the closure under test: the strictly admitted package's
@@ -232,7 +238,7 @@ fn prepare(
     let claim = root.plan().subject().clone();
     let clock = observation::clock();
     let observation_source = observation::source();
-    quire_driver::monitor::prepare_monitor(
+    filament_driver::monitor::prepare_monitor(
         root,
         PlanAuthoritySelection {
             source: &source,
@@ -252,7 +258,7 @@ fn prepare(
 #[trace("TC-033", "FR-017-AC-1")]
 #[test]
 fn the_step_one_plan_prepares_a_program_with_four_typed_entries() {
-    use quire_exact::ValueType;
+    use filament_exact::ValueType;
     let cancel = Cancel::new();
     let program = prepare("C", STEP_ONE, &cancel)
         .unwrap_or_else(|error| panic!("prepare failed: {error:?} / {error}"));
@@ -301,13 +307,13 @@ fn the_step_one_plan_prepares_a_program_with_four_typed_entries() {
 /// The first result's outcome name after one request event at tick 0 and a
 /// progress assertion covering ticks through `boundary`.
 fn outcome_after(
-    program: &std::rc::Rc<quire_contract_runtime::monitor::Program>,
+    program: &std::rc::Rc<filament_contract_runtime::monitor::Program>,
     boundary: u64,
 ) -> String {
-    use quire_contract_runtime::monitor::{
+    use filament_contract_runtime::monitor::{
         build, BuildPlan, Event, InputContext, Reading, StepBudget, Watermark,
     };
-    use quire_exact::{FieldValue, Integer, ScalarLimits, Value};
+    use filament_exact::{FieldValue, Integer, ScalarLimits, Value};
     let layout = program.layout();
     let context = InputContext {
         package_lock: &layout.package_lock,
@@ -387,7 +393,7 @@ fn outcome_after(
     let Value::Composite(first) = &results.elements()[0] else {
         panic!("a result record");
     };
-    let quire_semantic_value::declaration::CompositeShape::Record(fields) = program
+    let filament_semantic_value::declaration::CompositeShape::Record(fields) = program
         .types()
         .composite(first.declaration().clone())
         .expect("the declared result record")
@@ -399,7 +405,8 @@ fn outcome_after(
         .iter()
         .position(|field| field.name() == "outcome")
         .expect("an outcome field");
-    let quire_exact::FieldValue::Present(Value::Union(outcome)) = &first.slots()[position] else {
+    let filament_exact::FieldValue::Present(Value::Union(outcome)) = &first.slots()[position]
+    else {
         panic!("an outcome union");
     };
     outcome.member().identifier().to_owned()
@@ -422,7 +429,7 @@ fn smoke_the_prepared_step_one_program_runs_in_the_runtime() {
 fn the_prepared_program_declares_its_tick_unit_in_the_unit_table() {
     let cancel = Cancel::new();
     let program = prepare("C", STEP_ONE, &cancel).expect("prepares");
-    use quire_semantic_value::unit::NominalUnitForm;
+    use filament_semantic_value::unit::NominalUnitForm;
     let layout = program.layout();
     let node = program
         .types()
@@ -440,8 +447,8 @@ fn the_prepared_program_declares_its_tick_unit_in_the_unit_table() {
 #[trace("TC-033", "FR-017-AC-4")]
 #[test]
 fn environment_ceilings_and_denials_map_to_work_and_storage_codes() {
-    use quire_driver::monitor::MonitorPreparationError as Error;
-    use quire_semantic_value::declaration::{
+    use filament_driver::monitor::MonitorPreparationError as Error;
+    use filament_semantic_value::declaration::{
         EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, StorageRequest, StorageUnit,
     };
     let code = |failure| Error::TypeEnvironment(Box::new(failure)).code();
@@ -473,7 +480,7 @@ fn the_producers_source_records_declare_every_member_required() {
             for member in &record.members {
                 assert_eq!(
                     member.presence,
-                    quire_exact::Presence::Required,
+                    filament_exact::Presence::Required,
                     "{} declares {} optional",
                     record.qualified_declaration.join("."),
                     member.admitted_name
@@ -499,7 +506,7 @@ fn deep_chain_clause(terms: usize) -> String {
 fn lower_under(
     clause: &str,
     storage: u64,
-) -> Result<usize, quire_driver::monitor::MonitorPreparationError> {
+) -> Result<usize, filament_driver::monitor::MonitorPreparationError> {
     let cancel = Cancel::new();
     // The package read needs more than the lowering allowance under test.
     let ample = MonitorPreparationLimits {
@@ -508,7 +515,7 @@ fn lower_under(
     };
     let mut rows = collect_clause("C", clause, ample, &cancel).expect("genuine root admits");
     rows.read_closure(&cancel, |authority, closure, facts| {
-        quire_driver::monitor::lowering::lower_entries(
+        filament_driver::monitor::lowering::lower_entries(
             authority.admitted_package(),
             closure,
             facts,
@@ -529,7 +536,7 @@ fn lower_under(
 #[trace("TC-033", "FR-017-AC-3")]
 #[test]
 fn recursion_depth_is_bounded_by_per_level_storage_reservation() {
-    use quire_driver::monitor::{lowering::LOWER_FRAME_BYTES, MonitorPreparationError as Error};
+    use filament_driver::monitor::{lowering::LOWER_FRAME_BYTES, MonitorPreparationError as Error};
     let frame = LOWER_FRAME_BYTES as u64;
     let denial = |storage: u64| match lower_under(&deep_chain_clause(1), storage) {
         Err(Error::Storage { consumed, next, .. }) => (consumed, next),

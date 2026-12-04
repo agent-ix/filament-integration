@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_replay::{CompileUnit, ReplayLimits, StageLimits};
-use quire_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits};
-use quire_semantic_value::{
+use filament_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits};
+use filament_semantic_value::{
     quantity::{convert_quantity, HandoffRefusal, QuantityTarget, QuantityUnit, UnitScope},
     semantic_node::IdentityRefusal,
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
+use fsl_foundation::SourceIdentity;
+use fsl_replay::{CompileUnit, ReplayLimits, StageLimits};
+use ix_trace_rs::trace;
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses
@@ -27,7 +27,7 @@ fn source() -> String {
         .collect::<String>();
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          dimension Length;\n\
          unit anchor : Length = rational(1, 1);\n\
          {declarations}\
@@ -35,7 +35,7 @@ fn source() -> String {
     )
 }
 
-fn retained_graph(context: &qsl_replay::AdmittedContext) -> UnitGraph {
+fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
     let table = context.unit_table();
     let dimensions = context
         .dimensions()
@@ -102,7 +102,7 @@ fn meter() -> Meter {
 fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     let package_name = "p".repeat(16_777_216 / 32);
     let source = source();
-    let compiled = qsl_replay::compile_admitted(
+    let compiled = fsl_replay::compile_admitted(
         CompileUnit {
             source: SourceIdentity::new("test", "it-016-retained-units"),
             package_name,
@@ -110,7 +110,7 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
             bytes: source.as_bytes(),
         },
         [],
-        &qsl_replay::spine::DependencyInput::default(),
+        &fsl_replay::spine::DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
     )

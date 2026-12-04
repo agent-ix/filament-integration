@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use quire_contract_codegen::{Artifact, ArtifactBundle};
+use filament_contract_codegen::{Artifact, ArtifactBundle};
 
 #[path = "cargo_command.rs"]
 pub(crate) mod cargo_command;
@@ -55,9 +55,9 @@ pub fn execute_with(artifacts: &[Artifact], driver: &str, dev_dependencies: &str
     let manifest_path = directory.path().join("Cargo.toml");
     let mut manifest = fs::read_to_string(&manifest_path).expect("generated manifest");
     let crate_name = [
-        quire_contract_codegen::EXACT_SCALAR_CRATE_NAME,
-        quire_contract_codegen::EXACT_FUNCTION_CRATE_NAME,
-        quire_contract_codegen::COMPOSITE_EQUALITY_CRATE_NAME,
+        filament_contract_codegen::EXACT_SCALAR_CRATE_NAME,
+        filament_contract_codegen::EXACT_FUNCTION_CRATE_NAME,
+        filament_contract_codegen::COMPOSITE_EQUALITY_CRATE_NAME,
     ]
     .into_iter()
     .find(|name| manifest.contains(&format!("name = \"{name}\"")))
@@ -74,8 +74,8 @@ pub fn execute_with(artifacts: &[Artifact], driver: &str, dev_dependencies: &str
         1,
     );
     manifest.push_str(&format!(
-        "\n[dev-dependencies]\nquire-exact = {{ {}, features = [\"test-support\"] }}\n",
-        quire_contract_codegen::EXACT_DEPENDENCY_SOURCE,
+        "\n[dev-dependencies]\nfilament-exact = {{ {}, features = [\"test-support\"] }}\n",
+        filament_contract_codegen::EXACT_DEPENDENCY_SOURCE,
     ));
     manifest.push_str(dev_dependencies);
     manifest.push_str(&format!(

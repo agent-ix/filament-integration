@@ -6,19 +6,19 @@ mod family_function_selection {
 
 use family_function_selection::declared;
 
-use qsl_replay::{
+use fsl_replay::{
     acquire_checked_closure, ApplicationEnvironment, CompileUnit, DependencyInput, LibraryName,
     ReplayLimits, SourceIdentity, StageLimits,
 };
-use quire_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
-use quire_contract_model::{
+use filament_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
+use filament_contract_model::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
-use quire_exact::{Integer, LimitKind, Meter, Outcome, ScalarLimits, Value};
-use quire_semantic_value::location::ExpressionOwner;
-use quire_semantic_value::object_closure::ObjectClosure;
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
+use filament_exact::{Integer, LimitKind, Meter, Outcome, ScalarLimits, Value};
+use filament_semantic_value::location::ExpressionOwner;
+use filament_semantic_value::object_closure::ObjectClosure;
 const SOURCE: &str = __AUTHORED_SOURCE__;
 
 fn assert_same_call(
@@ -92,9 +92,9 @@ fn assert_required_terminal(
             assert_eq!(location.depth(), 0, "{name}: body depth");
             assert_eq!(location.last_index(), None, "{name}: body last index");
             let point = if work == 0 {
-                quire_exact::ChargePoint::FunctionCall
+                filament_exact::ChargePoint::FunctionCall
             } else {
-                quire_exact::ChargePoint::IntegerArithmeticOperands
+                filament_exact::ChargePoint::IntegerArithmeticOperands
             };
             assert!(
                 matches!(&evaluated.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(record)) if record.limit_kind == LimitKind::WorkUnits && record.limit == work && record.consumed == work && record.next_charge == Integer::from(1_u64) && record.charge_point == point),
@@ -103,7 +103,7 @@ fn assert_required_terminal(
             let expected_points = if work == 0 {
                 vec![]
             } else {
-                vec![quire_exact::ChargePoint::FunctionCall]
+                vec![filament_exact::ChargePoint::FunctionCall]
             };
             assert_eq!(
                 meter
@@ -160,7 +160,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
     )
     .unwrap();
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquired.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -198,7 +198,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
             let other_source = SOURCE.replace("left + right", "left - right");
             assert_ne!(other_source, SOURCE);
             let mut refused_meter = Meter::new(limits);
-            let refused = quire_exact_function_oracles::__GENERATED_SYMBOL__(
+            let refused = filament_exact_function_oracles::__GENERATED_SYMBOL__(
                 CheckedFunctionSource {
                     source: SourceIdentity::new("agent-ix", "oracle-function"),
                     path: "oracle-function.native",
@@ -241,7 +241,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
             .unwrap()
             .run();
         let mut generated_meter = Meter::new(limits);
-        let actual = quire_exact_function_oracles::__GENERATED_SYMBOL__(
+        let actual = filament_exact_function_oracles::__GENERATED_SYMBOL__(
             CheckedFunctionSource {
                 source: SourceIdentity::new("agent-ix", "oracle-function"),
                 path: "oracle-function.native",

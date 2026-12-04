@@ -3,13 +3,13 @@
 
 use std::collections::BTreeSet;
 
-use ix_trace_rs::trace;
-use qsl_semantics::check::{
+use filament_exact::{Integer, Rational};
+use filament_specification::{vectors_of, QualificationVector, TestCase};
+use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
-use qsl_semantics::model::intake::SelectedModels;
-use quire_exact::{Integer, Rational};
-use quire_specification::{vectors_of, QualificationVector, TestCase};
+use fsl_semantics::model::intake::SelectedModels;
+use ix_trace_rs::trace;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AdmissionCase {
@@ -183,17 +183,17 @@ fn planned_remainder(id: &str) -> Option<RowDispatch> {
 fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{declarations}"
+         profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "tc187-admission"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "tc187-admission"),
         "tc187-admission.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the authored source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("the authored source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the authored source forms");
     let refusal = match PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-admission".to_owned(),

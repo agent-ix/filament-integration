@@ -3,22 +3,22 @@
 
 mod support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    TemporalForm,
+};
 use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
-use ix_trace_rs::trace;
-use qsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
-use qsl_semantics::{
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
+use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, package_input},
     },
 };
-use quire_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
-};
-use quire_semantic_value::checking::CheckingLimits;
+use ix_trace_rs::trace;
 
 /// Emit once and admit twice: the packages have equal contents and distinct owners.
 fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
@@ -26,23 +26,23 @@ fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
     let source = r#"language "ix:native" edition "1-draft";
-profile v = "quire.model.complete/v1";
-profile t = "quire.temporal.event-position.false-extension/v1";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.event-position.false-extension/v1";
 model M = "acme/orders";
 temporal Due using t over (g: M::Gadget) clock "events" on origin {
     eventually[0,2] holds(true)
 }
 "#;
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
         "temporal-binding.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the temporal source parses");
     assert!(parsed.diagnostics().is_empty());
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("the temporal unit forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document.as_slice()]).expect("the domain document reads"),
@@ -63,7 +63,7 @@ temporal Due using t over (g: M::Gadget) clock "events" on origin {
         .temporal_clauses()
         .iter()
         .map(|clause| {
-            qsl_package::TemporalClockSelection::new(
+            fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
                 clause.clause().span(),
                 ClockConfiguration::EventPosition {
@@ -72,10 +72,10 @@ temporal Due using t over (g: M::Gadget) clock "events" on origin {
             )
         })
         .collect();
-    let emitted = qsl_package::emit_checked_with_temporal_selections(
-        &qsl_package::CheckedPackage::link(graph),
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &fsl_package::CheckedPackage::link(graph),
         &selections,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());

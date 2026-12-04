@@ -3,25 +3,25 @@
 
 mod support;
 
-use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_semantics::{
+use filament_exact::{
+    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
+};
+use filament_semantic_value::{
+    checking::CheckingLimits,
+    location::{ExpressionLocation, ExpressionOwner},
+    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
+    unit::{NominalUnitForm, Unit},
+};
+use filament_specification::{vectors_of, TestCase};
+use fsl_foundation::SourceIdentity;
+use fsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, package_input, SelectedModels},
     },
 };
-use quire_exact::{
-    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
-};
-use quire_semantic_value::{
-    checking::CheckingLimits,
-    location::{ExpressionLocation, ExpressionOwner},
-    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
-    unit::{NominalUnitForm, Unit},
-};
-use quire_specification::{vectors_of, TestCase};
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const LT: &str =
@@ -57,16 +57,16 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
     } else {
         ""
     };
-    let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"quire.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
-    let parsed = qsl_cst::parse(
+    let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let forms = qsl_forms::build_unit(&parsed).expect("source forms");
+    let forms = fsl_forms::build_unit(&parsed).expect("source forms");
     let models = if imported {
         let document = model_document();
         admit_unit(

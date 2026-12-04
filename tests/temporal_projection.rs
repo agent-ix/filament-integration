@@ -7,12 +7,12 @@ use filament_integration::temporal::{
     project_tl, MappingBindingRefusal, NativeProjectionInput, TlInput, TlLimits, TlMissingPremise,
     TlProjectionError, TlProjectionPremise, TL_CORRESPONDENCE_PROFILE,
 };
+use filament_mltl::request::TemporalLane;
+use filament_observation::authority::OpenClosed;
+use fsl_eval::temporal::ProgressClosure;
+use fsl_eval::temporal::Valuation;
+use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
 use ix_trace_rs::trace;
-use qsl_eval::temporal::ProgressClosure;
-use qsl_eval::temporal::Valuation;
-use qsl_package::checked_views::{mapping_support, temporal_subject, Closure};
-use quire_mltl::request::TemporalLane;
-use quire_observation::authority::OpenClosed;
 use tl_mltl::wire::OwnerReadErrorCode;
 use tl_syntax::PropositionId;
 
@@ -152,7 +152,9 @@ fn absent_cell_establishes_no_false_value_or_partial_projection() {
             None,
             Some(Valuation::Missing),
             Some(Valuation::Undefined(
-                qsl_eval::temporal::UndefinedCause::Kernel(quire_exact::Undefined::DivisionByZero),
+                fsl_eval::temporal::UndefinedCause::Kernel(
+                    filament_exact::Undefined::DivisionByZero,
+                ),
             )),
         ] {
             let mut request = case.native.request.clone();
@@ -509,11 +511,14 @@ fn projection_reader_requires_complete_canonical_expected_value() {
 fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() {
     with_case("holds(true)", false, |case| {
         for (formula, profile) in [
-            ("eventually holds(true)", "quire.temporal.infinite-trace/v1"),
+            (
+                "eventually holds(true)",
+                "filament.temporal.infinite-trace/v1",
+            ),
             ("eventually[0,2] (once[0,1] holds(true))", EVENT),
             (
                 "eventually[0,2] (once[0,1] holds(true))",
-                "quire.temporal.timestamped-event.finite-window/v1",
+                "filament.temporal.timestamped-event.finite-window/v1",
             ),
         ] {
             let (package, _, clause) = packages(formula, profile);
@@ -609,7 +614,7 @@ fn each_bounded_future_operator_preserves_independent_surrounding_target() {
     }
 }
 
-type Mutation = fn(&mut qsl_eval::temporal::evidence::EvidenceRequest);
+type Mutation = fn(&mut fsl_eval::temporal::evidence::EvidenceRequest);
 
 fn premise(p: TlProjectionPremise) -> impl Fn(&TlProjectionError) -> bool {
     move |error| matches!(error, TlProjectionError::NativePremise(actual) if *actual == p)
@@ -629,7 +634,7 @@ fn missing(m: TlMissingPremise) -> impl Fn(&TlProjectionError) -> bool {
 )]
 #[test]
 fn each_request_failure_returns_its_assigned_code_and_premise() {
-    use qsl_eval::temporal::{evidence::TriggerEvidence, ClockCover};
+    use fsl_eval::temporal::{evidence::TriggerEvidence, ClockCover};
     type Check = Box<dyn Fn(&TlProjectionError) -> bool>;
     with_case("holds(true)", false, |case| {
         let cases: Vec<(&str, Mutation, Check)> = vec![
@@ -727,7 +732,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
                 "incomplete completeness",
                 |r| {
                     r.completeness.as_mut().unwrap().state =
-                        qsl_eval::temporal::ProgressCompleteness::Incomplete
+                        fsl_eval::temporal::ProgressCompleteness::Incomplete
                 },
                 Box::new(missing(TlMissingPremise::CompleteInput)),
             ),
@@ -876,7 +881,7 @@ fn fixed_sample_clock_matches_the_owner_anchor_and_units_are_never_converted() {
         });
         with_case("once[0,0] holds(true)", true, |case| {
             let error = case.project(TlLimits::default()).expect_err("past unit");
-            // The TL request owner's own refusal (quire-mltl FR-001-AC-9), exactly.
+            // The TL request owner's own refusal (filament-mltl FR-001-AC-9), exactly.
             let TlProjectionError::Owner(owner) = &error else {
                 panic!("tl-projection-owner required: {error:?}")
             };
@@ -889,7 +894,7 @@ fn fixed_sample_clock_matches_the_owner_anchor_and_units_are_never_converted() {
 /// Project with a mutated copy of the case's request and keep only the verdict.
 fn run(
     case: &Case<'_>,
-    mutate: impl FnOnce(&mut qsl_eval::temporal::evidence::EvidenceRequest),
+    mutate: impl FnOnce(&mut fsl_eval::temporal::evidence::EvidenceRequest),
 ) -> Result<(), TlProjectionError> {
     let mut request = case.native.request.clone();
     mutate(&mut request);
@@ -928,7 +933,7 @@ fn position_set_defects_return_their_assigned_premises() {
         with_case("holds(true)", false, |case| {
             let above = run(&case, |r| {
                 r.completeness.as_mut().unwrap().state =
-                    qsl_eval::temporal::ProgressCompleteness::Complete { through: 0 };
+                    fsl_eval::temporal::ProgressCompleteness::Complete { through: 0 };
             })
             .expect_err("stamp above through");
             assert!(premise(TlProjectionPremise::Position)(&above), "{above:?}");
@@ -993,7 +998,7 @@ fn a_rational_clock_is_refused_as_a_clock_representation_under_every_unit() {
 #[trace("IT-022-SC-07", "IT-022-SC-16", "FR-350-AC-9")]
 #[test]
 fn contradicted_completeness_is_a_native_premise_and_incomplete_is_incomplete_input() {
-    use quire_observation::authority::completeness::FactStatus;
+    use filament_observation::authority::completeness::FactStatus;
     projection_support::with_completeness(FactStatus::Contradicted, || {
         with_case("holds(true)", false, |case| {
             let error = case.project(TlLimits::default()).expect_err("contradicted");
@@ -1029,7 +1034,7 @@ fn an_interval_bound_above_u32_max_is_a_native_premise() {
 #[trace("IT-022-SC-05", "FR-350-AC-3")]
 #[test]
 fn an_aggregate_atom_is_reported_as_tl_projection_formula() {
-    use qsl_eval::temporal::evidence::{CaptureFact, CapturedValue};
+    use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue};
     with_case(
         "@value capture n: Int[0, 9] = e; always[0,5] (sum of n over past[0,2] <= 15)",
         false,

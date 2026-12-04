@@ -80,7 +80,7 @@ Neither evaluator is reproduced.
 11. Admit the standalone `acme/colors` model with the four original enum
     comparisons (`Red = Red`, `Red = Green`, `Red != Red`, `Red != Green`)
     through FSL and IR, derive each application as an enum comparison with the
-    catalogued `quire.op.enum.eq` or `quire.op.enum.ne` identity and generate the
+    catalogued `filament.op.enum.eq` or `filament.op.enum.ne` identity and generate the
     oracles. Take the genuine `Red` and `Green` model members as native operands
     (the language has no ordering on enums). Evaluate each original body with the
     production scoped charge capture at work 1024, 0, 1, 2 and 3 and compare the

@@ -7,15 +7,15 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use ix_trace_rs::trace;
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageRefusalCode, CheckedPackageV2, CheckedTerm,
 };
-use quire_driver::monitor_refusal::{
+use filament_driver::monitor_refusal::{
     target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
 };
-use quire_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational};
+use ix_trace_rs::trace;
 
 fn reachable_modulo(package: &CheckedPackageV2, root: &CheckedNodeId) -> Vec<CheckedNodeId> {
     let mut pending = vec![root.clone()];
@@ -26,7 +26,7 @@ fn reachable_modulo(package: &CheckedPackageV2, root: &CheckedNodeId) -> Vec<Che
             continue;
         }
         let term = package.term(&id).expect("the admitted closure resolves");
-        if matches!(term, CheckedTerm::Application { operation, .. } if operation.identity() == Some("quire.op.integer.mod"))
+        if matches!(term, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.integer.mod"))
         {
             found.push(id.clone());
         }
@@ -162,7 +162,7 @@ fn producer_rekeys_a_genuinely_reachable_unsupported_initializer() {
     else {
         panic!("the actual reachable modulo is a root application");
     };
-    assert_eq!(operation.identity(), Some("quire.op.integer.mod"));
+    assert_eq!(operation.identity(), Some("filament.op.integer.mod"));
     let [occurrence] = source_node.occurrences.as_slice() else {
         panic!("one exact source occurrence for the selected modulo");
     };

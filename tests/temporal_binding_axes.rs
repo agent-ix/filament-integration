@@ -10,20 +10,20 @@ mod fixture;
 mod projection_support;
 mod support;
 
+use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::{
     project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
     TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
     ValidatedTlProjection,
 };
-use ix_trace_rs::trace;
-use qsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
-use qsl_eval::temporal::{
+use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
+use fsl_eval::temporal::{
     evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
 };
-use qsl_package::BarePackage;
-use qsl_package::NativeJoinBudget;
-use quire_exact::{Meter, ScalarLimits};
+use fsl_package::BarePackage;
+use fsl_package::NativeJoinBudget;
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
@@ -31,7 +31,7 @@ fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
 }
 
 fn evaluate_input(
-    package: &quire_contract_ir::CheckedPackageV2,
+    package: &filament_contract_ir::CheckedPackageV2,
     native: NativeProjectionInput<'_>,
 ) -> EvaluatedEvidence {
     let limits = ScalarLimits {
@@ -60,7 +60,7 @@ fn evaluate_input(
 
 fn obligation(projection: &ValidatedTlProjection<'_>) -> ObligationKey {
     let occurrence = projection.native().occurrence;
-    let key = quire_contract_ir::CheckedOccurrence {
+    let key = filament_contract_ir::CheckedOccurrence {
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
     };
@@ -276,7 +276,7 @@ fn later_shared_node_occurrence_retains_its_actual_name_role_ordinal_and_span() 
         assert_eq!(first.node, later.node);
         assert_ne!(first.ordinal, later.ordinal);
         assert_eq!(case.subject.name_of(later), Some("Beta"));
-        let lookup = |occurrence: &qsl_package::checked_views::ClauseOccurrence| {
+        let lookup = |occurrence: &fsl_package::checked_views::ClauseOccurrence| {
             case.package
                 .source_map()
                 .iter()
@@ -405,7 +405,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 case.native.occurrence.node.package.clone(),
                 serde_json::to_vec(&(
                     &case.native.occurrence.node,
-                    quire_contract_ir::CheckedOccurrence {
+                    filament_contract_ir::CheckedOccurrence {
                         role: case.native.occurrence.role.clone(),
                         ordinal: case.native.occurrence.ordinal,
                     },
@@ -449,7 +449,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
 #[test]
 fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
     use filament_integration::temporal::TlProjectionCode;
-    use qsl_eval::temporal::evidence::{FaultKind, FaultSubject};
+    use fsl_eval::temporal::evidence::{FaultKind, FaultSubject};
     fixture::with_source(
         &fixture::declarations("capture saved: Boolean = true; holds(saved)"),
         "Due",
@@ -523,7 +523,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
 #[test]
 fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
     use filament_integration::temporal::TlProjectionCode;
-    use qsl_eval::temporal::evidence::{FaultKind, FaultSubject, Receipt, TriggerDelivery};
+    use fsl_eval::temporal::evidence::{FaultKind, FaultSubject, Receipt, TriggerDelivery};
     let source = "temporal Due using t over (g: M::Gadget) clock \"events\" on each (trigger: M::Gadget) when (true) { holds(true) }";
     fixture::with_source(source, "Due", &[], |case| {
         for (guard, anchor, kind, subject, code) in [
@@ -629,7 +629,7 @@ fn expected_members(
 
 fn with_request<'a>(
     case: &projection_support::Case<'a>,
-    request: &'a qsl_eval::temporal::evidence::EvidenceRequest,
+    request: &'a fsl_eval::temporal::evidence::EvidenceRequest,
 ) -> projection_support::Case<'a> {
     projection_support::Case {
         native: NativeProjectionInput {
@@ -689,15 +689,15 @@ fn records_equal_the_independently_built_expected_bytes_for_future_past_and_samp
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-10", "FR-350-AC-11")]
 #[test]
 fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_mismatch() {
-    use qsl_eval::temporal::OrderKey;
+    use fsl_eval::temporal::OrderKey;
     projection_support::with_case("holds(true) and holds(false)", false, |case| {
         let original = case.project(TlLimits::default()).expect("projection");
         let base = expected_members(&case, &original);
-        type Mutation = fn(&mut qsl_eval::temporal::evidence::EvidenceRequest);
+        type Mutation = fn(&mut fsl_eval::temporal::evidence::EvidenceRequest);
         let mutations: Vec<(&str, Mutation, &[&str])> = vec![
             (
                 "trigger scope",
-                |r| r.trigger_scope = qsl_eval::temporal::ProgressClosure::Open,
+                |r| r.trigger_scope = fsl_eval::temporal::ProgressClosure::Open,
                 &["native"],
             ),
             (
@@ -733,7 +733,7 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
             (
                 "trigger",
                 |r| {
-                    let other = qsl_eval::temporal::evidence::EvidenceRequest::trigger_of(
+                    let other = fsl_eval::temporal::evidence::EvidenceRequest::trigger_of(
                         b"whole-execution:other",
                     )
                     .unwrap();
@@ -816,8 +816,8 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn package_and_view_inputs_change_their_members() {
-    use qsl_package::checked_views::Closure;
-    use quire_observation::authority::OpenClosed;
+    use filament_observation::authority::OpenClosed;
+    use fsl_package::checked_views::Closure;
     let members = |formula: &str,
                    sample: bool,
                    surrounding: Closure,
@@ -874,8 +874,8 @@ fn package_and_view_inputs_change_their_members() {
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn valuation_rows_progress_views_and_captures_change_their_members() {
-    use qsl_package::checked_views::Closure;
-    use quire_observation::authority::OpenClosed;
+    use filament_observation::authority::OpenClosed;
+    use fsl_package::checked_views::Closure;
     projection_support::with_case("holds(true) and holds(false)", false, |case| {
         let base = case.project(TlLimits::default()).expect("projection");
         let before = expected_members(&case, &base);
@@ -978,7 +978,7 @@ fn instance_bound_atoms_require_the_selected_triggers_actual_map() {
                     .remove(selected)
                     .unwrap();
                 if other_instance {
-                    let other = qsl_eval::temporal::evidence::SemanticTriggerIdentity::new(
+                    let other = fsl_eval::temporal::evidence::SemanticTriggerIdentity::new(
                         b"another-origin".as_slice(),
                     )
                     .unwrap();
@@ -1027,7 +1027,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
             let projection = case.project(TlLimits::default()).unwrap();
             let issued = Ok(evaluate(&projection));
             let initializer = &case.subject.captures()[0];
-            let identities = quire_contract_ir::SelectedExactIdentities::empty();
+            let identities = filament_contract_ir::SelectedExactIdentities::empty();
             let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
             case.package
                 .project_exact_type(initializer, &identities, &mut baseline)

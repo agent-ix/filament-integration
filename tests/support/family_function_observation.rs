@@ -16,18 +16,18 @@ mod family_function_envelope {
 }
 use family_function_envelope::same_envelope;
 
-use qsl_replay::{
+use fsl_replay::{
     acquire_checked_closure, ApplicationBeginRefusal, ApplicationEnvironment, CompileUnit,
     DependencyInput, LibraryName, ReplayLimits, SourceIdentity, StageLimits,
 };
-use quire_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
-use quire_contract_model::{
+use filament_contract_codegen::{checked_function_key, CheckedFunctionError, CheckedFunctionSource};
+use filament_contract_model::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm,
 };
-use quire_eval::{CallFailure, Evaluation, FamilyOutcome};
-use quire_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
-use quire_semantic_value::{
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
+use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
+use filament_semantic_value::{
     call::InputRefusal, location::ExpressionOwner, object_closure::ObjectClosure,
 };
 
@@ -52,7 +52,7 @@ fn generated(
         body_resources: Default::default(),
     };
     match name {
-        "difference" => quire_exact_function_oracles::__SYMBOL_0__(
+        "difference" => filament_exact_function_oracles::__SYMBOL_0__(
             source,
             package,
             package,
@@ -60,7 +60,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "product" => quire_exact_function_oracles::__SYMBOL_1__(
+        "product" => filament_exact_function_oracles::__SYMBOL_1__(
             source,
             package,
             package,
@@ -68,7 +68,7 @@ fn generated(
             ObjectClosure::default(),
             meter,
         ),
-        "relay" => quire_exact_function_oracles::__SYMBOL_2__(
+        "relay" => filament_exact_function_oracles::__SYMBOL_2__(
             source,
             package,
             package,
@@ -154,7 +154,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
     )
     .expect("fresh independent authority acquisition");
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquisition.package().bytes(),
         CheckedPackageReadLimits::bounded(),

@@ -92,20 +92,20 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
-use ix_trace_rs::trace;
-use qsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
-use qsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
-use qsl_foundation::SourceIdentity;
-use qsl_replay::MonitorTarget;
-use qsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
-use qsv_failing_allocator::{arm, disarm, FailingAllocator};
-use quire_contract_ir::CheckedNodeId;
-use quire_contract_runtime::monitor::{
+use filament_contract_ir::CheckedNodeId;
+use filament_contract_runtime::monitor::{
     build, BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, Program,
     Reading, StepBudget, StepResource, Watermark,
 };
-use quire_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
-use quire_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
+use filament_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
+use filament_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
+use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
+use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::MonitorTarget;
+use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
+use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use ix_trace_rs::trace;
 
 // SAFETY: The shared allocator delegates successful requests to System and denies only one
 // request on the armed test thread. All producer preparation and assertion formatting happens
@@ -226,7 +226,7 @@ fn try_prepare(
     time_unit: &str,
     target: &MonitorTarget,
     selection: impl FnOnce(&mut SourceIdentity),
-) -> Result<Prepared, quire_driver::monitor::MonitorPreparationError> {
+) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
     let fixture = monitor_fixture::fixture_for("C", "counter", clause, units, time_unit, target);
     prepare_fixture(fixture, selection)
 }
@@ -234,7 +234,7 @@ fn try_prepare(
 fn prepare_fixture(
     fixture: monitor_fixture::Fixture,
     selection: impl FnOnce(&mut SourceIdentity),
-) -> Result<Prepared, quire_driver::monitor::MonitorPreparationError> {
+) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
     // The base Time dimension comes from the strictly admitted package's
     // own dimension declaration, not from the closure under test.
     let time: CheckedNodeId = {
@@ -313,7 +313,7 @@ fn prepare_fixture(
         Some(progress),
         PlanAuthorityValidationCaps {
             read: monitor_fixture::read_limits(),
-            order: quire_canonical::Limits::new(1 << 20),
+            order: filament_canonical::Limits::new(1 << 20),
         },
         &time,
         LIMITS,
@@ -379,7 +379,7 @@ fn field<'v>(program: &Program, value: &'v Value, name: &str) -> &'v Value {
         .types()
         .composite(composite.declaration().clone())
         .expect("a declared composite");
-    let quire_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
+    let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
         panic!("a record");
     };
@@ -505,7 +505,8 @@ impl Run {
             .types()
             .composite(program.layout().inputs.key.clone())
             .expect("declared captures");
-        let quire_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
+        let filament_semantic_value::declaration::CompositeShape::Record(fields) =
+            declaration.shape()
         else {
             panic!("captures are a record");
         };
@@ -544,7 +545,7 @@ impl Run {
         &mut self,
         tick: u64,
         holding: &[usize],
-    ) -> Result<Vec<Settled>, quire_contract_runtime::monitor::MonitorFailure> {
+    ) -> Result<Vec<Settled>, filament_contract_runtime::monitor::MonitorFailure> {
         self.event_guarded(tick, holding, true)
     }
 
@@ -554,7 +555,7 @@ impl Run {
         tick: u64,
         holding: &[usize],
         guard: bool,
-    ) -> Result<Vec<Settled>, quire_contract_runtime::monitor::MonitorFailure> {
+    ) -> Result<Vec<Settled>, filament_contract_runtime::monitor::MonitorFailure> {
         let program = Rc::clone(&self.program);
         let values = self
             .capture_fields()
@@ -767,7 +768,7 @@ fn runtime_rows(results: &[Settled]) -> Vec<Row> {
     rows
 }
 
-fn reference_rows(results: Vec<qsl_eval::temporal::TickResult>) -> Vec<Row> {
+fn reference_rows(results: Vec<fsl_eval::temporal::TickResult>) -> Vec<Row> {
     let mut rows: Vec<Row> = results
         .into_iter()
         .map(|result| {
@@ -871,7 +872,7 @@ fn assert_agree(prepared: &Prepared, inputs: &[In]) -> Vec<Vec<Row>> {
 
 impl Run {
     /// A counter poll: validated against the plan, never an event or progress.
-    fn poll(&self, tick: u64) -> Result<(), quire_contract_runtime::monitor::MonitorFailure> {
+    fn poll(&self, tick: u64) -> Result<(), filament_contract_runtime::monitor::MonitorFailure> {
         self.monitor.poll(Reading {
             context: context(&self.program),
             value: tick,
@@ -1037,8 +1038,8 @@ fn step_3_backward_reading_fails_with_the_gap_and_no_temporal_verdict() {
 #[trace("TC-200", "FR-276-AC-3")]
 #[test]
 fn step_3_gap_equal_to_the_counter_modulus_is_refused_before_runtime_construction() {
-    use qsl_analyze::monitor_root::PlanRootRefusal;
-    use qsl_replay::MonitorPlanRefusal;
+    use fsl_analyze::monitor_root::PlanRootRefusal;
+    use fsl_replay::MonitorPlanRefusal;
     let refusal = monitor_fixture::try_fixture_for(
         "C",
         "counter",
@@ -1107,7 +1108,7 @@ fn fingerprint(value: &Value) -> String {
 
 struct Components {
     counter: String,
-    tick_unit: quire_exact::NodeKey,
+    tick_unit: filament_exact::NodeKey,
     width: u8,
     profile: String,
     order: Vec<u8>,
@@ -1310,8 +1311,8 @@ fn step_5_a_foreign_source_selection_is_refused_at_driver_admission() {
     assert!(
         matches!(
             error,
-            quire_driver::monitor::MonitorPreparationError::Authority(_)
-                | quire_driver::monitor::MonitorPreparationError::Selection { .. }
+            filament_driver::monitor::MonitorPreparationError::Authority(_)
+                | filament_driver::monitor::MonitorPreparationError::Selection { .. }
         ),
         "{error:?}"
     );
@@ -1765,7 +1766,7 @@ fn step_5_the_step_api_carries_five_distinct_outcome_kinds_with_obligation_ident
 /// Every lowered expression of a Program, as a comparable record.
 fn program_fingerprint(program: &Program) -> Vec<(String, Vec<usize>, String)> {
     (0..)
-        .map(quire_contract_runtime::monitor::ExpressionId)
+        .map(filament_contract_runtime::monitor::ExpressionId)
         .map_while(|id| program.expression(id))
         .map(|e| {
             (
@@ -1829,7 +1830,7 @@ fn authored_binders_are_not_lowered_into_the_program() {
 
 #[test]
 fn producer_generated_equal_keyed_locals_live_in_distinct_slots_with_distinct_body_paths() {
-    use quire_contract_runtime::monitor::Operation;
+    use filament_contract_runtime::monitor::Operation;
     // Group the generated Program's local reads by (IR key, owning function). More than one
     // slot under one key is the IR collision (same name, level and type) that the driver
     // separates with BINDER_SCOPED body paths; every read stays distinct and the runtime
@@ -1840,7 +1841,7 @@ fn producer_generated_equal_keyed_locals_live_in_distinct_slots_with_distinct_bo
     type Reads = Vec<(usize, Vec<usize>)>;
     let mut groups: BTreeMap<(String, usize), Reads> = BTreeMap::new();
     let mut id = 0;
-    while let Some(e) = program.expression(quire_contract_runtime::monitor::ExpressionId(id)) {
+    while let Some(e) = program.expression(filament_contract_runtime::monitor::ExpressionId(id)) {
         if let Operation::Local(local) = &e.operation {
             groups
                 .entry((format!("{:?}", e.key), local.function.0))
@@ -1867,7 +1868,7 @@ fn producer_generated_equal_keyed_locals_live_in_distinct_slots_with_distinct_bo
             reads.len(),
             "equal-keyed reads are told apart: {reads:?}"
         );
-        // Coupled to the driver's private `BINDER_SCOPED` marker (quire-driver
+        // Coupled to the driver's private `BINDER_SCOPED` marker (filament-driver
         // src/monitor/lowering/program.rs), the value `usize::MAX` that leads the body path of
         // an expression reading binder slots. That each read resolves to the slot of its own
         // binder is asserted separately, below.
@@ -2090,7 +2091,7 @@ fn step_4_the_admitted_program_retains_its_layout_entries_and_declared_types() {
 type BudgetField = (&'static str, fn(&mut StepBudget, u64), StepResource);
 
 fn budget_fields() -> Vec<BudgetField> {
-    use quire_exact::LimitKind;
+    use filament_exact::LimitKind;
     vec![
         ("work", |b, v| b.work = v, StepResource::Work),
         (
@@ -2169,7 +2170,7 @@ fn stop_under(
     prepared: &Prepared,
     step_budget: StepBudget,
     during_build: bool,
-) -> Option<quire_contract_runtime::monitor::StepResourceStop> {
+) -> Option<filament_contract_runtime::monitor::StepResourceStop> {
     let failure = if during_build {
         match build(BuildPlan {
             program: Rc::clone(&prepared.program),
@@ -2336,14 +2337,14 @@ fn segment(names: &[String], index: usize, layout: &str) -> String {
 /// `["expression","let",<name>,..]`, a map/filter key `["expression","collection",<seq>,<item>,..]`
 /// and a fold key `["expression","collection",<seq>,<acc>,<item>,..]`.
 fn operands(
-    expression: &quire_contract_runtime::monitor::Expression,
+    expression: &filament_contract_runtime::monitor::Expression,
 ) -> Vec<(
-    quire_contract_runtime::monitor::ExpressionId,
+    filament_contract_runtime::monitor::ExpressionId,
     Vec<(String, usize)>,
 )> {
-    use quire_contract_runtime::monitor::Operation as Op;
+    use filament_contract_runtime::monitor::Operation as Op;
     let names = key_names(&expression.key);
-    let plain = |ids: &[quire_contract_runtime::monitor::ExpressionId]| {
+    let plain = |ids: &[filament_contract_runtime::monitor::ExpressionId]| {
         ids.iter().map(|id| (*id, Vec::new())).collect::<Vec<_>>()
     };
     match &expression.operation {
@@ -2421,7 +2422,7 @@ fn operands(
 
 #[test]
 fn every_local_read_resolves_to_the_slot_of_its_innermost_enclosing_binder() {
-    use quire_contract_runtime::monitor::{ExpressionId, FunctionId, Operation};
+    use filament_contract_runtime::monitor::{ExpressionId, FunctionId, Operation};
     let prepared = prepare(0);
     let program = &prepared.program;
     // Walk every function body keeping the binders in scope. The expectation comes from the

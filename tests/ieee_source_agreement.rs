@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-193 binary32 addition through checked FSL source and the exact runtime.
 
-use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::check::{CheckCause, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
-use qsl_semantics::model::object_environment::ObjectEnvironment;
-use qsl_semantics::value::{admit_ieee_profile, DefinitionRole};
-use quire_eval::FamilyOutcome;
-use quire_exact::{
+use filament_eval::FamilyOutcome;
+use filament_exact::{
     compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, ChargePoint,
     Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
     IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, InjectedDenial, Integer, IntegerInterval,
     LimitKind, Meter, Outcome, Rational, RationalDomain, Refusal, RoundingMode, ScalarLimits,
     Undefined, Value,
 };
-use quire_semantic_value::checking::CheckingLimits;
-use quire_semantic_value::loss::ValueLoss;
-use quire_specification::{vectors_of, QualificationVector, TestCase};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::loss::ValueLoss;
+use filament_specification::{vectors_of, QualificationVector, TestCase};
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {
@@ -150,20 +150,20 @@ fn observed_binary(
     let float_type = format!("{width}[{}]", mode.as_str());
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function add using v(a: {float_type}, b: {float_type}): \
          {float_type} pure {{ a {} b }}\n",
         operation.symbol()
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -224,19 +224,19 @@ fn observed_sqrt(
     let float_type = format!("{width}[{}]", mode.as_str());
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function root using v(a: {float_type}): {float_type} pure \
-         {{ quire::value::ieee::sqrt(a) }}\n"
+         {{ filament::value::ieee::sqrt(a) }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-root.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE square-root source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE square-root source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE square-root source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -307,17 +307,17 @@ fn observed_float_source(
 fn checked_float_source(function: &str) -> CheckedPackage {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{function}\n"
+         profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-callable.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -341,7 +341,7 @@ fn assert_ieee_carrier(function: &str, identity: &str, expected_count: usize) {
     let package = checked_float_source(function);
     let emission = emit_checked(
         &package,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("admitted IEEE source emits a checked package");
     let wire: serde_json::Value =
@@ -513,7 +513,7 @@ fn assert_rational_conversion(
     let function = format!(
         "function f using v(a: {source_ty}): {target_ty} pure {{ convert<{target_ty}>(a) }}"
     );
-    assert_ieee_carrier(&function, "quire.op.ieee.to_rational", 1);
+    assert_ieee_carrier(&function, "filament.op.ieee.to_rational", 1);
     let source_limits = ScalarLimits {
         work_units: limits.work_units.saturating_add(1),
         ..limits
@@ -632,7 +632,7 @@ fn assert_rational_conversion(
 fn assert_fma_agreement(id: &str, inputs: [u32; 3], expected_bits: u32, expected_flags: IeeeFlags) {
     let function = "function f using v(a: Float32[nearest-even], b: Float32[nearest-even], \
                     c: Float32[nearest-even]): Float32[nearest-even] pure \
-                    { quire::value::ieee::fma(a, b, c) }";
+                    { filament::value::ieee::fma(a, b, c) }";
     let operands = inputs.map(IeeeValue::binary32);
     let (fsl, losses, qsl_meter) = observed_float_source(
         function,
@@ -689,7 +689,7 @@ fn assert_intrinsic_comparison(
     let ty = float_type(left.width());
     let function = format!(
         "function f using v(a: {ty}, b: {ty}): Boolean pure \
-         {{ quire::value::ieee::{intrinsic}(a, b) }}"
+         {{ filament::value::ieee::{intrinsic}(a, b) }}"
     );
     let (fsl, losses, qsl_meter) = observed_float_source(
         &function,
@@ -1175,18 +1175,18 @@ fn assert_bounded_sqrt(
 
 fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<Value>, Meter) {
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function equal using v(a: Float32[nearest-even], b: Float32[nearest-even]): \
          Boolean pure { a = b }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-equal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE comparison source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE comparison source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE comparison source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1449,18 +1449,18 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     };
     let left = u32::try_from(*left).expect("F06 left operand is binary32");
     let source = "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
          function mixed using v(a: Float32[nearest-even], b: Float64[nearest-even]): \
          Boolean pure { a = b }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-mixed.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1498,13 +1498,13 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
 fn assert_f20_source_admission_refusal(function: &str) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"quire.value.complete/v1\";\n{function}\n"
+         profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-f20.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the F20 admission source");
     assert!(
@@ -1512,7 +1512,7 @@ fn assert_f20_source_admission_refusal(function: &str) {
         "{source:?}: {:?}",
         parsed.diagnostics()
     );
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1548,8 +1548,8 @@ fn tc193_f20_admission_refusals_have_no_charge() {
     let right = operands[1];
     for function in [
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { a = b }",
-        "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { quire::value::ieee::totalOrder(a, b) }",
-        "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { quire::value::ieee::bitIdentical(a, b) }",
+        "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::totalOrder(a, b) }",
+        "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::bitIdentical(a, b) }",
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Float32[nearest-even] pure { a + b }",
         "function f using v(a: Float32[nearest-even], b: Int[0,1]): Float32[nearest-even] pure { a + b }",
         "function f using v(a: Float32[nearest-even]): Decimal[0,10;0,0;nearest-even] pure { convert<Decimal[0,10;0,0;nearest-even]>(a) }",
@@ -1785,7 +1785,7 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
     ] {
         let ty = format!("Float32[{}]", mode.as_str());
         let source = format!("function f using v(a: {ty}): {ty} pure {{ -a }}");
-        assert_ieee_carrier(&source, "quire.op.ieee.float32.negate", 1);
+        assert_ieee_carrier(&source, "filament.op.ieee.float32.negate", 1);
         for &(input_bits, expected_bits) in &binary32 {
             let input = IeeeValue::binary32(input_bits);
             let (fsl, losses, qsl_meter) =
@@ -1806,7 +1806,7 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
             assert_scalar_charge_suffix("F32", &qsl_meter, &runtime_meter);
         }
         let doubled = format!("function f using v(a: {ty}): {ty} pure {{ -(-a) }}");
-        assert_ieee_carrier(&doubled, "quire.op.ieee.float32.negate", 2);
+        assert_ieee_carrier(&doubled, "filament.op.ieee.float32.negate", 2);
         for &(input_bits, _) in &binary32 {
             let input = IeeeValue::binary32(input_bits);
             let (fsl, losses, qsl_meter) =
@@ -1838,7 +1838,7 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
         }
         let wide_ty = format!("Float64[{}]", mode.as_str());
         let wide_source = format!("function f using v(a: {wide_ty}): {wide_ty} pure {{ -a }}");
-        assert_ieee_carrier(&wide_source, "quire.op.ieee.float64.negate", 1);
+        assert_ieee_carrier(&wide_source, "filament.op.ieee.float64.negate", 1);
         let wide_input = IeeeValue::binary64(0x7ff0_0000_0000_0001);
         let (fsl, losses, qsl_meter) = observed_float_source(
             &wide_source,
@@ -1860,7 +1860,7 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
         assert!(losses.is_empty());
         assert_scalar_charge_suffix("F32 binary64", &qsl_meter, &runtime_meter);
         let wide_doubled = format!("function f using v(a: {wide_ty}): {wide_ty} pure {{ -(-a) }}");
-        assert_ieee_carrier(&wide_doubled, "quire.op.ieee.float64.negate", 2);
+        assert_ieee_carrier(&wide_doubled, "filament.op.ieee.float64.negate", 2);
         let (fsl, losses, qsl_meter) = observed_float_source(
             &wide_doubled,
             vec![Value::Float(wide_input)],
@@ -1900,7 +1900,7 @@ fn tc193_f33_negation_meter_agrees() {
     let input = IeeeValue::binary32(0x3f80_0000);
     let function =
         "function f using v(a: Float32[nearest-even]): Float32[nearest-even] pure { -a }";
-    assert_ieee_carrier(function, "quire.op.ieee.float32.negate", 1);
+    assert_ieee_carrier(function, "filament.op.ieee.float32.negate", 1);
     for (id, limits, expected) in [
         (
             "F33 complete",
@@ -2032,7 +2032,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             id,
             "Float32[nearest-even]",
             "Float64[nearest-even]",
-            "quire.op.ieee.to_float64",
+            "filament.op.ieee.to_float64",
             Value::Float(f32_one),
             limits,
             expected,
@@ -2051,7 +2051,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
         "F24 narrow input bit limit",
         "Float64[nearest-even]",
         "Float32[nearest-even]",
-        "quire.op.ieee.to_float32",
+        "filament.op.ieee.to_float32",
         Value::Float(f64_one),
         ieee_limits(32, 1, 4, 1),
         ConversionExpectation::Incomplete(LimitKind::IntegerBits, ChargePoint::IeeeOperands, 0, 64),
@@ -2086,7 +2086,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             id,
             "Float32[nearest-even]",
             "Float64[nearest-even]",
-            "quire.op.ieee.to_float64",
+            "filament.op.ieee.to_float64",
             Value::Float(negative_zero),
             limits,
             expected,
@@ -2265,7 +2265,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             id,
             "Float64[nearest-even]",
             &target,
-            "quire.op.ieee.to_float32",
+            "filament.op.ieee.to_float32",
             Value::Float(input),
             limits,
             expected,
@@ -2277,7 +2277,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
         "F25 quiet payload widening",
         "Float32[nearest-even]",
         "Float64[nearest-even]",
-        "quire.op.ieee.to_float64",
+        "filament.op.ieee.to_float64",
         Value::Float(nan32),
         ieee_limits(32, 1, 2, 1),
         ConversionExpectation::Completed(0x7ff8_0000_0000_0001, IeeeFlags::EMPTY),
@@ -2319,7 +2319,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             id,
             "Rational[0, 1; 1, 3]",
             "Float32[nearest-even]",
-            "quire.op.ieee.from_exact",
+            "filament.op.ieee.from_exact",
             Value::Rational(third.clone()),
             limits,
             expected,
@@ -2355,7 +2355,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             id,
             "Decimal[0, 100; 0, 2; nearest-even]",
             "Float32[nearest-even]",
-            "quire.op.ieee.from_exact",
+            "filament.op.ieee.from_exact",
             Value::Decimal(decimal.clone()),
             limits,
             expected,

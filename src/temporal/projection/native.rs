@@ -5,27 +5,27 @@
 
 use std::collections::BTreeMap;
 
-use qsl_eval::temporal::{
+use filament_contract_ir::{
+    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+};
+use filament_observation::authority::{
+    bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
+    OpenClosed,
+};
+use fsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
     Valuation,
 };
-use qsl_eval::temporal::{
+use fsl_eval::temporal::{
     evidence::{
         ActivationInput, AuthenticatedBinding, CaptureFact, ClauseSelection, Evicted, FaultKind,
         ObligationKey, TriggerEvidence, TriggerRecord, TriggerScope,
     },
     ClockCover, ProgressClosure, ProgressCompleteness,
 };
-use qsl_package::checked_views::instance_bound_atoms;
-use qsl_package::checked_views::{
+use fsl_package::checked_views::instance_bound_atoms;
+use fsl_package::checked_views::{
     Activation, Classification, Closure, Support, Target, TemporalSubjectView,
-};
-use quire_contract_ir::{
-    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
-};
-use quire_observation::authority::{
-    bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
-    OpenClosed,
 };
 
 use super::{

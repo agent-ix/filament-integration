@@ -4,12 +4,12 @@
 //! The record is RFC 8785 canonical JSON. Owner bytes are lowercase hexadecimal
 //! strings and every integer is a decimal string, so no JSON number appears.
 
-use qsl_eval::temporal::{
+use filament_contract_ir::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
+use fsl_eval::temporal::{
     evidence::{EvidenceRef, ExecutionDisposition},
     ProgressClosure, ProgressCompleteness,
 };
-use qsl_package::checked_views::Closure;
-use quire_contract_ir::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
+use fsl_package::checked_views::Closure;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -92,7 +92,7 @@ pub(super) fn encode(
     facts: &Facts<'_, '_>,
     source: &CheckedSourceMapEntry,
     built: &super::owners::Built,
-    request: &quire_mltl::request::ValidatedTemporalRequest,
+    request: &filament_mltl::request::ValidatedTemporalRequest,
     budget: &mut Budget,
 ) -> Result<Vec<u8>, Error> {
     let models: Vec<&str> = package.selected_model_packages().collect();
@@ -223,12 +223,12 @@ pub(super) fn encode(
             "completenessReference": evidence_ref(&completeness.reference),
         },
     });
-    let bytes = quire_canonical::to_vec(
+    let bytes = filament_canonical::to_vec(
         &record,
-        quire_canonical::Limits::new(budget.limits.max_bytes),
+        filament_canonical::Limits::new(budget.limits.max_bytes),
     )
     .map_err(|error| match error {
-        quire_canonical::Error::Limit(_) => {
+        filament_canonical::Error::Limit(_) => {
             limit(TlProjectionLimit::Bytes, budget.limits.max_bytes)
         }
         error => Error::Canonical(error),

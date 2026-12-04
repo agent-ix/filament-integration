@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use ix_trace_rs::trace;
-use qsl_foundation::{SourceIdentity, Span};
-use qsl_semantics::{
+use filament_exact::{NodeKey, Rational};
+use filament_specification::{vectors_of, TestCase};
+use fsl_foundation::{SourceIdentity, Span};
+use fsl_semantics::{
     check::{
         wire_id::structural_id, AssemblyCause, AssemblyError, AssemblyRefusal, EquivalenceClasses,
         EquivalenceFault, EquivalenceRetained, PackageDeclarations,
@@ -15,12 +16,11 @@ use qsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use quire_exact::{NodeKey, Rational};
-use quire_specification::{vectors_of, TestCase};
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const PACKAGE: &str = "agent-ix/tc111-equivalence";
-const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"quire.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
+const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
 const TIME: &str = "dimension R::Time ~ F::Time by 1 R::s = 1 F::s;";
 const LENGTH: &str = "dimension R::Length ~ F::Length by 1 R::m = 1 F::m;";
 const DUR: &str = "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1);";
@@ -68,7 +68,7 @@ fn document(identity: &str, area: bool) -> Vec<u8> {
         "source": {"identity": format!("ix://{identity}/equivalence-input"), "version": "1.0.0", "dialect": "spec-bundle"},
         "package": {"identity": identity, "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
         "occurrences": [], "extensions": [],
-        "constructs": [{"kind": {"module": identity, "name": "equivalence_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "quire.meaning.model.object-type/v1"}}],
+        "constructs": [{"kind": {"module": identity, "name": "equivalence_anchor"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}}],
         "types": [{"identity": format!("ix://{identity}/EquivalenceAnchor"), "displayName": "EquivalenceAnchor", "kind": {"module": identity, "name": "equivalence_anchor"}, "roles": [], "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject", "supertypes": [], "fields": [], "operations": []}],
         "dimensions": dimensions, "units": units,
     })).expect("original domain serializes")
@@ -76,15 +76,15 @@ fn document(identity: &str, area: bool) -> Vec<u8> {
 
 fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!("{HEADER}\n{body}");
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc111-equivalence"),
         "equivalence.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("original forms");
     let documents = [document("acme/rpc", true), document("acme/flow", false)];
     let input = package_input(documents.iter().map(Vec::as_slice)).expect("original package input");
     let models = admit_unit(

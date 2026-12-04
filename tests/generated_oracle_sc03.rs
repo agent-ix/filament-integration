@@ -9,27 +9,27 @@ mod family_function_selection;
 
 use self::family_function_selection::{body, declared};
 
-use ix_trace_rs::trace;
-use qsl_replay::{
-    acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-    StageLimits,
-};
-use quire_contract_codegen::oracle::operator_catalog::IntegerOperator;
-use quire_contract_codegen::{
+use filament_contract_codegen::oracle::operator_catalog::IntegerOperator;
+use filament_contract_codegen::{
     generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
     ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, ExactFunctionRefusal, FunctionParameter,
     OracleGenerationError, PackageRequestError,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
     ContractPackageWireV1,
 };
+use fsl_replay::{
+    acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits,
+};
+use ix_trace_rs::trace;
 
 const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\n",
-    "profile v = \"quire.value.complete/v1\";\n",
+    "profile v = \"filament.value.complete/v1\";\n",
     "function combine using v(left: Int[0,9], right: Int[0,9]): Integer pure { left + right }\n",
     "function exercise_a using v(left: Int[0,9], right: Int[0,9]): Integer pure { combine(left,right) }\n",
     "function exercise_b using v(x: Int[0,9], y: Int[0,9]): Integer pure { combine(x,y) }\n",
@@ -51,7 +51,7 @@ fn call_arguments(package: &CheckedPackageV2, call: &CheckedNodeId) -> Vec<Check
         .collect()
 }
 
-fn emitted_source(artifacts: &[quire_contract_codegen::Artifact]) -> &str {
+fn emitted_source(artifacts: &[filament_contract_codegen::Artifact]) -> &str {
     &artifacts
         .iter()
         .find(|artifact| artifact.path == "src/lib.rs")
@@ -76,7 +76,7 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
     )
     .expect("independent public source acquisition");
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
+    evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
         acquisition.package().bytes(),
         CheckedPackageReadLimits::bounded(),

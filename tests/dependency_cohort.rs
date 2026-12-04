@@ -38,17 +38,17 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
     };
 
     for (name, repository) in [
-        ("quire-semantic-value", "quire-semantic-value"),
-        ("quire-contract-model", "quire-contract-ir"),
-        ("quire-contract-ir", "quire-contract-ir"),
-        ("quire-contract-codegen", "quire-contract-codegen"),
-        ("quire-contract-runtime", "quire-contract-runtime"),
-        ("quire-spec-language", "quire-spec-language"),
-        ("qsl-foundation", "quire-spec-language"),
-        ("qsl-replay", "quire-spec-language"),
+        ("filament-semantic-value", "filament-semantic-value"),
+        ("filament-contract-model", "filament-contract-ir"),
+        ("filament-contract-ir", "filament-contract-ir"),
+        ("filament-contract-codegen", "filament-contract-codegen"),
+        ("filament-contract-runtime", "filament-contract-runtime"),
+        ("filament-spec-language", "filament-spec-language"),
+        ("fsl-foundation", "filament-spec-language"),
+        ("fsl-replay", "filament-spec-language"),
         (
-            "quire-verification-contracts",
-            "quire-verification-contracts",
+            "filament-verification-contracts",
+            "filament-verification-contracts",
         ),
     ] {
         let members = sources(name);
@@ -64,15 +64,15 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
     for (repository, expected_names) in [
         (
             "quire-canonical",
-            &["quire-canonical", "quire-canonical-derive"][..],
+            &["filament-canonical", "filament-canonical-derive"][..],
         ),
         (
-            "quire-spec-language",
-            &["quire-spec-language", "qsl-foundation", "qsl-replay"][..],
+            "filament-spec-language",
+            &["filament-spec-language", "fsl-foundation", "fsl-replay"][..],
         ),
         (
-            "quire-contract-ir",
-            &["quire-contract-model", "quire-contract-ir"][..],
+            "filament-contract-ir",
+            &["filament-contract-model", "filament-contract-ir"][..],
         ),
         (
             "filament-core-data",

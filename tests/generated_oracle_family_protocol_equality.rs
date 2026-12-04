@@ -8,17 +8,17 @@ mod generated_oracle;
 mod oracle_observation;
 #[path = "support/fsl_root.rs"]
 mod support;
-use generated_oracle::cargo_command;
-use quire_contract_codegen::{
+use filament_contract_codegen::{
     ClaimDisposition, CompositeEqualityItem, ContractDriverResultSelection,
     ContractRequestPosition, EqualityOperandDescriptor, EqualityOperatorKind,
 };
-use quire_contract_ir::{
+use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
     CheckedTerm, ContractDependencies, ContractPackageReadResult, ContractPackageWireV1,
 };
-use quire_eval::FamilyOutcome;
-use quire_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
+use filament_eval::FamilyOutcome;
+use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
+use generated_oracle::cargo_command;
 
 use ix_trace_rs::trace;
 
@@ -36,8 +36,8 @@ fn original_protocol_finish_equality_retains_its_source_occurrence() {
 fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer: bool) {
     let source = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
-        "profile v = \"quire.value.complete/v1\";\n",
-        "profile p = \"quire.protocol.finite-global/v1\";\n",
+        "profile v = \"filament.value.complete/v1\";\n",
+        "profile p = \"filament.protocol.finite-global/v1\";\n",
         "model M = \"acme/orders\";\n",
         "tuple Pair(Boolean, Boolean);\n",
         "function makePair using v(): Pair pure { Pair(true,false) }\n",
@@ -52,15 +52,15 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("lock-selected model input");
     let producer = checked(&source, &model);
-    let emitted = qsl_package::emit_checked(
+    let emitted = fsl_package::emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original protocol equality emits");
     assert!(emitted.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("quire.value.complete/v1");
-    evidence.support_feature("quire.protocol.finite-global/v1");
+    evidence.support_feature("filament.value.complete/v1");
+    evidence.support_feature("filament.protocol.finite-global/v1");
     evidence
         .insert_domain_package_document("acme/orders", model.as_slice())
         .expect("original model evidence");
@@ -105,22 +105,22 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         left: operand(0),
         right: operand(1),
     };
-    let acquisition = qsl_replay::compile_admitted(
-        qsl_replay::CompileUnit {
-            source: qsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
+    let acquisition = fsl_replay::compile_admitted(
+        fsl_replay::CompileUnit {
+            source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
             package_name: "agent-ix/protocol-equality".to_owned(),
             path: "protocol-equality.native",
             bytes: source.as_bytes(),
         },
         [model.as_slice()],
-        &qsl_replay::DependencyInput::default(),
+        &fsl_replay::DependencyInput::default(),
         Default::default(),
         Default::default(),
     )
     .expect("actual protocol source context");
     let lowered = package.lower(
         std::slice::from_ref(&item.node_id),
-        &quire_contract_codegen::routed_contract_lowering_profile(),
+        &filament_contract_codegen::routed_contract_lowering_profile(),
     );
     let contract = match ContractPackageWireV1::read_with_source(
         lowered
@@ -136,7 +136,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         ContractPackageReadResult::Admitted(contract) => contract,
         other => panic!("actual protocol contract admits: {other:?}"),
     };
-    let output = quire_contract_codegen::generate_composite_equality_oracles(
+    let output = filament_contract_codegen::generate_composite_equality_oracles(
         &contract,
         Some(&package),
         Some(acquisition.context()),
@@ -192,8 +192,8 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         &slot.body.root().location().origin,
     ) {
         (
-            quire_contract_ir::CheckedProtocolLocationOrigin::TypeDeclaration { name: emitted },
-            quire_semantic_value::location::ExpressionOwner::TypeDeclaration { name: checked },
+            filament_contract_ir::CheckedProtocolLocationOrigin::TypeDeclaration { name: emitted },
+            filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name: checked },
         ) => assert_eq!(emitted.as_ref(), checked.as_str()),
         other => panic!("original protocol body location correspondence: {other:?}"),
     }
@@ -223,7 +223,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         )
         .expect("actual constructor body");
     let mut input_meter = Meter::new(family_scalar_limits::limits(1024));
-    let input = qsl_eval::value::evaluate_closed_with_frame(
+    let input = fsl_eval::value::evaluate_closed_with_frame(
         &checked,
         function.body,
         function.slots,
@@ -243,11 +243,11 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     assert!(matches!(
         composite.slots(),
         [
-            quire_exact::FieldValue::Present(Value::Boolean(true)),
-            quire_exact::FieldValue::Present(Value::Boolean(false))
+            filament_exact::FieldValue::Present(Value::Boolean(true)),
+            filament_exact::FieldValue::Present(Value::Boolean(false))
         ]
     ));
-    let quire_exact::ValueType::Composite(owner_key) =
+    let filament_exact::ValueType::Composite(owner_key) =
         &protocol.slots.binders[outcome_slot].value_type
     else {
         panic!("original finish binder nominal owner");
@@ -261,46 +261,46 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     let mut driver = format!(
         r#"
 mod oracle_observation;
-use quire_exact::{{Value,Meter,Outcome,ScalarLimits}};
+use filament_exact::{{Value,Meter,Outcome,ScalarLimits}};
 fn lift(outcome: Outcome<bool>)->Outcome<Value> {{ match outcome {{ Outcome::Completed(v)=>Outcome::Completed(Value::Boolean(v)), Outcome::Undefined(v)=>Outcome::Undefined(v), Outcome::Refused(v)=>Outcome::Refused(v), Outcome::Incomplete(v)=>Outcome::Incomplete(v) }} }}
 #[test]
 fn observe() {{
 let model: &[u8]=&{model:?};
 let source={source:?};
-let acquired=qsl_replay::acquire_checked_closure(qsl_replay::CompileUnit {{source:qsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},[model],&qsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},[model],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
 "#
     );
     // The native input is the same original source constructor result transported
     // through the public checked-call interface, never a reconstructed owner key.
     driver.push_str(r#"
-let mut evidence=quire_contract_model::CheckedPackageEvidence::new();
-evidence.support_feature("quire.value.complete/v1");
-evidence.support_feature("quire.protocol.finite-global/v1");
+let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
+evidence.support_feature("filament.value.complete/v1");
+evidence.support_feature("filament.protocol.finite-global/v1");
 evidence.insert_domain_package_document("acme/orders",model).unwrap();
-let quire_contract_model::CheckedPackageV2ReadResult::Admitted(package)=quire_contract_model::CheckedPackageV2::read(acquired.package().bytes(),quire_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
+let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
 let declarations=package.resolved_graph().nodes.iter().filter(|node|node.declaration.as_ref().is_some_and(|decl|decl.qualified_name.iter().map(AsRef::as_ref).eq(["makePair"]))).collect::<Vec<_>>();
 let [declaration]=declarations.as_slice() else {panic!("original constructor declaration");};
 let key=acquired.context().wire_graph().key(&declaration.node_id).expect("actual source constructor key");
 let handle=acquired.handle();
-let owner=qsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
+let owner=fsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
 let selection=handle.lookup_callable(&owner,&key).unwrap();
-let quire_exact::ValueType::Composite(declaration_key)=selection.signature().result() else {panic!("actual constructor result nominal type");};
+let filament_exact::ValueType::Composite(declaration_key)=selection.signature().result() else {panic!("actual constructor result nominal type");};
 let declaration=handle.nominal_declaration(&selection,declaration_key).expect("actual source declaration metadata");
-assert_eq!(declaration.form(),qsl_replay::NominalDeclarationForm::Tuple);
+assert_eq!(declaration.form(),fsl_replay::NominalDeclarationForm::Tuple);
 let shape=declaration.members().iter().enumerate().map(|(index,member)| match member {
-qsl_replay::NominalDeclarationMember::TuplePosition{position,value_type} => {assert_eq!(*position,index);value_type.clone()},
+fsl_replay::NominalDeclarationMember::TuplePosition{position,value_type} => {assert_eq!(*position,index);value_type.clone()},
 _=>panic!("source tuple position") }).collect::<Vec<_>>();
-let input=quire_exact::tuple(&shape,declaration.key().clone(),vec![Value::Boolean(true),Value::Boolean(false)]).expect("public construction from actual owner metadata");
+let input=filament_exact::tuple(&shape,declaration.key().clone(),vec![Value::Boolean(true),Value::Boolean(false)]).expect("public construction from actual owner metadata");
 println!("IT019_OBSERVATION source input: {:?}",input);
 "#);
     for work in [1024, 0, 1] {
         let mut frame = vec![None; protocol.slots.binders.len()];
         frame[outcome_slot] = Some(input.clone());
         let mut meter = Meter::new(family_scalar_limits::limits(work));
-        let current = qsl_semantics::model::object_environment::ObjectEnvironment::new(
-            quire_semantic_value::object_closure::ObjectClosure::default(),
+        let current = fsl_semantics::model::object_environment::ObjectEnvironment::new(
+            filament_semantic_value::object_closure::ObjectClosure::default(),
         );
-        let evaluation = qsl_eval::value::evaluate_protocol_slot(
+        let evaluation = fsl_eval::value::evaluate_protocol_slot(
             &checked, &slot.body, frame, &current, &mut meter,
         )
         .expect("original public finish slot evaluation");
@@ -329,10 +329,10 @@ println!("IT019_OBSERVATION source input: {:?}",input);
         }
         expected.push(oracle_observation::snapshot(
             &outcome,
-            &Vec::<quire_semantic_value::loss::ValueLoss>::new(),
+            &Vec::<filament_semantic_value::loss::ValueLoss>::new(),
             &meter,
         ));
-        driver.push_str(&format!(r#"{{ let prepared=quire_composite_equality_oracles::{}(Some(acquired.context())).unwrap(); let mut meter=Meter::new({:?}); let actual=lift(quire_composite_equality_oracles::{}(&prepared,&input,&input,&mut meter)); println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&Vec::<quire_semantic_value::loss::ValueLoss>::new(),&meter)); }}"#,generated.environment_symbol,family_scalar_limits::limits(work),generated.oracle_symbol));
+        driver.push_str(&format!(r#"{{ let prepared=filament_composite_equality_oracles::{}(Some(acquired.context())).unwrap(); let mut meter=Meter::new({:?}); let actual=lift(filament_composite_equality_oracles::{}(&prepared,&input,&input,&mut meter)); println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&Vec::<filament_semantic_value::loss::ValueLoss>::new(),&meter)); }}"#,generated.environment_symbol,family_scalar_limits::limits(work),generated.oracle_symbol));
     }
     driver.push('}');
     assert_eq!(
@@ -341,24 +341,24 @@ println!("IT019_OBSERVATION source input: {:?}",input);
     );
 }
 
-fn checked(source: &str, model: &[u8]) -> qsl_package::CheckedPackage {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
+fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
         "protocol-equality.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original protocol source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original protocol forms");
-    let models = qsl_semantics::model::intake::admit_unit(
+    let unit = fsl_forms::build_unit(&parsed).expect("original protocol forms");
+    let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &qsl_semantics::model::intake::package_input([model]).expect("actual model input"),
+        &fsl_semantics::model::intake::package_input([model]).expect("actual model input"),
         Default::default(),
     )
     .expect("original model selection");
-    qsl_package::CheckedPackage::link(
-        qsl_semantics::check::PackageDeclarations::assemble(
+    fsl_package::CheckedPackage::link(
+        fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "agent-ix/protocol-equality".to_owned(),
             unit,

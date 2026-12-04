@@ -54,7 +54,8 @@ fn authored_definition_selects_exact_members_and_canonical_bytes() {
     ] {
         let mut changed: serde_json::Value = serde_json::from_slice(TL_BRIDGE_DEFINITION).unwrap();
         changed[field] = replacement;
-        let bytes = quire_canonical::to_vec(&changed, quire_canonical::Limits::new(1024)).unwrap();
+        let bytes =
+            filament_canonical::to_vec(&changed, filament_canonical::Limits::new(1024)).unwrap();
         assert_eq!(
             read_tl_bridge_definition(&bytes, limits(1024)),
             Err(expected),

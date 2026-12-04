@@ -3,8 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qsl_eval::temporal::evidence::PackageMismatch;
-use qsl_eval::temporal::{
+use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
+use filament_mltl::{
+    contract_ir::{MappedOutcome, MappingSelection, NonValueKind, ValidatedMappedResult},
+    report::{AssessmentExecution, ResultRelationKind, SettlementBasis, TemporalTruth},
+};
+use filament_observation::authority::{availability, completeness, OpenClosed};
+use fsl_eval::temporal::evidence::PackageMismatch;
+use fsl_eval::temporal::{
     evidence::{
         matches_result_identity, ActivationState, EvaluatedEvidence, EvidencePackage,
         EvidenceResult, ExecutionDisposition, NonValueKind as NativeNonValueKind, Relation,
@@ -12,14 +18,8 @@ use qsl_eval::temporal::{
     },
     ProgressClosure,
 };
-use qsl_package::BarePackage;
-use qsl_package::NativeJoinBudget;
-use quire_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
-use quire_mltl::{
-    contract_ir::{MappedOutcome, MappingSelection, NonValueKind, ValidatedMappedResult},
-    report::{AssessmentExecution, ResultRelationKind, SettlementBasis, TemporalTruth},
-};
-use quire_observation::authority::{availability, completeness, OpenClosed};
+use fsl_package::BarePackage;
+use fsl_package::NativeJoinBudget;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -29,7 +29,7 @@ use super::{
 };
 
 /// The public version of an admitted native/TL join.
-pub const VERSION: &str = "quire.native-temporal-join/v1";
+pub const VERSION: &str = "filament.native-temporal-join/v1";
 
 /// The first matching row of the FR-350 decision table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,7 +180,7 @@ pub enum TlJoinError {
     NativePackage(PackageMismatch),
     /// Original canonical encoder refusal.
     #[error("join canonical encoding refused: {0}")]
-    Encoding(#[source] quire_canonical::Error),
+    Encoding(#[source] filament_canonical::Error),
 }
 
 impl TlJoinError {
@@ -572,28 +572,28 @@ fn premises_equal(
         && native_support == tl_support
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 #[serde(untagged)]
 enum NativeOutcomeRecord<'a> {
     Identity(String),
     Failure(NativeFailureRecord<'a>),
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 #[serde(tag = "failure", rename_all = "snake_case")]
 enum NativeFailureRecord<'a> {
     Admission(NativeAdmissionRecord<'a>),
     Fault(NativeFaultRecord<'a>),
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 #[serde(rename_all = "snake_case")]
 enum NativeAdmissionKind {
     Refused,
     Incomplete,
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 struct NativeAdmissionRecord<'a> {
     kind: NativeAdmissionKind,
     code: &'a str,
@@ -605,7 +605,7 @@ struct NativeAdmissionRecord<'a> {
     path: Vec<NativeAdmissionPath<'a>>,
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 #[serde(untagged)]
 enum NativeAdmissionPath<'a> {
     Field { field: &'a str },
@@ -613,7 +613,7 @@ enum NativeAdmissionPath<'a> {
     Index { index: String },
 }
 
-#[derive(Serialize, quire_canonical::FixedShape)]
+#[derive(Serialize, filament_canonical::FixedShape)]
 struct NativeFaultRecord<'a> {
     stage: &'a str,
     invariant: &'a str,
@@ -667,11 +667,11 @@ fn native_outcome_record<'a>(
                 .path
                 .iter()
                 .fold(size, |sum, step| match step {
-                    quire_semantic_value::admission::PathStep::Field(name) => {
+                    filament_semantic_value::admission::PathStep::Field(name) => {
                         sum.saturating_add(name.len())
                     }
-                    quire_semantic_value::admission::PathStep::OptionValue
-                    | quire_semantic_value::admission::PathStep::Index(_) => sum,
+                    filament_semantic_value::admission::PathStep::OptionValue
+                    | filament_semantic_value::admission::PathStep::Index(_) => sum,
                 });
             budget.bytes(size)?;
             let path = diagnostic
@@ -679,13 +679,13 @@ fn native_outcome_record<'a>(
                 .path
                 .iter()
                 .map(|step| match step {
-                    quire_semantic_value::admission::PathStep::Field(name) => {
+                    filament_semantic_value::admission::PathStep::Field(name) => {
                         NativeAdmissionPath::Field { field: name }
                     }
-                    quire_semantic_value::admission::PathStep::OptionValue => {
+                    filament_semantic_value::admission::PathStep::OptionValue => {
                         NativeAdmissionPath::Option { option: true }
                     }
-                    quire_semantic_value::admission::PathStep::Index(index) => {
+                    filament_semantic_value::admission::PathStep::Index(index) => {
                         NativeAdmissionPath::Index {
                             index: index.to_string(),
                         }
@@ -748,12 +748,12 @@ fn build<'a>(
         .map(|outcome| native_outcome_record(outcome, &mut budget))
         .transpose()?;
     if let Some(record) = &native_record {
-        let bytes = quire_canonical::to_vec(
+        let bytes = filament_canonical::to_vec(
             record,
-            quire_canonical::Limits::new(budget.limits.max_bytes),
+            filament_canonical::Limits::new(budget.limits.max_bytes),
         )
         .map_err(|error| match error {
-            quire_canonical::Error::Limit(_) => {
+            filament_canonical::Error::Limit(_) => {
                 limit(TlProjectionLimit::Bytes, budget.limits.max_bytes)
             }
             error => TlJoinError::Encoding(error),
@@ -799,7 +799,7 @@ fn build<'a>(
         let source = projection.source();
         let selected = &result.subject;
         let subject_matches = selected.package_identity == projection.package().name()
-            && selected.package_version == qsl_package::CHECKED_PACKAGE_V2
+            && selected.package_version == fsl_package::CHECKED_PACKAGE_V2
             && selected.clause == input.occurrence.node
             && selected.occurrence.role == input.occurrence.role
             && selected.occurrence.ordinal == input.occurrence.ordinal
@@ -848,7 +848,7 @@ fn build<'a>(
         let selection = MappingSelection::for_result(result.source());
         let owner_limits =
             lowered_owner_limits(projection.selection().owner_limits, budget.limits.max_bytes);
-        match quire_mltl::contract_ir::read(
+        match filament_mltl::contract_ir::read(
             result.bytes(),
             result.source(),
             &selection,
@@ -1010,12 +1010,12 @@ fn build<'a>(
         "causes": causes.iter().map(|cause| Value::from(cause.as_str())).collect::<Vec<_>>(),
         "value": value,
     });
-    let bytes = quire_canonical::to_vec(
+    let bytes = filament_canonical::to_vec(
         &record,
-        quire_canonical::Limits::new(budget.limits.max_bytes),
+        filament_canonical::Limits::new(budget.limits.max_bytes),
     )
     .map_err(|error| match error {
-        quire_canonical::Error::Limit(_) => {
+        filament_canonical::Error::Limit(_) => {
             limit(TlProjectionLimit::Bytes, budget.limits.max_bytes)
         }
         error => TlJoinError::Encoding(error),
