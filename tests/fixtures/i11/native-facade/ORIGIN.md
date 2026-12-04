@@ -39,3 +39,12 @@ selection, compilation, actual execution and independent review remain required.
 No packet-integrity assertion or source-only import is a native qualification
 PASS. Actual outer FR-1046 recommendation attribution remains separate and needs
 its original settled recommendation and document-provision context.
+
+The full-value tests use the public qualification entry's existing test-support
+hooks with an empty lifecycle selection, no parity reference/backend replacement,
+and generated parity count zero. The actual public native preparation, shared
+listed-input stager, isolated caller and complete settlement remain unchanged.
+These tests provide no lifecycle, generated-parity or all-parts qualification
+acceptance. The official graph writer must unify dev-only xtask `test-support`
+with the same officially selected source as its normal xtask dependency. This
+source checkpoint does not edit that graph or add a production mode.
