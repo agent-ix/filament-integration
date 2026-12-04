@@ -6,17 +6,23 @@
 //! These fixture types deliberately do not define a general authority protocol.
 #![forbid(unsafe_code)]
 
-mod model;
-mod store;
 mod facade;
+mod model;
 pub mod observation;
+mod store;
 
-pub use facade::{I11ExecutionFault, I11InputError, I11InvocationRefusal, I11InvocationSuccess, I11Observation,
-    I11ProjectionError, I11StepResult, IsolatedI11Facade, PreparedI11Input};
+pub use facade::{
+    I11ExecutionFault, I11InputError, I11InvocationRefusal, I11InvocationSuccess, I11Observation,
+    I11ProjectionError, I11StepResult, IsolatedI11Facade, PreparedI11Input,
+};
 
-pub use model::{Arguments, AuthorityGrant, Decision, EffectDecisionReceipt, EffectRequest,
-    IntegerAmount, Lineage, TransportReceipt};
-pub use store::{AuthorizedRequest, HistoryEvent, I11HistorySnapshot, I11HistoryStore, StoredDocument};
+pub use model::{
+    Arguments, AuthorityGrant, Decision, EffectDecisionReceipt, EffectRequest, IntegerAmount,
+    Lineage, TransportReceipt,
+};
+pub use store::{
+    AuthorizedRequest, HistoryEvent, I11HistorySnapshot, I11HistoryStore, StoredDocument,
+};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -201,43 +207,66 @@ pub struct I11Attempt {
 
 /// Authorizes against the selected fixture policy before any store mutation.
 #[implements("FSpec-FR-182-AC-3", "FSpec-FR-329-AC-3")]
-fn authorize(attempt: &I11Attempt, limits: I11Limits) -> Result<Option<I11RefusalReason>, I11Fault> {
+fn authorize(
+    attempt: &I11Attempt,
+    limits: I11Limits,
+) -> Result<Option<I11RefusalReason>, I11Fault> {
     if attempt.manifest != "refund-fixture/1" {
         return Err(I11Fault::Manifest);
     }
     let decision = &attempt.decision;
     let grant = &attempt.authority_grant;
     let request = &attempt.effect_request;
-    if grant.actor != decision.actor || grant.action != decision.action
-        || grant.subject != decision.subject || grant.scope != "order:O1/refunds"
-        || grant.rights != ["refund"] || decision.actor != "fixture/operator"
-        || decision.subject != "order:O1" || decision.action != "refund:RF1"
+    if grant.actor != decision.actor
+        || grant.action != decision.action
+        || grant.subject != decision.subject
+        || grant.scope != "order:O1/refunds"
+        || grant.rights != ["refund"]
+        || decision.actor != "fixture/operator"
+        || decision.subject != "order:O1"
+        || decision.action != "refund:RF1"
         || grant.expiry_ns != "1000"
     {
         return Ok(Some(I11RefusalReason::AuthorityMismatch));
     }
-    let now = attempt.now_ns.parse::<i128>().map_err(|_| I11Fault::InvalidHistory)?;
-    let expiry = grant.expiry_ns.parse::<i128>().map_err(|_| I11Fault::InvalidHistory)?;
+    let now = attempt
+        .now_ns
+        .parse::<i128>()
+        .map_err(|_| I11Fault::InvalidHistory)?;
+    let expiry = grant
+        .expiry_ns
+        .parse::<i128>()
+        .map_err(|_| I11Fault::InvalidHistory)?;
     if now >= expiry {
         return Ok(Some(I11RefusalReason::Expired));
     }
-    if decision.parameters.amount.kind != "integer" || decision.parameters.amount.value != "1200"
-        || request.arguments != decision.parameters || request.operation != "refund"
+    if decision.parameters.amount.kind != "integer"
+        || decision.parameters.amount.value != "1200"
+        || request.arguments != decision.parameters
+        || request.operation != "refund"
         || request.adapter != "fixture/refund-adapter/1"
-        || request.identity != "request:Q1" || decision.identity != "decision:D1"
-        || decision.result != "result:R1" || decision.time_ns != "0"
+        || request.identity != "request:Q1"
+        || decision.identity != "decision:D1"
+        || decision.result != "result:R1"
+        || decision.time_ns != "0"
     {
         return Ok(Some(I11RefusalReason::ApprovedRequestMismatch));
     }
     let tuple = [&request.adapter, &decision.identity, &decision.action];
     let key_value = serde_json::to_value(tuple)?;
-    let key = quire_canonical::to_vec(&key_value, quire_canonical::Limits::new(limits.max_document_bytes))?;
+    let key = quire_canonical::to_vec(
+        &key_value,
+        quire_canonical::Limits::new(limits.max_document_bytes),
+    )?;
     if key != attempt.idempotency_key.as_bytes() {
         return Ok(Some(I11RefusalReason::KeyMismatch));
     }
     let receipt = &attempt.transport_receipt;
-    if receipt.request != request.identity || receipt.adapter != request.adapter
-        || receipt.kind != "accepted" || receipt.identity != "receipt:T1" || receipt.time_ns != "1"
+    if receipt.request != request.identity
+        || receipt.adapter != request.adapter
+        || receipt.kind != "accepted"
+        || receipt.identity != "receipt:T1"
+        || receipt.time_ns != "1"
     {
         return Ok(Some(I11RefusalReason::ReceiptMismatch));
     }
@@ -246,13 +275,20 @@ fn authorize(attempt: &I11Attempt, limits: I11Limits) -> Result<Option<I11Refusa
 
 fn canonical<T: Serialize>(value: &T, limits: I11Limits) -> Result<Vec<u8>, I11Fault> {
     let value = serde_json::to_value(value)?;
-    Ok(quire_canonical::to_vec(&value, quire_canonical::Limits::new(limits.max_document_bytes))?)
+    Ok(quire_canonical::to_vec(
+        &value,
+        quire_canonical::Limits::new(limits.max_document_bytes),
+    )?)
 }
 
 #[implements("FSL-FR-1061-AC-6")]
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limits: I11Limits) -> Result<T, I11Fault> {
     let document = quire_canonical::read(bytes, limits.max_document_bytes)?;
-    if quire_canonical::to_vec(&document, quire_canonical::Limits::new(limits.max_document_bytes))? != bytes {
+    if quire_canonical::to_vec(
+        &document,
+        quire_canonical::Limits::new(limits.max_document_bytes),
+    )? != bytes
+    {
         return Err(I11Fault::Noncanonical);
     }
     Ok(serde_json::from_slice(bytes)?)

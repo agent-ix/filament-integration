@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use super::{authorize, canonical, decode, EffectDecisionReceipt, EffectRequest, I11Attempt,
-    I11Fault, I11Limit, I11Limits, I11Refusal, I11RefusalReason, I11Success, I11Usage,
-    Lineage, TransportReceipt};
+use super::{
+    authorize, canonical, decode, EffectDecisionReceipt, EffectRequest, I11Attempt, I11Fault,
+    I11Limit, I11Limits, I11Refusal, I11RefusalReason, I11Success, I11Usage, Lineage,
+    TransportReceipt,
+};
 
 /// The shared persisted-event type used by both committing and reopening.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -90,12 +92,16 @@ impl I11HistoryStore {
             return Err(I11Fault::InvalidHistory);
         }
         match fs::read_dir(root)?.next() {
-            None => {},
+            None => {}
             Some(Ok(_)) => return Err(I11Fault::InvalidHistory),
             Some(Err(error)) => return Err(I11Fault::Io(error)),
         }
-        Ok(Self { root: root.to_owned(), configured: limits,
-            effective: limits.effective(), documents: Vec::new() })
+        Ok(Self {
+            root: root.to_owned(),
+            configured: limits,
+            effective: limits.effective(),
+            documents: Vec::new(),
+        })
     }
 
     /// Recover solely from complete durable output bytes after dropping a caller.
@@ -116,8 +122,12 @@ impl I11HistoryStore {
             entries.push(entry?);
         }
         entries.sort_by_key(|entry| entry.file_name());
-        let mut store = Self { root: root.to_owned(), configured: limits,
-            effective, documents: Vec::new() };
+        let mut store = Self {
+            root: root.to_owned(),
+            configured: limits,
+            effective,
+            documents: Vec::new(),
+        };
         for entry in entries {
             if !entry.file_type()?.is_file() {
                 return Err(I11Fault::InvalidHistory);
@@ -139,26 +149,47 @@ impl I11HistoryStore {
     pub fn snapshot(&self) -> Result<I11HistorySnapshot, I11Fault> {
         let mut documents = Vec::new();
         for document in &self.documents {
-            let bytes = read_bounded(&self.root.join(&document.name), self.effective.max_document_bytes)?;
+            let bytes = read_bounded(
+                &self.root.join(&document.name),
+                self.effective.max_document_bytes,
+            )?;
             if bytes != document.bytes {
                 return Err(I11Fault::InvalidHistory);
             }
-            documents.push(StoredDocument { name: document.name.clone(),
-                event: decode(&bytes, self.effective)?, bytes });
+            documents.push(StoredDocument {
+                name: document.name.clone(),
+                event: decode(&bytes, self.effective)?,
+                bytes,
+            });
         }
-        Ok(I11HistorySnapshot { documents, configured_limits: self.configured,
-            effective_limits: self.effective, usage: self.usage()? })
+        Ok(I11HistorySnapshot {
+            documents,
+            configured_limits: self.configured,
+            effective_limits: self.effective,
+            usage: self.usage()?,
+        })
     }
 
     /// Authorize and durably sync pending before returning a dispatch capability.
     /// Dropping this store after return leaves a real reopenable pending request.
-    #[implements("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-2", "FSpec-FR-182-AC-3",
-        "FSpec-FR-329-AC-1", "FSpec-FR-329-AC-2", "FSpec-FR-329-AC-3")]
-    pub fn authorize_pending(&mut self, attempt: &I11Attempt)
-        -> Result<Result<AuthorizedRequest, I11Refusal>, I11Fault>
-    {
+    #[implements(
+        "FSpec-FR-182-AC-1",
+        "FSpec-FR-182-AC-2",
+        "FSpec-FR-182-AC-3",
+        "FSpec-FR-329-AC-1",
+        "FSpec-FR-329-AC-2",
+        "FSpec-FR-329-AC-3"
+    )]
+    pub fn authorize_pending(
+        &mut self,
+        attempt: &I11Attempt,
+    ) -> Result<Result<AuthorizedRequest, I11Refusal>, I11Fault> {
         if let Some(reason) = authorize(attempt, self.effective)? {
-            return Ok(Err(I11Refusal { reason, attempt: attempt.clone(), history: self.snapshot()? }));
+            return Ok(Err(I11Refusal {
+                reason,
+                attempt: attempt.clone(),
+                history: self.snapshot()?,
+            }));
         }
         if let Some(initial) = self.pending() {
             if initial.decision != attempt.decision
@@ -168,67 +199,121 @@ impl I11HistoryStore {
                 || initial.transport_receipt != attempt.transport_receipt
                 || initial.manifest != attempt.manifest
             {
-                return Ok(Err(I11Refusal { reason: I11RefusalReason::KeyConflict, attempt: attempt.clone(),
-                    history: self.snapshot()? }));
+                return Ok(Err(I11Refusal {
+                    reason: I11RefusalReason::KeyConflict,
+                    attempt: attempt.clone(),
+                    history: self.snapshot()?,
+                }));
             }
-            self.commit(HistoryEvent::Retry { now_ns: attempt.now_ns.clone() })?;
+            self.commit(HistoryEvent::Retry {
+                now_ns: attempt.now_ns.clone(),
+            })?;
         } else {
-            self.commit(HistoryEvent::Pending { attempt: attempt.clone() })?;
+            self.commit(HistoryEvent::Pending {
+                attempt: attempt.clone(),
+            })?;
         }
-        Ok(Ok(AuthorizedRequest { attempt: attempt.clone() }))
+        Ok(Ok(AuthorizedRequest {
+            attempt: attempt.clone(),
+        }))
     }
 
     /// Reconcile a real pending capability using only the isolated local transport.
-    #[implements("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-2", "FSpec-FR-182-AC-4",
-        "FSpec-FR-329-AC-1", "FSpec-FR-329-AC-2")]
+    #[implements(
+        "FSpec-FR-182-AC-1",
+        "FSpec-FR-182-AC-2",
+        "FSpec-FR-182-AC-4",
+        "FSpec-FR-329-AC-1",
+        "FSpec-FR-329-AC-2"
+    )]
     pub fn reconcile(&mut self, authorized: AuthorizedRequest) -> Result<I11Success, I11Fault> {
         let attempt = authorized.attempt;
-        let Some(initial) = self.pending() else { return Err(I11Fault::InvalidHistory); };
+        let Some(initial) = self.pending() else {
+            return Err(I11Fault::InvalidHistory);
+        };
         if initial.effect_request != attempt.effect_request
             || initial.idempotency_key != attempt.idempotency_key
-            || initial.decision != attempt.decision || initial.authority_grant != attempt.authority_grant
+            || initial.decision != attempt.decision
+            || initial.authority_grant != attempt.authority_grant
         {
             return Err(I11Fault::InvalidHistory);
         }
-        let existing = self.documents.iter().find_map(|document| match &document.event {
-            HistoryEvent::Received { receipt } | HistoryEvent::TransportCall { receipt, .. } => Some(receipt.clone()),
-            _ => None,
-        });
+        let existing = self
+            .documents
+            .iter()
+            .find_map(|document| match &document.event {
+                HistoryEvent::Received { receipt }
+                | HistoryEvent::TransportCall { receipt, .. } => Some(receipt.clone()),
+                _ => None,
+            });
         let receipt = match existing {
             Some(receipt) => receipt,
-            None => self.invoke_isolated_transport(&attempt.effect_request, &attempt.transport_receipt)?,
+            None => {
+                self.invoke_isolated_transport(&attempt.effect_request, &attempt.transport_receipt)?
+            }
         };
-        if !self.documents.iter().any(|document| matches!(document.event, HistoryEvent::Received { .. })) {
-            self.commit(HistoryEvent::Received { receipt: receipt.clone() })?;
+        if !self
+            .documents
+            .iter()
+            .any(|document| matches!(document.event, HistoryEvent::Received { .. }))
+        {
+            self.commit(HistoryEvent::Received {
+                receipt: receipt.clone(),
+            })?;
         }
-        let retries = self.documents.iter().filter_map(|document| match &document.event {
-            HistoryEvent::Retry { now_ns } => Some(now_ns.clone()), _ => None,
-        }).collect();
+        let retries = self
+            .documents
+            .iter()
+            .filter_map(|document| match &document.event {
+                HistoryEvent::Retry { now_ns } => Some(now_ns.clone()),
+                _ => None,
+            })
+            .collect();
         let receipt = EffectDecisionReceipt {
             contract_version: "filament.effect-decision/v1".to_owned(),
-            decision: attempt.decision, authority_grant: attempt.authority_grant,
-            idempotency_key: attempt.idempotency_key, effect_request: attempt.effect_request,
-            transport_receipt: receipt, lineage: Lineage { retries, ..Lineage::default() },
+            decision: attempt.decision,
+            authority_grant: attempt.authority_grant,
+            idempotency_key: attempt.idempotency_key,
+            effect_request: attempt.effect_request,
+            transport_receipt: receipt,
+            lineage: Lineage {
+                retries,
+                ..Lineage::default()
+            },
         };
         let receipt_bytes = canonical(&receipt, self.effective)?;
-        let receipt_document = quire_canonical::read(&receipt_bytes, self.effective.max_document_bytes)?;
-        Ok(I11Success { receipt, receipt_document, receipt_bytes, history: self.snapshot()? })
+        let receipt_document =
+            quire_canonical::read(&receipt_bytes, self.effective.max_document_bytes)?;
+        Ok(I11Success {
+            receipt,
+            receipt_document,
+            receipt_bytes,
+            history: self.snapshot()?,
+        })
     }
 
     // This is the actual transport boundary: it receives Q1, commits one real
     // call record and returns T1. It has no network/process implementation.
     #[implements("FSpec-FR-182-AC-1", "FSpec-FR-329-AC-1")]
-    fn invoke_isolated_transport(&mut self, request: &EffectRequest, receipt: &TransportReceipt)
-        -> Result<TransportReceipt, I11Fault>
-    {
-        self.commit(HistoryEvent::TransportCall { request: request.clone(), receipt: receipt.clone() })?;
+    fn invoke_isolated_transport(
+        &mut self,
+        request: &EffectRequest,
+        receipt: &TransportReceipt,
+    ) -> Result<TransportReceipt, I11Fault> {
+        self.commit(HistoryEvent::TransportCall {
+            request: request.clone(),
+            receipt: receipt.clone(),
+        })?;
         Ok(receipt.clone())
     }
 
     fn pending(&self) -> Option<&I11Attempt> {
-        self.documents.iter().find_map(|document| match &document.event {
-            HistoryEvent::Pending { attempt } => Some(attempt), _ => None,
-        })
+        self.documents
+            .iter()
+            .find_map(|document| match &document.event {
+                HistoryEvent::Pending { attempt } => Some(attempt),
+                _ => None,
+            })
     }
 
     fn next_name(&self) -> String {
@@ -238,8 +323,12 @@ impl I11HistoryStore {
     fn usage(&self) -> Result<I11Usage, I11Fault> {
         let mut usage = I11Usage::default();
         for document in &self.documents {
-            usage.history_bytes = usage.history_bytes.checked_add(u64::try_from(document.bytes.len())
-                .map_err(|_| I11Fault::Limit(I11Limit::HistoryBytes))?)
+            usage.history_bytes = usage
+                .history_bytes
+                .checked_add(
+                    u64::try_from(document.bytes.len())
+                        .map_err(|_| I11Fault::Limit(I11Limit::HistoryBytes))?,
+                )
                 .ok_or(I11Fault::Limit(I11Limit::HistoryBytes))?;
             usage.history_events += 1;
             if matches!(document.event, HistoryEvent::TransportCall { .. }) {
@@ -252,12 +341,22 @@ impl I11HistoryStore {
     fn check_append(&self, event: &HistoryEvent, bytes: usize) -> Result<(), I11Fault> {
         let usage = self.usage()?;
         let bytes = u64::try_from(bytes).map_err(|_| I11Fault::Limit(I11Limit::DocumentBytes))?;
-        if bytes > self.effective.max_document_bytes { return Err(I11Fault::Limit(I11Limit::DocumentBytes)); }
-        if usage.history_bytes.checked_add(bytes).is_none_or(|total| total > self.effective.max_history_bytes) {
+        if bytes > self.effective.max_document_bytes {
+            return Err(I11Fault::Limit(I11Limit::DocumentBytes));
+        }
+        if usage
+            .history_bytes
+            .checked_add(bytes)
+            .is_none_or(|total| total > self.effective.max_history_bytes)
+        {
             return Err(I11Fault::Limit(I11Limit::HistoryBytes));
         }
-        if usage.history_events >= self.effective.max_history_events { return Err(I11Fault::Limit(I11Limit::HistoryEvents)); }
-        if matches!(event, HistoryEvent::TransportCall { .. }) && usage.transport_calls >= self.effective.max_transport_calls {
+        if usage.history_events >= self.effective.max_history_events {
+            return Err(I11Fault::Limit(I11Limit::HistoryEvents));
+        }
+        if matches!(event, HistoryEvent::TransportCall { .. })
+            && usage.transport_calls >= self.effective.max_transport_calls
+        {
             return Err(I11Fault::Limit(I11Limit::TransportCalls));
         }
         Ok(())
@@ -283,7 +382,10 @@ impl I11HistoryStore {
         self.check_append(&event, bytes.len())?;
         self.validate_event(&event)?;
         let name = self.next_name();
-        let mut file = OpenOptions::new().write(true).create_new(true).open(self.root.join(&name))?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.root.join(&name))?;
         file.write_all(&bytes)?;
         file.sync_all()?;
         File::open(&self.root)?.sync_all()?;
@@ -293,10 +395,15 @@ impl I11HistoryStore {
 }
 
 pub(super) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, I11Fault> {
-    if !fs::symlink_metadata(path)?.file_type().is_file() { return Err(I11Fault::InvalidHistory); }
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(I11Fault::InvalidHistory);
+    }
     let mut bytes = Vec::new();
-    File::open(path)?.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).map_err(|_| I11Fault::Limit(I11Limit::DocumentBytes))? > max_bytes {
+    File::open(path)?
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).map_err(|_| I11Fault::Limit(I11Limit::DocumentBytes))? > max_bytes
+    {
         return Err(I11Fault::Limit(I11Limit::DocumentBytes));
     }
     Ok(bytes)

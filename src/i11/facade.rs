@@ -33,8 +33,10 @@ use xtask::qualification::runtime_i11::NativeI11Caller;
 
 use super::observation::{qualify_refund, RefundEvidence};
 use super::store::read_bounded;
-use super::{decode, AuthorizedRequest, I11Attempt, I11Fault, I11HistorySnapshot, I11HistoryStore,
-    I11Limits, I11Refusal, I11Success};
+use super::{
+    decode, AuthorizedRequest, I11Attempt, I11Fault, I11HistorySnapshot, I11HistoryStore,
+    I11Limits, I11Refusal, I11Success,
+};
 
 /// Explicit closed-fixture references; every read is known before staging.
 #[derive(Clone, Debug, Deserialize)]
@@ -51,8 +53,15 @@ struct AttemptReferences {
 
 impl AttemptReferences {
     fn references(&self) -> [&str; 7] {
-        [&self.manifest, &self.decision, &self.authority_grant, &self.idempotency_key,
-            &self.effect_request, &self.transport_receipt, &self.now_ns]
+        [
+            &self.manifest,
+            &self.decision,
+            &self.authority_grant,
+            &self.idempotency_key,
+            &self.effect_request,
+            &self.transport_receipt,
+            &self.now_ns,
+        ]
     }
 }
 
@@ -68,8 +77,9 @@ enum Step {
 impl Step {
     fn inputs(&self) -> &AttemptReferences {
         match self {
-            Self::AuthorizeReconcile { inputs } | Self::PersistPendingAndDrop { inputs }
-                | Self::ReopenAndReconcile { inputs } => inputs,
+            Self::AuthorizeReconcile { inputs }
+            | Self::PersistPendingAndDrop { inputs }
+            | Self::ReopenAndReconcile { inputs } => inputs,
         }
     }
 }
@@ -113,27 +123,46 @@ pub struct IsolatedI11Facade {
 
 impl IsolatedI11Facade {
     /// Construct the actual caller; there is no default or absent-caller adapter.
-    pub fn new(limits: I11Limits, observation_limits: authority::Limits, query_limits: query::Limits) -> Self {
-        Self { limits, observation_limits, query_limits }
+    pub fn new(
+        limits: I11Limits,
+        observation_limits: authority::Limits,
+        query_limits: query::Limits,
+    ) -> Self {
+        Self {
+            limits,
+            observation_limits,
+            query_limits,
+        }
     }
 
     #[implements("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-3")]
-    fn authorize_pending_in(&self, store: &mut I11HistoryStore, attempt: &I11Attempt, cancel: &Cancel)
-        -> Result<Result<AuthorizedRequest, I11Refusal>, I11Fault>
-    {
+    fn authorize_pending_in(
+        &self,
+        store: &mut I11HistoryStore,
+        attempt: &I11Attempt,
+        cancel: &Cancel,
+    ) -> Result<Result<AuthorizedRequest, I11Refusal>, I11Fault> {
         check_cancel(cancel)?;
         store.authorize_pending(attempt)
     }
 
     #[implements("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-2", "FSpec-FR-182-AC-4")]
-    fn reconcile_in(&self, store: &mut I11HistoryStore, authorized: AuthorizedRequest, cancel: &Cancel)
-        -> Result<I11Success, I11Fault>
-    {
+    fn reconcile_in(
+        &self,
+        store: &mut I11HistoryStore,
+        authorized: AuthorizedRequest,
+        cancel: &Cancel,
+    ) -> Result<I11Success, I11Fault> {
         check_cancel(cancel)?;
         store.reconcile(authorized)
     }
 
-    fn attempt(&self, input: &AttemptReferences, root: &Path, cancel: &Cancel) -> Result<I11Attempt, I11Fault> {
+    fn attempt(
+        &self,
+        input: &AttemptReferences,
+        root: &Path,
+        cancel: &Cancel,
+    ) -> Result<I11Attempt, I11Fault> {
         let read = |reference: &str| {
             check_cancel(cancel)?;
             read_input(root, reference, self.limits.effective().max_document_bytes)
@@ -142,14 +171,20 @@ impl IsolatedI11Facade {
         let manifest = String::from_utf8(read(&input.manifest)?).map_err(|_| I11Fault::Manifest)?;
         let now = String::from_utf8(read(&input.now_ns)?).map_err(|_| I11Fault::InvalidHistory)?;
         let key: Vec<String> = decode(&read(&input.idempotency_key)?, limits)?;
-        if key.len() != 3 { return Err(I11Fault::InputReference); }
+        if key.len() != 3 {
+            return Err(I11Fault::InputReference);
+        }
         let key_bytes = super::canonical(&key, limits)?;
         let idempotency_key = String::from_utf8(key_bytes).map_err(|_| I11Fault::InvalidHistory)?;
-        Ok(I11Attempt { manifest: manifest.trim_end_matches('\n').to_owned(),
+        Ok(I11Attempt {
+            manifest: manifest.trim_end_matches('\n').to_owned(),
             decision: decode(&read(&input.decision)?, limits)?,
             authority_grant: decode(&read(&input.authority_grant)?, limits)?,
-            idempotency_key, effect_request: decode(&read(&input.effect_request)?, limits)?,
-            transport_receipt: decode(&read(&input.transport_receipt)?, limits)?, now_ns: now.trim_end_matches('\n').to_owned() })
+            idempotency_key,
+            effect_request: decode(&read(&input.effect_request)?, limits)?,
+            transport_receipt: decode(&read(&input.transport_receipt)?, limits)?,
+            now_ns: now.trim_end_matches('\n').to_owned(),
+        })
     }
 }
 
@@ -183,53 +218,85 @@ pub struct I11ExecutionFault {
 
 impl I11ExecutionFault {
     /// Original typed operational cause; no text matching or policy conversion.
-    pub fn cause(&self) -> &I11Fault { &self.cause }
+    pub fn cause(&self) -> &I11Fault {
+        &self.cause
+    }
     /// Complete native business evidence acquired before execution failed.
-    pub fn evidence(&self) -> &RefundEvidence { &self.evidence }
+    pub fn evidence(&self) -> &RefundEvidence {
+        &self.evidence
+    }
     /// Actual snapshot attempt at failure, including a native snapshot failure.
     pub fn history(&self) -> Option<Result<&I11HistorySnapshot, &I11Fault>> {
-        self.history.as_ref().map(|snapshot| snapshot.as_ref().map_err(|error| &**error))
+        self.history
+            .as_ref()
+            .map(|snapshot| snapshot.as_ref().map_err(|error| &**error))
     }
     /// Number of completed actual native operations retained by this failure.
-    pub fn completed_steps(&self) -> usize { self.completed.len() }
+    pub fn completed_steps(&self) -> usize {
+        self.completed.len()
+    }
     /// Every original typed completed result, with its complete retained history.
-    pub fn steps(&self) -> &[I11StepResult] { &self.completed }
+    pub fn steps(&self) -> &[I11StepResult] {
+        &self.completed
+    }
     /// Original descriptor bytes, before preparation or any input admission.
-    pub fn original(&self) -> &[u8] { &self.original }
+    pub fn original(&self) -> &[u8] {
+        &self.original
+    }
     /// All actual decoded supplied attempts, including the one that faulted.
-    pub fn attempts(&self) -> &[I11Attempt] { &self.attempts }
+    pub fn attempts(&self) -> &[I11Attempt] {
+        &self.attempts
+    }
 }
 
 impl std::fmt::Display for I11ExecutionFault {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Display::fmt(&self.cause, formatter) }
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.cause, formatter)
+    }
 }
 
 impl std::fmt::Debug for I11ExecutionFault {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("I11ExecutionFault").field("cause", &self.cause)
-            .field("completed_steps", &self.completed.len()).field("history", &self.history).finish_non_exhaustive()
+        formatter
+            .debug_struct("I11ExecutionFault")
+            .field("cause", &self.cause)
+            .field("completed_steps", &self.completed.len())
+            .field("history", &self.history)
+            .finish_non_exhaustive()
     }
 }
 
 /// Original native success retains all steps and real QObs capabilities.
-pub struct I11InvocationSuccess { invocation: Arc<Invocation> }
+pub struct I11InvocationSuccess {
+    invocation: Arc<Invocation>,
+}
 
 /// Original native refusal retains prior real execution and actual refusal.
-pub struct I11InvocationRefusal { invocation: Arc<Invocation> }
+pub struct I11InvocationRefusal {
+    invocation: Arc<Invocation>,
+}
 
 /// Complete native owner observation sharing the original native capabilities.
 /// Serializing this value cannot drop query, lineage or any authority view.
-pub struct I11Observation { invocation: Arc<Invocation> }
+pub struct I11Observation {
+    invocation: Arc<Invocation>,
+}
 
 macro_rules! native_accessors {
     ($owner:ident) => {
         impl $owner {
             /// Complete original native operation results, in actual execution order.
-            pub fn steps(&self) -> &[I11StepResult] { &self.invocation.steps }
+            pub fn steps(&self) -> &[I11StepResult] {
+                &self.invocation.steps
+            }
             /// The same retained native history/selection/views/query capability set.
-            pub fn evidence(&self) -> &RefundEvidence { &self.invocation.evidence }
+            pub fn evidence(&self) -> &RefundEvidence {
+                &self.invocation.evidence
+            }
             /// Actual typed original supplied inputs, including refused mutations.
-            pub fn attempts(&self) -> &[I11Attempt] { &self.invocation.attempts }
+            pub fn attempts(&self) -> &[I11Attempt] {
+                &self.invocation.attempts
+            }
         }
     };
 }
@@ -251,91 +318,171 @@ impl NativeI11Caller for IsolatedI11Facade {
     fn prepare(&self, original: &[u8], cancel: &Cancel) -> Result<PreparedI11Input, I11InputError> {
         check_cancel(cancel)?;
         let descriptor: Descriptor = decode(original, self.limits.effective())?;
-        if descriptor.steps.is_empty() || descriptor.steps.len() > 16 { return Err(I11InputError::Schedule); }
+        if descriptor.steps.is_empty() || descriptor.steps.len() > 16 {
+            return Err(I11InputError::Schedule);
+        }
         let mut dropped = false;
         for step in &descriptor.steps {
             match step {
                 Step::PersistPendingAndDrop { .. } if !dropped => dropped = true,
                 Step::ReopenAndReconcile { .. } if dropped => dropped = false,
-                Step::AuthorizeReconcile { .. } if !dropped => {},
+                Step::AuthorizeReconcile { .. } if !dropped => {}
                 _ => return Err(I11InputError::Schedule),
             }
         }
-        if dropped { return Err(I11InputError::Schedule); }
+        if dropped {
+            return Err(I11InputError::Schedule);
+        }
         let mut references = Vec::new();
-        for path in descriptor.steps.iter().flat_map(|step| step.inputs().references()).chain([descriptor.producer.as_str()]) {
+        for path in descriptor
+            .steps
+            .iter()
+            .flat_map(|step| step.inputs().references())
+            .chain([descriptor.producer.as_str()])
+        {
             validate_reference(path)?;
-            if !references.iter().any(|existing| existing == path) { references.push(path.to_owned()); }
+            if !references.iter().any(|existing| existing == path) {
+                references.push(path.to_owned());
+            }
         }
         check_cancel(cancel)?;
-        Ok(PreparedI11Input { original: original.to_vec(), descriptor, references })
+        Ok(PreparedI11Input {
+            original: original.to_vec(),
+            descriptor,
+            references,
+        })
     }
 
-    fn references<'a>(&self, input: &'a PreparedI11Input) -> &'a [String] { &input.references }
+    fn references<'a>(&self, input: &'a PreparedI11Input) -> &'a [String] {
+        &input.references
+    }
 
-    #[implements("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-2", "FSpec-FR-182-AC-3", "FSpec-FR-182-AC-4", "FSpec-FR-182-AC-5")]
-    fn invoke(&self, input: &PreparedI11Input, admitted_input_root: &Path, owned_history_root: &Path,
-        cancel: &Cancel) -> Result<Result<I11InvocationSuccess, I11InvocationRefusal>, I11Fault>
-    {
+    #[implements(
+        "FSpec-FR-182-AC-1",
+        "FSpec-FR-182-AC-2",
+        "FSpec-FR-182-AC-3",
+        "FSpec-FR-182-AC-4",
+        "FSpec-FR-182-AC-5"
+    )]
+    fn invoke(
+        &self,
+        input: &PreparedI11Input,
+        admitted_input_root: &Path,
+        owned_history_root: &Path,
+        cancel: &Cancel,
+    ) -> Result<Result<I11InvocationSuccess, I11InvocationRefusal>, I11Fault> {
         check_cancel(cancel)?;
         let input_root = admitted_input_root.canonicalize()?;
         let history_root = owned_history_root.canonicalize()?;
-        if input_root.starts_with(&history_root) || history_root.starts_with(&input_root) { return Err(I11Fault::InputReference); }
-        let producer = read_input(&input_root, &input.descriptor.producer, self.limits.effective().max_document_bytes)?;
-        let attempts = input.descriptor.steps.iter().map(|step| self.attempt(step.inputs(), &input_root, cancel))
+        if input_root.starts_with(&history_root) || history_root.starts_with(&input_root) {
+            return Err(I11Fault::InputReference);
+        }
+        let producer = read_input(
+            &input_root,
+            &input.descriptor.producer,
+            self.limits.effective().max_document_bytes,
+        )?;
+        let attempts = input
+            .descriptor
+            .steps
+            .iter()
+            .map(|step| self.attempt(step.inputs(), &input_root, cancel))
             .collect::<Result<Vec<_>, _>>()?;
         let evidence = qualify_refund(&producer, self.observation_limits, self.query_limits)?;
         // All supplied files and independent business evidence are admitted before
         // creating pending state. The existing Runtime stager owns the closure.
         let mut store = None;
-        let mut caller = Some(Self::new(self.limits, self.observation_limits, self.query_limits));
+        let mut caller = Some(Self::new(
+            self.limits,
+            self.observation_limits,
+            self.query_limits,
+        ));
         let mut steps = Vec::new();
         let execution = (|| -> Result<(), I11Fault> {
-        store = Some(I11HistoryStore::create_in(&history_root, self.limits)?);
-        for (step, attempt) in input.descriptor.steps.iter().zip(&attempts) {
-            check_cancel(cancel)?;
-            if matches!(step, Step::ReopenAndReconcile { .. }) {
-                if store.is_some() { return Err(I11Fault::InvalidHistory); }
-                if caller.is_some() { return Err(I11Fault::InvalidHistory); }
-                caller = Some(Self::new(self.limits, self.observation_limits, self.query_limits));
-                let reopened_caller = caller.as_ref().ok_or(I11Fault::InvalidHistory)?;
-                store = Some(I11HistoryStore::open_existing(&history_root, reopened_caller.limits)?);
-            }
-            let active = store.as_mut().ok_or(I11Fault::InvalidHistory)?;
-            let active_caller = caller.as_ref().ok_or(I11Fault::InvalidHistory)?;
-            let authorized = match active_caller.authorize_pending_in(active, attempt, cancel)? {
-                Ok(authorized) => authorized,
-                Err(refusal) => { steps.push(I11StepResult::Refused(refusal)); break; }
-            };
-            if matches!(step, Step::PersistPendingAndDrop { .. }) {
-                let snapshot = active.snapshot()?;
-                drop(authorized);
-                drop(store.take());
-                drop(caller.take());
-                steps.push(I11StepResult::PendingDropped(snapshot));
-            } else {
+            store = Some(I11HistoryStore::create_in(&history_root, self.limits)?);
+            for (step, attempt) in input.descriptor.steps.iter().zip(&attempts) {
                 check_cancel(cancel)?;
-                steps.push(I11StepResult::Reconciled(active_caller.reconcile_in(active, authorized, cancel)?));
+                if matches!(step, Step::ReopenAndReconcile { .. }) {
+                    if store.is_some() {
+                        return Err(I11Fault::InvalidHistory);
+                    }
+                    if caller.is_some() {
+                        return Err(I11Fault::InvalidHistory);
+                    }
+                    caller = Some(Self::new(
+                        self.limits,
+                        self.observation_limits,
+                        self.query_limits,
+                    ));
+                    let reopened_caller = caller.as_ref().ok_or(I11Fault::InvalidHistory)?;
+                    store = Some(I11HistoryStore::open_existing(
+                        &history_root,
+                        reopened_caller.limits,
+                    )?);
+                }
+                let active = store.as_mut().ok_or(I11Fault::InvalidHistory)?;
+                let active_caller = caller.as_ref().ok_or(I11Fault::InvalidHistory)?;
+                let authorized =
+                    match active_caller.authorize_pending_in(active, attempt, cancel)? {
+                        Ok(authorized) => authorized,
+                        Err(refusal) => {
+                            steps.push(I11StepResult::Refused(refusal));
+                            break;
+                        }
+                    };
+                if matches!(step, Step::PersistPendingAndDrop { .. }) {
+                    let snapshot = active.snapshot()?;
+                    drop(authorized);
+                    drop(store.take());
+                    drop(caller.take());
+                    steps.push(I11StepResult::PendingDropped(snapshot));
+                } else {
+                    check_cancel(cancel)?;
+                    steps.push(I11StepResult::Reconciled(
+                        active_caller.reconcile_in(active, authorized, cancel)?,
+                    ));
+                }
             }
-        }
-        Ok(())
+            Ok(())
         })();
         if let Err(cause) = execution {
-            let history = store.as_ref().map(|store| store.snapshot().map_err(Box::new));
+            let history = store
+                .as_ref()
+                .map(|store| store.snapshot().map_err(Box::new));
             return Err(I11Fault::Execution(Box::new(I11ExecutionFault {
-                cause: Box::new(cause), original: input.original.clone(), attempts, completed: steps, evidence, history,
+                cause: Box::new(cause),
+                original: input.original.clone(),
+                attempts,
+                completed: steps,
+                evidence,
+                history,
             })));
         }
         let refused = matches!(steps.last(), Some(I11StepResult::Refused(_)));
-        let invocation = Arc::new(Invocation { original: input.original.clone(), attempts, steps, evidence });
-        if refused { Ok(Err(I11InvocationRefusal { invocation })) } else { Ok(Ok(I11InvocationSuccess { invocation })) }
+        let invocation = Arc::new(Invocation {
+            original: input.original.clone(),
+            attempts,
+            steps,
+            evidence,
+        });
+        if refused {
+            Ok(Err(I11InvocationRefusal { invocation }))
+        } else {
+            Ok(Ok(I11InvocationSuccess { invocation }))
+        }
     }
 
-    fn observation(&self, result: &Result<I11InvocationSuccess, I11InvocationRefusal>)
-        -> Result<I11Observation, I11ProjectionError>
-    {
-        let invocation = match result { Ok(success) => &success.invocation, Err(refusal) => &refusal.invocation };
-        Ok(I11Observation { invocation: Arc::clone(invocation) })
+    fn observation(
+        &self,
+        result: &Result<I11InvocationSuccess, I11InvocationRefusal>,
+    ) -> Result<I11Observation, I11ProjectionError> {
+        let invocation = match result {
+            Ok(success) => &success.invocation,
+            Err(refusal) => &refusal.invocation,
+        };
+        Ok(I11Observation {
+            invocation: Arc::clone(invocation),
+        })
     }
 }
 
@@ -355,21 +502,35 @@ impl Serialize for I11Observation {
 impl Serialize for I11StepResult {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Reconciled(success) => serializer.serialize_newtype_variant("I11Step", 0, "reconciled", success),
-            Self::Refused(refusal) => serializer.serialize_newtype_variant("I11Step", 1, "refused", refusal),
-            Self::PendingDropped(snapshot) => serializer.serialize_newtype_variant("I11Step", 2, "pending_dropped", snapshot),
+            Self::Reconciled(success) => {
+                serializer.serialize_newtype_variant("I11Step", 0, "reconciled", success)
+            }
+            Self::Refused(refusal) => {
+                serializer.serialize_newtype_variant("I11Step", 1, "refused", refusal)
+            }
+            Self::PendingDropped(snapshot) => {
+                serializer.serialize_newtype_variant("I11Step", 2, "pending_dropped", snapshot)
+            }
         }
     }
 }
 
 fn check_cancel(cancel: &Cancel) -> Result<(), I11Fault> {
-    if cancel.poll() { Err(I11Fault::Cancelled) } else { Ok(()) }
+    if cancel.poll() {
+        Err(I11Fault::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 #[implements("FSL-FR-1061-AC-6")]
 fn validate_reference(reference: &str) -> Result<(), I11Fault> {
     let path = Path::new(reference);
-    if reference.is_empty() || path.components().any(|component| !matches!(component, Component::Normal(_))) {
+    if reference.is_empty()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
         return Err(I11Fault::InputReference);
     }
     Ok(())
@@ -380,7 +541,12 @@ fn read_input(root: &Path, reference: &str, limit: u64) -> Result<Vec<u8>, I11Fa
     let mut selected = root.to_owned();
     for component in Path::new(reference).components() {
         selected.push(component);
-        if std::fs::symlink_metadata(&selected)?.file_type().is_symlink() { return Err(I11Fault::InputReference); }
+        if std::fs::symlink_metadata(&selected)?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(I11Fault::InputReference);
+        }
     }
     read_bounded(&selected, limit)
 }
