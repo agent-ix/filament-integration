@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 //! Full independent native values through the real public qualification assembly.
+//!
+//! Existing test-support selections run no lifecycle cases or generated parity
+//! units. These tests accept only the native whole-value/staging behavior; they
+//! provide no lifecycle, generated-parity or all-parts qualification acceptance.
 
 use std::ffi::OsString;
 use std::fs;
@@ -98,7 +102,9 @@ impl Corpus {
         xtask::qualify::execute_with_i11(&xtask::qualify::QualifyInputs {
             fspec: self.fspec.path().to_owned(),
             operands: vec![OsString::from("--corpus"), self.root.path().as_os_str().to_owned()],
-            _marker: std::marker::PhantomData,
+            matrix: Some(Vec::new()),
+            parity: None,
+            parity_count: Some(0),
         }, None, &caller()).expect("public qualification assembly with the real native facade")
     }
 }
