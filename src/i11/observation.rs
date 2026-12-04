@@ -408,6 +408,16 @@ pub fn qualify_query_control(
 
 /// Construct the original independently supplied refund facts through public APIs.
 /// The input is the raw listed producer proposal, never a trusted context export.
+///
+/// Fixture contract (FSpec-FR-182-AC-5): the packet's declared run inputs are the
+/// producer and the seven attempt files only. The business facts below (source:payments,
+/// refund binding and schema, USD 12.00, event 10 / ingestion 11, the window and its
+/// closure) are the packet's explicit `original-constructor-facts`, and every one of its
+/// five whole expected observations (including the wrong-subject refusal with no
+/// dispatch) carries this same 24-field business value. See
+/// `tests/fixtures/i11/native-facade/field-proof.md`, "Independent original refund
+/// construction". They are therefore fixed here on purpose and pinned by a unit test;
+/// the request amount is not an input to them.
 #[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 pub fn admit_refund(
     producer_bytes: &[u8],
@@ -886,9 +896,30 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FSpec-FR-182-AC-5")]
+    fn original_refund_facts_are_the_packet_constructor_facts() {
+        let producer =
+            include_bytes!("../../tests/fixtures/i11/native-facade/inputs/producer.json");
+        let request = refund_request(producer, authority::Limits::owner_max())
+            .expect("original constructor inputs");
+        assert_eq!(request.binding.source_identity.as_str(), "source:payments");
+        assert_eq!(request.binding.schema_identity.as_str(), "schema:refund/v1");
+        assert_eq!(request.records.len(), 1);
+        let record = &request.records[0];
+        assert!(matches!(
+            &record.value,
+            ValueState::Present { canonical_value, .. } if canonical_value.as_str() == "12.00"
+        ));
+        assert_eq!(record.unit.as_str(), "USD");
+        assert_eq!(record.event_time_nanos, 10);
+        assert_eq!(record.ingestion_time_nanos, Some(11));
+    }
+
+    #[test]
     #[trace("FSpec-FR-182-AC-5", "FSL-FR-1061-AC-4")]
     fn real_foreign_source_history_cannot_admit_original_canonical_refund_document() {
-        let producer = include_bytes!("../../tests/fixtures/i11/refund-producer.json");
+        let producer =
+            include_bytes!("../../tests/fixtures/i11/native-facade/inputs/producer.json");
         let limits = authority::Limits::owner_max();
         let original = qualify_refund(producer, limits, query::Limits::owner_max())
             .expect("original independent owner chain");

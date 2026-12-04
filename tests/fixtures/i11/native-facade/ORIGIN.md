@@ -7,12 +7,10 @@ composition/integrity scripts remain outside this Rust repository. Expected
 values were authored from original inputs, norms, native schema contracts and
 independent identity/cost arithmetic; they are not captured candidate output.
 
-The original packet manifest has SHA-256
-`3d2b15bfdb9c280f73bd8bb89c2750dbb666add912b6d93ab343566190ecd67f`.
-The original packet/archive and its manifest remain unchanged. This directory
-is an immutable data/proof subset, not a repackaging of the complete archive.
-`checkpoint-summary.json` retains the original complete expected-value hashes
-and byte counts for initial, retry, restart, changed-amount and wrong-subject.
+The original packet/archive and its manifest remain unchanged and off-repo. This
+directory is an immutable data/proof subset, not a repackaging of the complete
+archive. The imported `checkpoint-summary.json` is original packet data, kept
+byte-identical; this repository's authored files add no digest or checksum records.
 The verbatim original README/proof also refer to the complete archive's source
 provenance, identity preimages and data scripts; those remain in that original
 archive rather than becoming executable or redundant runtime fixture inputs here.

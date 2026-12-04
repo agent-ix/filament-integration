@@ -356,6 +356,84 @@ fn reopen_bounds_directory_entries_before_reading_untrusted_event_bytes() {
     ));
 }
 
+#[test]
+#[trace("FSpec-FR-182-AC-4")]
+fn torn_temporary_event_file_is_removed_on_reopen_and_never_counts_as_history() {
+    let root = tempfile::tempdir().expect("owned output");
+    {
+        let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+        let authorized = store
+            .authorize_pending(&initial())
+            .expect("storage")
+            .expect("authorization");
+        drop(authorized);
+    }
+    let stray = root.path().join(".000001.json.tmp");
+    std::fs::write(&stray, br#"{"event":"retry","now"#).expect("torn write");
+    let mut reopened = I11HistoryStore::open_existing(root.path(), limits())
+        .expect("reopen ignores the unacknowledged torn file");
+    assert!(!stray.exists());
+    assert_eq!(reopened.snapshot().expect("snapshot").usage.history_events, 1);
+    let authorized = reopened
+        .authorize_pending(&initial())
+        .expect("storage")
+        .expect("authorization");
+    let result = reopened.reconcile(authorized).expect("real transport");
+    assert_eq!(result.history.usage.transport_calls, 1);
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-4")]
+fn stray_temporary_file_does_not_block_the_next_atomic_commit() {
+    let root = tempfile::tempdir().expect("owned output");
+    let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+    let authorized = store
+        .authorize_pending(&initial())
+        .expect("storage")
+        .expect("authorization");
+    drop(authorized);
+    let stray = root.path().join(".000001.json.tmp");
+    std::fs::write(&stray, b"partial").expect("torn write");
+    let authorized = store
+        .authorize_pending(&initial())
+        .expect("storage")
+        .expect("authorization");
+    assert!(!stray.exists());
+    let result = store.reconcile(authorized).expect("real transport");
+    assert_eq!(result.history.usage.history_events, 4);
+    let reopened = I11HistoryStore::open_existing(root.path(), limits()).expect("reopen");
+    assert_eq!(reopened.snapshot().expect("snapshot"), result.history);
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-4")]
+fn genuinely_existing_event_file_is_never_replaced_and_leaves_no_temporary() {
+    let root = tempfile::tempdir().expect("owned output");
+    let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+    let existing = root.path().join("000000.json");
+    std::fs::write(&existing, b"other").expect("existing event");
+    match store.authorize_pending(&initial()) {
+        Err(I11Fault::Io(error)) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists),
+        _ => panic!("an existing event must report AlreadyExists"),
+    }
+    assert_eq!(std::fs::read(&existing).expect("unchanged"), b"other");
+    assert!(!root.path().join(".000000.json.tmp").exists());
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-3")]
+fn unparseable_clock_input_is_an_input_fault_not_invalid_history() {
+    let root = tempfile::tempdir().expect("owned output");
+    let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+    let mut attempt = initial();
+    attempt.now_ns = "not-a-number".to_owned();
+    assert!(matches!(
+        store.authorize_pending(&attempt),
+        Err(I11Fault::InvalidInput)
+    ));
+    assert_eq!(store.snapshot().expect("snapshot").usage.history_events, 0);
+}
+
 fn caller() -> filament_integration::i11::IsolatedI11Facade {
     filament_integration::i11::IsolatedI11Facade::new(
         limits(),
@@ -420,7 +498,7 @@ fn real_facade_drops_caller_reopens_owned_history_and_retains_same_native_eviden
     );
     std::fs::write(
         inputs.path().join("producer.json"),
-        include_bytes!("fixtures/i11/refund-producer.json"),
+        include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
     )
     .expect("independent raw proposal");
     let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
@@ -523,7 +601,7 @@ fn facade_operational_fault_retains_native_business_context_pending_bytes_and_ac
     write_inputs(inputs.path(), "initial", &initial());
     std::fs::write(
         inputs.path().join("producer.json"),
-        include_bytes!("fixtures/i11/refund-producer.json"),
+        include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
     )
     .expect("raw producer");
     let caller = filament_integration::i11::IsolatedI11Facade::new(
@@ -599,7 +677,7 @@ fn real_facade_preserves_native_retry_changed_amount_and_fresh_subject_refusal_r
         write_inputs(inputs.path(), "second", &second);
         std::fs::write(
             inputs.path().join("producer.json"),
-            include_bytes!("fixtures/i11/refund-producer.json"),
+            include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
         )
         .expect("independent raw producer");
         let mut steps = Vec::new();
@@ -673,7 +751,7 @@ fn actual_native_receipt_ingress_rejects_malformed_duplicate_unknown_and_noncano
         write_inputs(inputs.path(), "initial", &initial());
         std::fs::write(
             inputs.path().join("producer.json"),
-            include_bytes!("fixtures/i11/refund-producer.json"),
+            include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
         )
         .expect("listed raw producer");
         let receipt = match control {
@@ -730,7 +808,7 @@ fn actual_native_input_reader_rejects_symlink_producer_without_effects() {
     let output = tempfile::tempdir().expect("owned output");
     std::fs::write(
         outside.path().join("producer.json"),
-        include_bytes!("fixtures/i11/refund-producer.json"),
+        include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
     )
     .expect("unlisted raw producer");
     std::os::unix::fs::symlink(
