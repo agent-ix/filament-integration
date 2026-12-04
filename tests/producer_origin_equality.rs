@@ -22,7 +22,7 @@ use filament_semantic_value::declaration::{
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::trace;
-use qsl_foundation::node_wire::node_key_from_json;
+use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as JsonValue;
 
 const SOURCE_PATH: &str = "program.native";

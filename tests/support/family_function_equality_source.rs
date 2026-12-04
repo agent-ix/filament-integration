@@ -4,7 +4,7 @@
 use super::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
-use qsl_replay::{
+use fsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
 };

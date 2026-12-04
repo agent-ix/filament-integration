@@ -8,8 +8,8 @@ use filament_contract_ir::{CheckedNodeOwner, CheckedTerm, LiteralKind};
 use filament_exact::ValueType;
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_semantics::check::PackageDeclarations;
-use qsl_semantics::model::{
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::model::{
     accounting::ModelNormalizationLimits,
     intake::{admit_unit, package_input, SelectedModels},
 };

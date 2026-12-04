@@ -9,9 +9,9 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{
     check::{wire_id::structural_id, Owner, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
@@ -80,16 +80,16 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
          function use_cm using v(d: Quantity<cm>): Boolean pure {{ true }}\n"
     );
     assert!(source.contains("unit cm : P::L = rational(1, 100) * P::m;"));
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc187-u11-imported-positive"),
         "tc187-u11-imported-positive.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("U11r source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("U11r source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("U11r source forms");
     let document = selected_model_document();
     let models = admit_unit(
         &unit.selections().models,
@@ -169,7 +169,7 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
 
     let emission = emit_checked(
         &CheckedPackage::link(checked),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the checked imported unit emits");
     assert!(emission.omitted().is_empty());

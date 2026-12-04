@@ -24,7 +24,7 @@ use filament_semantic_value::{
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
 use ix_trace_rs::{string_edge, trace};
-use qsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsv_failing_allocator::{arm, disarm, FailingAllocator};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[global_allocator]
@@ -35,7 +35,7 @@ fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
         .structural_key(id)
         .expect("node ID belongs to the admitted package");
     let wire = serde_json::to_value(structural).expect("structural key serializes");
-    qsl_foundation::node_wire::node_key_from_json(&wire).expect("structural key is a NodeKey")
+    fsl_foundation::node_wire::node_key_from_json(&wire).expect("structural key is a NodeKey")
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
@@ -48,9 +48,9 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
     static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
-        let emitted = qsl_replay::compile_package(
-            qsl_replay::CompileUnit {
-                source: qsl_foundation::SourceIdentity::new(
+        let emitted = fsl_replay::compile_package(
+            fsl_replay::CompileUnit {
+                source: fsl_foundation::SourceIdentity::new(
                     "local",
                     "source:monitor-construction.native",
                 ),
@@ -59,9 +59,9 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
                 bytes: SOURCE.as_bytes(),
             },
             std::iter::empty::<&[u8]>(),
-            &qsl_replay::spine::DependencyInput::default(),
-            qsl_replay::StageLimits::default(),
-            qsl_replay::ReplayLimits::default(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
         )
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
         let wire: serde_json::Value =

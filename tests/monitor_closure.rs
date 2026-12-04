@@ -6,7 +6,7 @@ use filament_driver::monitor::{
 };
 use filament_exact::{Cancel, Integer, Rational};
 use ix_trace_rs::trace;
-use qsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
+use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]

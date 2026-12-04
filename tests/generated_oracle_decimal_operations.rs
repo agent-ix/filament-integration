@@ -24,7 +24,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Decimal, Integer, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::loss::ValueLoss;
 use ix_trace_rs::trace;
-use qsl_package::emit_checked;
+use fsl_package::emit_checked;
 
 /// What the work-1024 observation must be.
 #[derive(Clone, Copy)]
@@ -247,7 +247,7 @@ fn original_decimal_operations_agree_with_generated_native_observations() {
     let producer = family_checked_source::checked(&source);
     let emission = emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original Decimal source emits");
     assert!(emission.omitted().is_empty());
@@ -337,7 +337,7 @@ fn observe() {
         for case in row.cases {
             for work in [1024, 0, 1, 2, 3] {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
-                let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+                let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
                     function.body,
                     function.slots,

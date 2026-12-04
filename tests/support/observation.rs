@@ -179,8 +179,8 @@ pub fn admitted_with_progress_limits(
     Ok((view, subject))
 }
 
-use qsl_analyze::monitor_root::PlanRoot;
-use qsl_semantics::check::TimeSourceKind;
+use fsl_analyze::monitor_root::PlanRoot;
+use fsl_semantics::check::TimeSourceKind;
 
 fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
     progress::NodeIdentity::from_key(key, authority::Limits::owner_max()).unwrap()

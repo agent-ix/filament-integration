@@ -13,8 +13,8 @@ use filament_contract_ir::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
 
 /// The actual producer package and its independently read emitted V2 package.
 struct Admitted {
@@ -27,15 +27,15 @@ fn admit(source: &str) -> Admitted {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{source}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "oracle-agreement"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "oracle-agreement"),
         "oracle-agreement.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("the source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the source forms");
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/oracle-agreement".to_owned(),
@@ -49,7 +49,7 @@ fn admit(source: &str) -> Admitted {
     let qsl = CheckedPackage::link(graph);
     let emission = emit_checked(
         &qsl,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the real checked source emits");
     assert!(
@@ -148,7 +148,7 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
         .function_by_identity(identity)
         .expect("the admitted function body");
     let mut qsl_meter = filament_exact::Meter::new(limits());
-    let qsl = qsl_eval::value::evaluate_closed_with_frame(
+    let qsl = fsl_eval::value::evaluate_closed_with_frame(
         &admitted.qsl,
         body.body,
         body.slots,
@@ -223,8 +223,8 @@ fn unbounded_fsl_integer_source_retains_the_codegen_bound_refusal() {
 #[test]
 fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operation() {
     use filament_exact::{Integer, Meter, Outcome, Value};
-    use qsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
-    use qsl_semantics::model::object_environment::ObjectEnvironment;
+    use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+    use fsl_semantics::model::object_environment::ObjectEnvironment;
     let admitted = admit("function step using v(x: Int[0, 9]): Int[0,10] pure { x + 1 }");
     let nodes = operation_nodes(&admitted.ir, "filament.op.integer.add");
     assert_eq!(
@@ -253,7 +253,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
         !oracle.checked_bounds.is_empty(),
         "the source supplies actual checked bounds"
     );
-    let key = qsl_foundation::node_wire::node_key_from_json(
+    let key = fsl_foundation::node_wire::node_key_from_json(
         &serde_json::to_value(
             admitted
                 .ir
@@ -443,7 +443,7 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                     let mut allowance = limits();
                     allowance.work_units = work;
                     let mut meter = filament_exact::Meter::new(allowance);
-                    let result = qsl_eval::value::evaluate_closed_with_frame(
+                    let result = fsl_eval::value::evaluate_closed_with_frame(
                         &admitted.qsl,
                         function.body,
                         function.slots,

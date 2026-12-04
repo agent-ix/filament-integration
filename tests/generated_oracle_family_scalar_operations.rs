@@ -23,7 +23,7 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
 use ix_trace_rs::trace;
-use qsl_package::emit_checked;
+use fsl_package::emit_checked;
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;
 use family_checked_source::checked;
@@ -132,7 +132,7 @@ fn selected_scalar_operations_match_independently_checked_fsl_bodies() {
     let producer = checked(&source);
     let emission = emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original checked source emits");
     assert!(emission.omitted().is_empty());
@@ -220,7 +220,7 @@ fn observe() {
                 .expect("actual checked function body");
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(limits(work));
-                let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+                let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
                     function.body,
                     function.slots,

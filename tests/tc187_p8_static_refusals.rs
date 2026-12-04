@@ -14,8 +14,8 @@ use filament_semantic_value::{
 };
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_semantics::{
+use fsl_foundation::SourceIdentity;
+use fsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
@@ -58,15 +58,15 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
         ""
     };
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let forms = qsl_forms::build_unit(&parsed).expect("source forms");
+    let forms = fsl_forms::build_unit(&parsed).expect("source forms");
     let models = if imported {
         let document = model_document();
         admit_unit(

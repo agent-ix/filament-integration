@@ -18,10 +18,10 @@ use filament_observation::authority::OpenClosed;
 use ix_trace_rs::trace;
 use owners::*;
 use projection_support::{with_case, with_case_scopes};
-use qsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
-use qsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
-use qsl_package::checked_views::Closure;
-use qsl_package::BarePackage;
+use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
+use fsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
+use fsl_package::checked_views::Closure;
+use fsl_package::BarePackage;
 use serde_json::{json, Value};
 use tl_mltl::wire::OwnerLimits;
 
@@ -892,7 +892,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
 fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
     with_case("holds(true)", false, |case| {
         let mut request = case.native.request.clone();
-        request.execution = qsl_eval::temporal::evidence::ExecutionDisposition::Failed;
+        request.execution = fsl_eval::temporal::evidence::ExecutionDisposition::Failed;
         let projection = project_tl(
             case.package,
             case.subject,
@@ -940,7 +940,7 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
         );
         assert_eq!(
             joined.projection().native().request.execution,
-            qsl_eval::temporal::evidence::ExecutionDisposition::Failed
+            fsl_eval::temporal::evidence::ExecutionDisposition::Failed
         );
         let read = read_tl_join(
             joined.bytes(),
@@ -1009,14 +1009,14 @@ fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
                             issued
                                 .result()
                                 .usage
-                                .get(qsl_eval::temporal::evidence::EvidenceCounter::Instances),
+                                .get(fsl_eval::temporal::evidence::EvidenceCounter::Instances),
                             0
                         );
                         assert_eq!(
                             issued
                                 .result()
                                 .usage
-                                .get(qsl_eval::temporal::evidence::EvidenceCounter::Positions),
+                                .get(fsl_eval::temporal::evidence::EvidenceCounter::Positions),
                             0
                         );
                         assert_eq!(
@@ -1051,7 +1051,7 @@ fn actual_correction_request(
     projection: &ValidatedTlProjection<'_>,
     prior: &Result<EvaluatedEvidence, CallFailure>,
     advanced: projection_support::Case<'_>,
-) -> qsl_eval::temporal::evidence::EvidenceRequest {
+) -> fsl_eval::temporal::evidence::EvidenceRequest {
     let input = projection.native();
     let selected = filament_contract_ir::CheckedOccurrence {
         role: input.occurrence.role.clone(),
@@ -1238,7 +1238,7 @@ fn with_progress_correction(
                 .evaluate_temporal_evidence(&input.occurrence.node, &unchanged, &mut meter)
                 .expect_err("ledger/relation alone must refuse unchanged input");
             assert!(matches!(refusal, filament_eval::CallFailure::Admission(_)));
-            let subject = qsl_package::checked_views::temporal_subject(
+            let subject = fsl_package::checked_views::temporal_subject(
                 original.package(),
                 &input.occurrence.node,
             )
@@ -1418,7 +1418,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
 #[trace("IT-022-SC-12", "FR-350-AC-5")]
 #[test]
 fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
-    use qsl_eval::temporal::evidence::ExecutionDisposition;
+    use fsl_eval::temporal::evidence::ExecutionDisposition;
     with_case("holds(true)", false, |case| {
         let mut foreign = None;
         with_case("not holds(true)", false, |other| {

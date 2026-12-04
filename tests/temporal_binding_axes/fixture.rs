@@ -8,14 +8,14 @@ use filament_contract_ir::{
 };
 use filament_integration::temporal::NativeProjectionInput;
 use filament_semantic_value::checking::CheckingLimits;
-use qsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
-use qsl_eval::temporal::{
+use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
+use fsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
     Valuation,
 };
-use qsl_package::checked_views::instance_bound_atoms;
-use qsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
-use qsl_semantics::{
+use fsl_package::checked_views::instance_bound_atoms;
+use fsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
+use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
@@ -42,16 +42,16 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
     let model =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("original model evidence");
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
         "temporal-binding-axes.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original temporal source parses");
     assert!(parsed.diagnostics().is_empty());
     let reference = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("native forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("native forms");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([model.as_slice()]).expect("model input"),
@@ -72,7 +72,7 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
         .temporal_clauses()
         .iter()
         .map(|declaration| {
-            qsl_package::TemporalClockSelection::new(
+            fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
                 declaration.clause().span(),
                 ClockConfiguration::EventPosition {
@@ -81,10 +81,10 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
             )
         })
         .collect::<Vec<_>>();
-    let emitted = qsl_package::emit_checked_with_temporal_selections(
-        &qsl_package::CheckedPackage::link(graph),
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &fsl_package::CheckedPackage::link(graph),
         &clocks,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("actual native emitter");
     assert!(emitted.omitted().is_empty());

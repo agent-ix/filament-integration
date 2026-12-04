@@ -13,8 +13,8 @@ use filament_semantic_value::{
 };
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_package::CheckedPackage;
-use qsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use fsl_package::CheckedPackage;
+use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
 
 fn bind(id: &str, inputs: &str, expected: &str) {
     let rows: Vec<_> = vectors_of(TestCase::Tc187)
@@ -36,15 +36,15 @@ fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
          function observe using v(): Quantity<m,{carrier}> pure {{ \
          convert<Quantity<m,{carrier}>>({operand}) }}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "carried-conversion"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "carried-conversion"),
         "carried.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original conversion parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original conversion forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("original conversion forms");
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/carried-conversion".to_owned(),
@@ -162,7 +162,7 @@ fn compare(
         }
     }
     let mut source_meter = Meter::new(limits);
-    let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
         function.body,
         function.slots,

@@ -16,7 +16,7 @@ mod family_function_envelope {
 }
 use family_function_envelope::same_envelope;
 
-use qsl_replay::{
+use fsl_replay::{
     ApplicationBeginRefusal, ApplicationEnvironment, DependencyInput, LibraryName, ReplayLimits,
     SourceIdentity, StageLimits,
 };

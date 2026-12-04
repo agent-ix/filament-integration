@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use filament_contract_codegen::ProofCeilings;
 use filament_driver::{
-    build_registry, drive, CompileInput, GenerationInput, KaniInput, ProviderManifest, QslCg,
+    build_registry, drive, CompileInput, GenerationInput, KaniInput, ProviderManifest, FslCg,
 };
 use filament_exact::Cancel;
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_replay::spine::SpineLimits;
+use fsl_foundation::SourceIdentity;
+use fsl_replay::spine::SpineLimits;
 
 fn finite_kani_registry() -> filament_driver::AdmittedRegistry {
     build_registry(&[ProviderManifest {
@@ -37,7 +37,7 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
              profile v = \"filament.value.complete/v1\";\n{declaration}\n"
     );
     let driven = drive(
-        &QslCg,
+        &FslCg,
         CompileInput {
             source: SourceIdentity::new("agent-ix", "ir-669-div07"),
             path: "ir669-div07.native",

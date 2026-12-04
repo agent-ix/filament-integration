@@ -11,7 +11,7 @@ use filament_exact::{
 use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_replay::{
+use fsl_replay::{
     AdmittedContext, AdmittedUnit, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
 };
 
@@ -39,9 +39,9 @@ fn rational(n: i64, d: i64) -> Rational {
 }
 
 fn admitted(source: &str) -> AdmittedContext {
-    qsl_replay::compile_admitted(
+    fsl_replay::compile_admitted(
         CompileUnit {
-            source: qsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
+            source: fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
             package_name: "agent-ix/scalar-operations".to_owned(),
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
@@ -62,7 +62,7 @@ fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
         .filter(|unit| {
             unit.qualified_name()
                 .iter()
-                .eq([&qsl_replay::Identifier::new(name).expect("authored unit name")])
+                .eq([&fsl_replay::Identifier::new(name).expect("authored unit name")])
         })
         .collect::<Vec<_>>();
     let [unit] = matches.as_slice() else {
@@ -143,7 +143,7 @@ fn conversion(
         }
     };
     let mut source_meter = new_meter();
-    let evaluated = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         &package,
         function.body,
         function.slots,
@@ -440,7 +440,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 ..limits()
             };
             let mut source_meter = Meter::new(operation_limits);
-            let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+            let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
                 selected,
                 function.slots,

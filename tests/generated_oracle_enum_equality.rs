@@ -26,7 +26,7 @@ use filament_exact::{LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{ACME_COLORS_COMPARISON_SOURCE, ACME_COLORS_DOMAIN_PACKAGE};
 use ix_trace_rs::trace;
-use qsl_semantics::{
+use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
@@ -42,9 +42,9 @@ const WORK: [u64; 5] = [1024, 0, 1, 2, 3];
 /// crate's driver so the generated oracle receives the same model members FSL evaluates.
 const MEMBERS: &str = r#"
 fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, filament_semantic_value::enumeration::EnumValue> {
-    let compiled = qsl_replay::compile_admitted(
-        qsl_replay::CompileUnit { source: qsl_replay::SourceIdentity::new("agent-ix", "enum-comparison"), package_name: "agent-ix/enum-comparison".to_owned(), path: "enum-comparison.native", bytes: source.as_bytes() },
-        [document.as_bytes()], &qsl_replay::DependencyInput::default(), qsl_replay::StageLimits::default(), qsl_replay::ReplayLimits::default(),
+    let compiled = fsl_replay::compile_admitted(
+        fsl_replay::CompileUnit { source: fsl_replay::SourceIdentity::new("agent-ix", "enum-comparison"), package_name: "agent-ix/enum-comparison".to_owned(), path: "enum-comparison.native", bytes: source.as_bytes() },
+        [document.as_bytes()], &fsl_replay::DependencyInput::default(), fsl_replay::StageLimits::default(), fsl_replay::ReplayLimits::default(),
     ).expect("original colors source compiles");
     let wire: serde_json::Value = serde_json::from_slice(compiled.package().bytes()).expect("emission JSON");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
@@ -66,16 +66,16 @@ fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, fi
 #[test]
 fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     let document = ACME_COLORS_DOMAIN_PACKAGE.as_bytes();
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "enum-comparison"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "enum-comparison"),
         "enum-comparison.native",
         ACME_COLORS_COMPARISON_SOURCE.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the FSpec native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("the native source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the native source forms");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document]).expect("the colors model has its declared identity"),
@@ -92,10 +92,10 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     .expect("the unit assembles")
     .check(CheckingLimits::default())
     .expect("the unit checks");
-    let package = qsl_package::CheckedPackage::link(graph);
-    let emission = qsl_package::emit_checked(
+    let package = fsl_package::CheckedPackage::link(graph);
+    let emission = fsl_package::emit_checked(
         &package,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the package emits");
     assert!(emission.omitted().is_empty());
@@ -200,7 +200,7 @@ let red = &members["Red"];
         for work in WORK {
             let mut meter = Meter::new(family_scalar_limits::limits(work));
             meter.enable_charge_capture(64, 256);
-            let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+            let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
                 function.body,
                 function.slots,
@@ -269,7 +269,7 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
             &driver,
             concat!(
                 "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
-                "qsl-replay = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
+                "fsl-replay = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
                 "filament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", branch = \"main\" }\n",
                 "filament-semantic-value = { git = \"https://github.com/agent-ix/filament-semantic-value\", branch = \"main\" }\n",
                 "serde_json = \"1\"\n",

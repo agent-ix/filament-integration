@@ -52,9 +52,9 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("lock-selected model input");
     let producer = checked(&source, &model);
-    let emitted = qsl_package::emit_checked(
+    let emitted = fsl_package::emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original protocol equality emits");
     assert!(emitted.omitted().is_empty());
@@ -105,15 +105,15 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         left: operand(0),
         right: operand(1),
     };
-    let acquisition = qsl_replay::compile_admitted(
-        qsl_replay::CompileUnit {
-            source: qsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
+    let acquisition = fsl_replay::compile_admitted(
+        fsl_replay::CompileUnit {
+            source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
             package_name: "agent-ix/protocol-equality".to_owned(),
             path: "protocol-equality.native",
             bytes: source.as_bytes(),
         },
         [model.as_slice()],
-        &qsl_replay::DependencyInput::default(),
+        &fsl_replay::DependencyInput::default(),
         Default::default(),
         Default::default(),
     )
@@ -223,7 +223,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         )
         .expect("actual constructor body");
     let mut input_meter = Meter::new(family_scalar_limits::limits(1024));
-    let input = qsl_eval::value::evaluate_closed_with_frame(
+    let input = fsl_eval::value::evaluate_closed_with_frame(
         &checked,
         function.body,
         function.slots,
@@ -267,7 +267,7 @@ fn lift(outcome: Outcome<bool>)->Outcome<Value> {{ match outcome {{ Outcome::Com
 fn observe() {{
 let model: &[u8]=&{model:?};
 let source={source:?};
-let acquired=qsl_replay::acquire_checked_closure(qsl_replay::CompileUnit {{source:qsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},[model],&qsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},[model],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
 "#
     );
     // The native input is the same original source constructor result transported
@@ -282,13 +282,13 @@ let declarations=package.resolved_graph().nodes.iter().filter(|node|node.declara
 let [declaration]=declarations.as_slice() else {panic!("original constructor declaration");};
 let key=acquired.context().wire_graph().key(&declaration.node_id).expect("actual source constructor key");
 let handle=acquired.handle();
-let owner=qsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
+let owner=fsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
 let selection=handle.lookup_callable(&owner,&key).unwrap();
 let filament_exact::ValueType::Composite(declaration_key)=selection.signature().result() else {panic!("actual constructor result nominal type");};
 let declaration=handle.nominal_declaration(&selection,declaration_key).expect("actual source declaration metadata");
-assert_eq!(declaration.form(),qsl_replay::NominalDeclarationForm::Tuple);
+assert_eq!(declaration.form(),fsl_replay::NominalDeclarationForm::Tuple);
 let shape=declaration.members().iter().enumerate().map(|(index,member)| match member {
-qsl_replay::NominalDeclarationMember::TuplePosition{position,value_type} => {assert_eq!(*position,index);value_type.clone()},
+fsl_replay::NominalDeclarationMember::TuplePosition{position,value_type} => {assert_eq!(*position,index);value_type.clone()},
 _=>panic!("source tuple position") }).collect::<Vec<_>>();
 let input=filament_exact::tuple(&shape,declaration.key().clone(),vec![Value::Boolean(true),Value::Boolean(false)]).expect("public construction from actual owner metadata");
 println!("IT019_OBSERVATION source input: {:?}",input);
@@ -297,10 +297,10 @@ println!("IT019_OBSERVATION source input: {:?}",input);
         let mut frame = vec![None; protocol.slots.binders.len()];
         frame[outcome_slot] = Some(input.clone());
         let mut meter = Meter::new(family_scalar_limits::limits(work));
-        let current = qsl_semantics::model::object_environment::ObjectEnvironment::new(
+        let current = fsl_semantics::model::object_environment::ObjectEnvironment::new(
             filament_semantic_value::object_closure::ObjectClosure::default(),
         );
-        let evaluation = qsl_eval::value::evaluate_protocol_slot(
+        let evaluation = fsl_eval::value::evaluate_protocol_slot(
             &checked, &slot.body, frame, &current, &mut meter,
         )
         .expect("original public finish slot evaluation");
@@ -341,24 +341,24 @@ println!("IT019_OBSERVATION source input: {:?}",input);
     );
 }
 
-fn checked(source: &str, model: &[u8]) -> qsl_package::CheckedPackage {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
+fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
         "protocol-equality.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original protocol source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original protocol forms");
-    let models = qsl_semantics::model::intake::admit_unit(
+    let unit = fsl_forms::build_unit(&parsed).expect("original protocol forms");
+    let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &qsl_semantics::model::intake::package_input([model]).expect("actual model input"),
+        &fsl_semantics::model::intake::package_input([model]).expect("actual model input"),
         Default::default(),
     )
     .expect("original model selection");
-    qsl_package::CheckedPackage::link(
-        qsl_semantics::check::PackageDeclarations::assemble(
+    fsl_package::CheckedPackage::link(
+        fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "agent-ix/protocol-equality".to_owned(),
             unit,

@@ -6,8 +6,8 @@ use filament_mltl::request::{
     self, ObservationInputs, RequestInput, TemporalInput, ValidatedTemporalRequest,
 };
 use filament_observation::authority::clock;
-use qsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
-use qsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
+use fsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
+use fsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
 use tl_mltl::{
     past::history::ValidatedPositionHistory,
     wire::{OwnerLimits, OwnerReadError, ValidatedTrace},
@@ -554,7 +554,7 @@ fn check_intervals(
     budget: &mut Budget,
 ) -> Result<(), TlProjectionError> {
     use filament_contract_ir::CheckedOperationInterval as Interval;
-    use qsl_package::checked_views::FormulaOperation as Op;
+    use fsl_package::checked_views::FormulaOperation as Op;
     budget.charge(subject.formula_graph().len(), None)?;
     for node in subject.formula_graph() {
         if !matches!(

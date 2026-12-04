@@ -10,9 +10,9 @@ use filament_integration::temporal::{
 use filament_mltl::request::TemporalLane;
 use filament_observation::authority::OpenClosed;
 use ix_trace_rs::trace;
-use qsl_eval::temporal::ProgressClosure;
-use qsl_eval::temporal::Valuation;
-use qsl_package::checked_views::{mapping_support, temporal_subject, Closure};
+use fsl_eval::temporal::ProgressClosure;
+use fsl_eval::temporal::Valuation;
+use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
 use tl_mltl::wire::OwnerReadErrorCode;
 use tl_syntax::PropositionId;
 
@@ -152,7 +152,7 @@ fn absent_cell_establishes_no_false_value_or_partial_projection() {
             None,
             Some(Valuation::Missing),
             Some(Valuation::Undefined(
-                qsl_eval::temporal::UndefinedCause::Kernel(
+                fsl_eval::temporal::UndefinedCause::Kernel(
                     filament_exact::Undefined::DivisionByZero,
                 ),
             )),
@@ -614,7 +614,7 @@ fn each_bounded_future_operator_preserves_independent_surrounding_target() {
     }
 }
 
-type Mutation = fn(&mut qsl_eval::temporal::evidence::EvidenceRequest);
+type Mutation = fn(&mut fsl_eval::temporal::evidence::EvidenceRequest);
 
 fn premise(p: TlProjectionPremise) -> impl Fn(&TlProjectionError) -> bool {
     move |error| matches!(error, TlProjectionError::NativePremise(actual) if *actual == p)
@@ -634,7 +634,7 @@ fn missing(m: TlMissingPremise) -> impl Fn(&TlProjectionError) -> bool {
 )]
 #[test]
 fn each_request_failure_returns_its_assigned_code_and_premise() {
-    use qsl_eval::temporal::{evidence::TriggerEvidence, ClockCover};
+    use fsl_eval::temporal::{evidence::TriggerEvidence, ClockCover};
     type Check = Box<dyn Fn(&TlProjectionError) -> bool>;
     with_case("holds(true)", false, |case| {
         let cases: Vec<(&str, Mutation, Check)> = vec![
@@ -732,7 +732,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
                 "incomplete completeness",
                 |r| {
                     r.completeness.as_mut().unwrap().state =
-                        qsl_eval::temporal::ProgressCompleteness::Incomplete
+                        fsl_eval::temporal::ProgressCompleteness::Incomplete
                 },
                 Box::new(missing(TlMissingPremise::CompleteInput)),
             ),
@@ -894,7 +894,7 @@ fn fixed_sample_clock_matches_the_owner_anchor_and_units_are_never_converted() {
 /// Project with a mutated copy of the case's request and keep only the verdict.
 fn run(
     case: &Case<'_>,
-    mutate: impl FnOnce(&mut qsl_eval::temporal::evidence::EvidenceRequest),
+    mutate: impl FnOnce(&mut fsl_eval::temporal::evidence::EvidenceRequest),
 ) -> Result<(), TlProjectionError> {
     let mut request = case.native.request.clone();
     mutate(&mut request);
@@ -933,7 +933,7 @@ fn position_set_defects_return_their_assigned_premises() {
         with_case("holds(true)", false, |case| {
             let above = run(&case, |r| {
                 r.completeness.as_mut().unwrap().state =
-                    qsl_eval::temporal::ProgressCompleteness::Complete { through: 0 };
+                    fsl_eval::temporal::ProgressCompleteness::Complete { through: 0 };
             })
             .expect_err("stamp above through");
             assert!(premise(TlProjectionPremise::Position)(&above), "{above:?}");
@@ -1034,7 +1034,7 @@ fn an_interval_bound_above_u32_max_is_a_native_premise() {
 #[trace("IT-022-SC-05", "FR-350-AC-3")]
 #[test]
 fn an_aggregate_atom_is_reported_as_tl_projection_formula() {
-    use qsl_eval::temporal::evidence::{CaptureFact, CapturedValue};
+    use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue};
     with_case(
         "@value capture n: Int[0, 9] = e; always[0,5] (sum of n over past[0,2] <= 15)",
         false,

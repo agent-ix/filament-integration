@@ -14,8 +14,8 @@ use filament_integration::temporal::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
-use qsl_semantics::{
+use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
+use fsl_semantics::{
     check::{CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations, TemporalCause},
     model::{
         accounting::ModelNormalizationLimits,
@@ -57,16 +57,16 @@ temporal Due using t over (g: M::Gadget) clock "events" on origin {{
 "#
         )
     };
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
         "temporal-binding.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the temporal source parses");
     assert!(parsed.diagnostics().is_empty());
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("the temporal unit forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document]).expect("the domain document reads"),
@@ -95,7 +95,7 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|clause| {
-            qsl_package::TemporalClockSelection::new(
+            fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
                 clause.clause().span(),
                 if profile.contains("fixed-sample") {
@@ -120,10 +120,10 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             )
         })
         .collect();
-    let emitted = qsl_package::emit_checked_with_temporal_selections(
-        &qsl_package::CheckedPackage::link(graph),
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &fsl_package::CheckedPackage::link(graph),
         &selections,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());

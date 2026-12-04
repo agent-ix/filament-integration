@@ -7,9 +7,9 @@ mod source;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_foundation::Code;
-use qsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
+use fsl_foundation::Code;
+use fsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
 
 fn u32() {
     source::vector(
@@ -172,11 +172,11 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
 fn quantity_is_reserved_at_the_record_name() {
     u32();
     let text = format!("{}record Quantity {{ ready: Boolean; }}", source::HEADER);
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "reserved"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "reserved"),
         "reserved.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("parser returns located diagnostics");
     assert!(!parsed.is_admissible());

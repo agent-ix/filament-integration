@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, io};
 
 use filament_contract_ir::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
-use qsl_package::checked_views::{
+use fsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };

@@ -10,8 +10,8 @@ use filament_semantic_value::{
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_replay::{CompileUnit, ReplayLimits, StageLimits};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::{CompileUnit, ReplayLimits, StageLimits};
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses
@@ -35,7 +35,7 @@ fn source() -> String {
     )
 }
 
-fn retained_graph(context: &qsl_replay::AdmittedContext) -> UnitGraph {
+fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
     let table = context.unit_table();
     let dimensions = context
         .dimensions()
@@ -102,7 +102,7 @@ fn meter() -> Meter {
 fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     let package_name = "p".repeat(16_777_216 / 32);
     let source = source();
-    let compiled = qsl_replay::compile_admitted(
+    let compiled = fsl_replay::compile_admitted(
         CompileUnit {
             source: SourceIdentity::new("test", "it-016-retained-units"),
             package_name,
@@ -110,7 +110,7 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
             bytes: source.as_bytes(),
         },
         [],
-        &qsl_replay::spine::DependencyInput::default(),
+        &fsl_replay::spine::DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
     )

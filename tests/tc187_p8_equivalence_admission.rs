@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use filament_exact::{NodeKey, Rational};
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_foundation::{SourceIdentity, Span};
-use qsl_semantics::{
+use fsl_foundation::{SourceIdentity, Span};
+use fsl_semantics::{
     check::{
         wire_id::structural_id, AssemblyCause, AssemblyError, AssemblyRefusal, EquivalenceClasses,
         EquivalenceFault, EquivalenceRetained, PackageDeclarations,
@@ -76,15 +76,15 @@ fn document(identity: &str, area: bool) -> Vec<u8> {
 
 fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!("{HEADER}\n{body}");
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc111-equivalence"),
         "equivalence.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("original forms");
     let documents = [document("acme/rpc", true), document("acme/flow", false)];
     let input = package_input(documents.iter().map(Vec::as_slice)).expect("original package input");
     let models = admit_unit(

@@ -5,9 +5,9 @@ use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use filament_specification::{vectors_of, TestCase};
-use qsl_foundation::source::provenance::RawSourceRef;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::check::CheckedGraph;
+use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::check::CheckedGraph;
 use serde_json::Value;
 
 /// Complete source language and value profile selections.
@@ -30,18 +30,18 @@ pub fn vector(id: &str, input: &str, expected: &str) {
 }
 
 /// Parse and form an original source document, retaining its source identity.
-pub fn parsed(name: &str, text: &str) -> (RawSourceRef, qsl_forms::ParsedUnit) {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", name),
+pub fn parsed(name: &str, text: &str) -> (RawSourceRef, fsl_forms::ParsedUnit) {
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", name),
         "tc187-p8.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source intake succeeds");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     (
         parsed.source().reference().clone(),
-        qsl_forms::build_unit(&parsed).expect("source forms"),
+        fsl_forms::build_unit(&parsed).expect("source forms"),
     )
 }
 
@@ -49,7 +49,7 @@ pub fn parsed(name: &str, text: &str) -> (RawSourceRef, qsl_forms::ParsedUnit) {
 pub fn emitted(graph: CheckedGraph, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
     let emission = emit_checked(
         &CheckedPackage::link(graph),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("checked source emits");
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());

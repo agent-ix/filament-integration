@@ -7,7 +7,7 @@ use std::fs;
 
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_semantics::{
+use fsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
     model::{
         accounting::ModelNormalizationLimits,
@@ -98,15 +98,15 @@ fn assemble_refusal(
          profile v = \"filament.value.complete/v1\";\n\
          {P_SELECTION}\n{q_selection}{declarations}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-base"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-base"),
         "tc187-u11-imported-base.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
     let p = p_document(p_area);
     let q = q_root.map(q_document);
     let documents = std::iter::once(p.as_slice()).chain(q.iter().map(Vec::as_slice));

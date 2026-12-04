@@ -8,11 +8,11 @@ use filament_exact::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::PackageDeclarations;
-use qsl_semantics::model::intake::SelectedModels;
-use qsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 #[path = "ir669_div07_backend.rs"]
 mod div07_backend;
@@ -140,7 +140,7 @@ fn tc192_dispatches_every_lock_selected_row() {
 fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
     let mut declarations = assembled_source(source, "filament.value.complete/v1");
     if let Some(profile) = profile {
-        use qsl_semantics::value::{admit_integer_division, DefinitionRole};
+        use fsl_semantics::value::{admit_integer_division, DefinitionRole};
         let role = match profile {
             DivisionProfile::Truncating => DefinitionRole::IntegerDivisionTruncating,
             DivisionProfile::Floor => DefinitionRole::IntegerDivisionFloor,
@@ -163,15 +163,15 @@ fn assembled_source(source: &str, facet: &str) -> PackageDeclarations {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{facet}\";\n{source}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "scalar.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("FSL parses the scalar source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("FSL builds the source unit");
+    let unit = fsl_forms::build_unit(&parsed).expect("FSL builds the source unit");
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -660,7 +660,7 @@ fn integer_division_definition_admission_precedes_evaluation() {
     assert_fspec_row("DIV-03");
     assert_fspec_row("DIV-09");
     use filament_semantic_value::definition::{PackageCause, PackageRefusal};
-    use qsl_semantics::value::{admit_integer_division, DefinitionRole};
+    use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 
     let truncating = DefinitionRole::IntegerDivisionTruncating.reference();
     let floor = DefinitionRole::IntegerDivisionFloor.reference();
@@ -742,23 +742,23 @@ fn integer_operator_source_spans_survive_form_building() {
              profile v = \"filament.value.complete/v1\";\n\
              function op using v(): Integer pure {{ {expression} }}"
         );
-        let parsed = qsl_cst::parse(
-            qsl_foundation::SourceIdentity::new("agent-ix", "ir-669-spans"),
+        let parsed = fsl_cst::parse(
+            fsl_foundation::SourceIdentity::new("agent-ix", "ir-669-spans"),
             "scalar.native",
             source.as_bytes(),
-            qsl_cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("operator source parses");
         assert!(parsed.is_admissible());
-        let unit = qsl_forms::build_unit(&parsed).expect("operator forms build");
-        let qsl_forms::DeclarationForm::Function(function) = unit.forms()[0].form() else {
+        let unit = fsl_forms::build_unit(&parsed).expect("operator forms build");
+        let fsl_forms::DeclarationForm::Function(function) = unit.forms()[0].form() else {
             panic!("operator is a function body");
         };
         let spans = &function.spans().expect("source spans").body;
         let start = source.find(expression).expect("source expression");
         assert_eq!(
             spans.at(&[]),
-            Some(qsl_foundation::Span {
+            Some(fsl_foundation::Span {
                 start,
                 end: start + expression.len()
             })

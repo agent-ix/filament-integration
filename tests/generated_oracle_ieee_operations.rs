@@ -24,7 +24,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
 use filament_semantic_value::loss::ValueLoss;
 use ix_trace_rs::trace;
-use qsl_package::emit_checked;
+use fsl_package::emit_checked;
 
 #[derive(Clone, Copy)]
 enum Width {
@@ -156,7 +156,7 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
     let producer = family_checked_ieee_source::checked(&source);
     let emission = emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original IEEE source emits");
     assert!(emission.omitted().is_empty());
@@ -218,7 +218,7 @@ fn observe() {
             .function_by_identity(graph.function_identity(name).expect("source identity"))
             .expect("checked body");
         let mut meter = Meter::new(family_scalar_limits::limits(work));
-        let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+        let evaluation = fsl_eval::value::evaluate_closed_with_frame(
             &authority,
             function.body,
             function.slots,

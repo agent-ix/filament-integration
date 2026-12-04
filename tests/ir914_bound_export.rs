@@ -26,21 +26,21 @@ use filament_contract_ir::{
 };
 use filament_driver::{
     build_registry, drive, CompileInput, Driven, DriverRefusal, GenerationInput, KaniInput,
-    ProviderManifest, QslCg, Upstream,
+    ProviderManifest, FslCg, Upstream,
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
 use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_foundation::source::provenance::OccurrenceKey;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
-use qsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
-use qsl_route::routing::Disposition;
-use qsl_route::Candidate;
-use qsl_semantics::check::AbstractionKey;
-use qsl_semantics::model::intake::{package_input, PackageInput};
-use qsl_semantics::value::DefinitionRole;
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::SourceIdentity;
+use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
+use fsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
+use fsl_route::routing::Disposition;
+use fsl_route::Candidate;
+use fsl_semantics::check::AbstractionKey;
+use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::value::DefinitionRole;
 
 struct ExportVector {
     envelope: RefCell<Option<BackendProviderEnvelope>>,
@@ -107,7 +107,7 @@ impl Upstream for ExportVector {
     fn has_abstraction_relation(&self, package: &CheckedPackage) -> bool {
         match self.mode {
             ExportMode::Injected | ExportMode::ForceRelation => true,
-            ExportMode::Natural => QslCg.has_abstraction_relation(package),
+            ExportMode::Natural => FslCg.has_abstraction_relation(package),
         }
     }
 
@@ -119,7 +119,7 @@ impl Upstream for ExportVector {
         *self.export_calls.borrow_mut() += 1;
         let results = match self.mode {
             ExportMode::Natural | ExportMode::ForceRelation => {
-                qsl_package::export_bindings(package, items)
+                fsl_package::export_bindings(package, items)
             }
             ExportMode::Injected => {
                 assert_eq!(items.len(), 3);
@@ -153,7 +153,7 @@ impl Upstream for ExportVector {
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        QslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
     }
 
     fn read_package(
@@ -162,11 +162,11 @@ impl Upstream for ExportVector {
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
     ) -> CheckedPackageDispatchResult {
-        QslCg.read_package(emitted, limits, evidence)
+        FslCg.read_package(emitted, limits, evidence)
     }
 
     fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
-        QslCg.backend_kind(descriptor)
+        FslCg.backend_kind(descriptor)
     }
 
     fn negotiate(
@@ -178,11 +178,11 @@ impl Upstream for ExportVector {
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
         *self.envelope.borrow_mut() = Some(envelope.clone());
         *self.positions.borrow_mut() = Some(positions.to_vec());
-        QslCg.negotiate(source, package, positions, envelope)
+        FslCg.negotiate(source, package, positions, envelope)
     }
 
     fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>> {
-        QslCg.route(dispositions)
+        FslCg.route(dispositions)
     }
 
     fn generate(
@@ -193,7 +193,7 @@ impl Upstream for ExportVector {
         routed: &[RoutedGenerationItem],
         contexts: &GenerationContexts<'_>,
     ) -> Result<RoutedGeneration, RoutedGenerationError> {
-        QslCg.generate(source, package, positions, routed, contexts)
+        FslCg.generate(source, package, positions, routed, contexts)
     }
 }
 
@@ -376,7 +376,7 @@ fn relationless_production_flow_skips_export_and_sends_every_item_to_codegen() {
         generation_input(),
     )
     .expect("relationless production flow completes");
-    assert!(!QslCg.has_abstraction_relation(driven.package().package()));
+    assert!(!FslCg.has_abstraction_relation(driven.package().package()));
     assert_eq!(upstream.export_calls(), 0);
     assert!(driven.item_refusals.is_empty());
     assert_eq!(driven.request_items.len(), 3);
@@ -398,7 +398,7 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
         generation_input(),
     )
     .expect("real per-item FSL export refusal leaves siblings running");
-    assert!(!QslCg.has_abstraction_relation(driven.package().package()));
+    assert!(!FslCg.has_abstraction_relation(driven.package().package()));
     assert_eq!(upstream.export_calls(), 1);
     let results = upstream.export_results();
     assert_eq!(
@@ -501,7 +501,7 @@ fn drive_integer_step() -> Driven {
     );
     let registry = kani_registry();
     drive(
-        &QslCg,
+        &FslCg,
         CompileInput {
             source: SourceIdentity::new("agent-ix", "it013-kani"),
             path: "it013.native",
@@ -566,7 +566,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         .call(
             &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
-            &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut Meter::new(qsl_limits),
         )
         .expect("FSL evaluates the checked function");
@@ -634,7 +634,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
         .call(
             &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
-            &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut Meter::new(FslScalarLimits {
                 integer_bits: limits.integer_bits,
                 decimal_digits: limits.decimal_digits,

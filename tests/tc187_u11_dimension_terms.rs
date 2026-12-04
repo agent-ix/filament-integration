@@ -3,8 +3,8 @@
 
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
 
 fn vector(id: &str, inputs: &str, expected: &str) -> String {
     let matches: Vec<_> = vectors_of(TestCase::Tc187)
@@ -25,15 +25,15 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-dimension-terms"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-dimension-terms"),
         "tc187-u11-dimension-terms.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
     let result = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-dimension-terms".to_owned(),

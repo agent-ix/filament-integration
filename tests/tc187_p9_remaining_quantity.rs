@@ -272,26 +272,26 @@ fn check_operation(
     }
 }
 
-fn refused_source(expression: &str, result: &str, nonzero: bool) -> qsl_forms::Expression {
+fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::Expression {
     use filament_semantic_value::checking::CheckingLimits;
-    use qsl_semantics::check::{CheckCause, Obligation, PackageDeclarations};
+    use fsl_semantics::check::{CheckCause, Obligation, PackageDeclarations};
     let functions = format!("function refused using v(): {result} pure {{ {expression} }}");
     let text = source::source_text(EXTRA, &functions);
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("refused original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let reference = parsed.source().reference().clone();
-    let forms = qsl_forms::build_unit(&parsed).expect("refused original source forms");
+    let forms = fsl_forms::build_unit(&parsed).expect("refused original source forms");
     let body = forms
         .forms()
         .iter()
         .find_map(|form| match form.form() {
-            qsl_forms::DeclarationForm::Function(f) => Some(f.body.clone()),
+            fsl_forms::DeclarationForm::Function(f) => Some(f.body.clone()),
             _ => None,
         })
         .expect("original refused body");
@@ -299,7 +299,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> qsl_forms::E
         reference.clone(),
         "agent-ix/quantity-operations".to_owned(),
         forms,
-        qsl_semantics::model::intake::SelectedModels::default(),
+        fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
     )
     .expect("original refusal declarations assemble");
@@ -361,7 +361,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     use filament_semantic_value::quantity::{
         QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitTable,
     };
-    use qsl_eval::value::CheckedPackageEvaluation;
+    use fsl_eval::value::CheckedPackageEvaluation;
     source::bind(
         "U20",
         &["1 u1 + 2 u1", "1 u3 * 1 m", "L(0,0,0,0,0,0)"],
@@ -491,7 +491,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
             .evaluate(
                 &checked,
                 Vec::new(),
-                &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+                &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut meter,
             )
             .expect("public original expression evaluates");
@@ -562,7 +562,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     use filament_semantic_value::quantity::{
         ConvertedValue, QuantityTarget, QuantityUnit, UnitTable,
     };
-    use qsl_eval::value::CheckedPackageEvaluation;
+    use fsl_eval::value::CheckedPackageEvaluation;
     let original = source::original_with(EXTRA, FUNCTIONS);
     source::bind(
         "U22",
@@ -617,7 +617,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         panic!("original let operands");
     };
     let mut preparation = Meter::new(limits(128, 8, 8, 64, 4));
-    let evaluated = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         &original.package,
         *power,
         function.slots,
@@ -667,7 +667,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         .evaluate(
             &checked,
             vec![Value::Quantity(area.clone())],
-            &qsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut isolated_meter,
         )
         .expect("original compound conversion evaluates in its checked frame");
@@ -876,20 +876,20 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
             .expect("final original joule identity")
     );
     let text=source::source_text(EXTRA,"function compoundTarget using v(): Quantity<J> pure { convert<Quantity<kg*m^2*s^-2>>(1 N_m) }");
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("compound target parse returns diagnostics");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let forms = qsl_forms::build_unit(&parsed).expect("original compound target forms");
-    let declarations = qsl_semantics::check::PackageDeclarations::assemble(
+    let forms = fsl_forms::build_unit(&parsed).expect("original compound target forms");
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/quantity-operations".to_owned(),
         forms,
-        qsl_semantics::model::intake::SelectedModels::default(),
+        fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
     )
     .expect("original compound target assembles");
@@ -902,7 +902,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     };
     assert!(matches!(
         refusal.cause,
-        qsl_semantics::check::CheckCause::IllTyped(_)
+        fsl_semantics::check::CheckCause::IllTyped(_)
     ));
     assert_eq!(
         refusal.cause.catalog_code().map(|code| code.to_string()),

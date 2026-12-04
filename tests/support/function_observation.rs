@@ -6,7 +6,7 @@ mod family_function_selection {
 
 use family_function_selection::declared;
 
-use qsl_replay::{
+use fsl_replay::{
     acquire_checked_closure, ApplicationEnvironment, CompileUnit, DependencyInput, LibraryName,
     ReplayLimits, SourceIdentity, StageLimits,
 };

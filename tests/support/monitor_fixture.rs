@@ -12,11 +12,11 @@ use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
 use filament_exact::{Cancel, Integer, Rational};
-use qsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
-use qsl_foundation::SourceIdentity;
-use qsl_package::Emission;
-use qsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use qsl_semantics::{library::LibraryName, model::intake::package_input};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
+use fsl_foundation::SourceIdentity;
+use fsl_package::Emission;
+use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
+use fsl_semantics::{library::LibraryName, model::intake::package_input};
 
 /// A second authored claim with the legacy identical clause body.
 pub const SAME_CLAUSE_TWIN: &str = r#"temporal TwinMonitor using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {
@@ -44,7 +44,7 @@ pub struct Fixture {
 
 impl Fixture {
     /// Borrow the original producer subject from its retained plan.
-    pub fn subject(&self) -> &qsl_replay::MonitorSubject {
+    pub fn subject(&self) -> &fsl_replay::MonitorSubject {
         self.root.plan().subject()
     }
 
@@ -102,7 +102,7 @@ pub fn try_fixture_for(
     extra_units: &str,
     time_unit: &str,
     target: &MonitorTarget,
-) -> Result<Fixture, qsl_analyze::monitor_root::PlanRootRefusal> {
+) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--locked", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -118,7 +118,7 @@ pub fn try_fixture_for(
         .as_array()
         .unwrap()
         .iter()
-        .find(|package| package["name"] == "qsl-replay")
+        .find(|package| package["name"] == "fsl-replay")
         .unwrap()["manifest_path"]
         .as_str()
         .unwrap();

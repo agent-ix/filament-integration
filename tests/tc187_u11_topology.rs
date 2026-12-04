@@ -3,28 +3,28 @@
 
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyFault, TopologyRetained};
-use qsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyFault, TopologyRetained};
+use fsl_semantics::model::intake::SelectedModels;
 
 fn assemble(
     declarations: &str,
 ) -> (
     String,
-    Result<PackageDeclarations, qsl_semantics::check::AssemblyRefusal>,
+    Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal>,
 ) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-topology"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-topology"),
         "tc187-u11.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
     let assembled = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-topology".to_owned(),

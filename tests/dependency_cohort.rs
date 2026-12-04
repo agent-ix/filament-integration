@@ -44,8 +44,8 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
         ("filament-contract-codegen", "filament-contract-codegen"),
         ("filament-contract-runtime", "filament-contract-runtime"),
         ("filament-spec-language", "filament-spec-language"),
-        ("qsl-foundation", "filament-spec-language"),
-        ("qsl-replay", "filament-spec-language"),
+        ("fsl-foundation", "filament-spec-language"),
+        ("fsl-replay", "filament-spec-language"),
         (
             "filament-verification-contracts",
             "filament-verification-contracts",
@@ -68,7 +68,7 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
         ),
         (
             "filament-spec-language",
-            &["filament-spec-language", "qsl-foundation", "qsl-replay"][..],
+            &["filament-spec-language", "fsl-foundation", "fsl-replay"][..],
         ),
         (
             "filament-contract-ir",

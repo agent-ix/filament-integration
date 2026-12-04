@@ -5,11 +5,11 @@
 //! strings and every integer is a decimal string, so no JSON number appears.
 
 use filament_contract_ir::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
-use qsl_eval::temporal::{
+use fsl_eval::temporal::{
     evidence::{EvidenceRef, ExecutionDisposition},
     ProgressClosure, ProgressCompleteness,
 };
-use qsl_package::checked_views::Closure;
+use fsl_package::checked_views::Closure;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 

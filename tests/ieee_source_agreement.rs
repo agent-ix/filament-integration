@@ -13,12 +13,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
 use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::check::{CheckCause, PackageDeclarations};
-use qsl_semantics::model::intake::SelectedModels;
-use qsl_semantics::model::object_environment::ObjectEnvironment;
-use qsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use std::num::NonZeroU64;
 
 const LIMITS: ScalarLimits = ScalarLimits {
@@ -155,15 +155,15 @@ fn observed_binary(
          {float_type} pure {{ a {} b }}\n",
         operation.symbol()
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -228,15 +228,15 @@ fn observed_sqrt(
          function root using v(a: {float_type}): {float_type} pure \
          {{ filament::value::ieee::sqrt(a) }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-root.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE square-root source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE square-root source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE square-root source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -309,15 +309,15 @@ fn checked_float_source(function: &str) -> CheckedPackage {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-callable.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -341,7 +341,7 @@ fn assert_ieee_carrier(function: &str, identity: &str, expected_count: usize) {
     let package = checked_float_source(function);
     let emission = emit_checked(
         &package,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("admitted IEEE source emits a checked package");
     let wire: serde_json::Value =
@@ -1178,15 +1178,15 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
          profile v = \"filament.value.complete/v1\";\n\
          function equal using v(a: Float32[nearest-even], b: Float32[nearest-even]): \
          Boolean pure { a = b }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-equal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the IEEE comparison source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the IEEE comparison source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE comparison source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1452,15 +1452,15 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
          profile v = \"filament.value.complete/v1\";\n\
          function mixed using v(a: Float32[nearest-even], b: Float64[nearest-even]): \
          Boolean pure { a = b }\n";
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-mixed.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1500,11 +1500,11 @@ fn assert_f20_source_admission_refusal(function: &str) {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-f20.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the F20 admission source");
     assert!(
@@ -1512,7 +1512,7 @@ fn assert_f20_source_admission_refusal(function: &str) {
         "{source:?}: {:?}",
         parsed.diagnostics()
     );
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),

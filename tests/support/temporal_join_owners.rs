@@ -12,9 +12,9 @@ use filament_mltl::{
     contract_ir::{self, MappingSelection, ValidatedMappedResult},
     report::{self, ResultRelationInput, ValidatedTemporalResult},
 };
-use qsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
-use qsl_package::BarePackage;
-use qsl_package::NativeJoinBudget;
+use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
+use fsl_package::BarePackage;
+use fsl_package::NativeJoinBudget;
 use tl_mltl::wire::OwnerLimits;
 
 /// Lowercase hexadecimal spelling of owner bytes, as the records write them.

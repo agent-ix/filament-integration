@@ -100,12 +100,12 @@ use filament_contract_runtime::monitor::{
 use filament_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
 use filament_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
 use ix_trace_rs::trace;
-use qsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
-use qsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
-use qsl_foundation::SourceIdentity;
-use qsl_replay::MonitorTarget;
-use qsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
-use qsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
+use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::MonitorTarget;
+use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
+use fsv_failing_allocator::{arm, disarm, FailingAllocator};
 
 // SAFETY: The shared allocator delegates successful requests to System and denies only one
 // request on the armed test thread. All producer preparation and assertion formatting happens
@@ -768,7 +768,7 @@ fn runtime_rows(results: &[Settled]) -> Vec<Row> {
     rows
 }
 
-fn reference_rows(results: Vec<qsl_eval::temporal::TickResult>) -> Vec<Row> {
+fn reference_rows(results: Vec<fsl_eval::temporal::TickResult>) -> Vec<Row> {
     let mut rows: Vec<Row> = results
         .into_iter()
         .map(|result| {
@@ -1038,8 +1038,8 @@ fn step_3_backward_reading_fails_with_the_gap_and_no_temporal_verdict() {
 #[trace("TC-200", "FR-276-AC-3")]
 #[test]
 fn step_3_gap_equal_to_the_counter_modulus_is_refused_before_runtime_construction() {
-    use qsl_analyze::monitor_root::PlanRootRefusal;
-    use qsl_replay::MonitorPlanRefusal;
+    use fsl_analyze::monitor_root::PlanRootRefusal;
+    use fsl_replay::MonitorPlanRefusal;
     let refusal = monitor_fixture::try_fixture_for(
         "C",
         "counter",

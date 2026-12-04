@@ -25,7 +25,7 @@ use filament_exact::{
     admit_text, LimitKind, Meter, Outcome, Text, TextPayload, TextProfile, TextType, Value,
 };
 use ix_trace_rs::trace;
-use qsl_package::{emit_checked, EmitLimits};
+use fsl_package::{emit_checked, EmitLimits};
 
 struct Row {
     name: &'static str,
@@ -157,7 +157,7 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
     let producer = family_checked_source::checked(&source);
     let emission = emit_checked(
         &producer,
-        EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original checked source emits");
     assert!(emission.omitted().is_empty());
@@ -241,7 +241,7 @@ fn observe() {
             let right = text(right_input, case.profile);
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
-                let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+                let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
                     function.body,
                     function.slots,

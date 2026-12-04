@@ -12,7 +12,7 @@ use filament_driver::monitor::{
 };
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
-use qsl_semantics::library::LibraryName;
+use fsl_semantics::library::LibraryName;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
@@ -134,8 +134,8 @@ fn another_subject_mapping_in_the_same_emission_cannot_replace_the_selected_clau
 #[test]
 fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
     use filament_exact::{Origin, Role};
-    use qsl_foundation::source::provenance::OccurrenceKey;
-    use qsl_replay::MonitorSubject;
+    use fsl_foundation::source::provenance::OccurrenceKey;
+    use fsl_replay::MonitorSubject;
     for case in 0..5 {
         with_request(&FIRST, |request| {
             let original = FIRST.subject();
@@ -428,8 +428,8 @@ fn final_subject_cancellation_work_and_clock_continuation_preserve_the_original_
 #[test]
 fn producer_material_is_charged_before_early_identity_mismatches() {
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
-    use qsl_foundation::source::provenance::OccurrenceKey;
-    use qsl_replay::MonitorSubject;
+    use fsl_foundation::source::provenance::OccurrenceKey;
+    use fsl_replay::MonitorSubject;
     for case in 0..4 {
         with_request(&FIRST, |mut request| {
             let original = FIRST.subject();

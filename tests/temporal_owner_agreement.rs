@@ -15,8 +15,8 @@ use filament_mltl::{contract_ir::MappedOutcome, report::TemporalTruth};
 use ix_trace_rs::trace;
 use owners::{evaluate_mapped, evaluate_native, native_budget};
 use projection_support::with_case;
-use qsl_eval::temporal::evidence::Truth;
-use qsl_eval::temporal::{evidence::native_atom_operands, Valuation};
+use fsl_eval::temporal::evidence::Truth;
+use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
 use tl_syntax::PropositionId;
 
 #[trace("TC-115", "FR-350-AC-1")]

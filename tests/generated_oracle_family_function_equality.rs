@@ -449,9 +449,9 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         ));
     }
     let producer = family_checked_source::checked(&source);
-    let emission = qsl_package::emit_checked(
+    let emission = fsl_package::emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("actual equality source emits");
     assert!(emission.omitted().is_empty());
@@ -666,7 +666,7 @@ fn observe() {
             .expect("original checked body");
         for work in [1024, 0, 1] {
             let mut meter = Meter::new(limits(work));
-            let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+            let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &authority,
                 function.body,
                 function.slots,

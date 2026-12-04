@@ -35,8 +35,8 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
 use ix_trace_rs::trace;
-use qsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
-use qsl_replay::{
+use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+use fsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
 };
@@ -146,7 +146,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
 }
 
 /// Evaluate a closed original constructor through the checked package.
-fn construct(checked: &qsl_package::CheckedPackage, name: &str) -> Value {
+fn construct(checked: &fsl_package::CheckedPackage, name: &str) -> Value {
     let function = checked
         .graph()
         .function_by_identity(
@@ -157,7 +157,7 @@ fn construct(checked: &qsl_package::CheckedPackage, name: &str) -> Value {
         )
         .expect("original constructor body");
     let mut meter = Meter::new(limits(1024));
-    let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         checked,
         function.body,
         function.slots,
@@ -290,18 +290,18 @@ fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
 #[test]
 fn observe() {{
 let source={SOURCE:?};
-let acquired=qsl_replay::acquire_checked_closure(qsl_replay::CompileUnit {{source:qsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&qsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
 let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
 let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
 let handle=acquired.handle();
-let owner=qsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
+let owner=fsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
 let construct=|name:&str| -> Value {{
     let declarations=package.resolved_graph().nodes.iter().filter(|node|node.declaration.as_ref().is_some_and(|decl|decl.qualified_name.iter().map(AsRef::as_ref).eq([name]))).collect::<Vec<_>>();
     let [declaration]=declarations.as_slice() else {{panic!("original constructor declaration");}};
     let key=acquired.context().wire_graph().key(&declaration.node_id).expect("constructor key");
     let selected=handle.lookup_callable(&owner,&key).expect("constructor selection");
-    let environment=qsl_replay::ApplicationEnvironment::new(filament_semantic_value::object_closure::ObjectClosure::default());
+    let environment=fsl_replay::ApplicationEnvironment::new(filament_semantic_value::object_closure::ObjectClosure::default());
     let mut registry=handle.registry();
     let mut meter=Meter::new({ample:?});
     let evaluation=registry.begin_call(&selected,Vec::new(),&environment,&mut meter).expect("constructor admission").run().expect("constructor evaluation");
@@ -355,7 +355,7 @@ println!("IT019_OBSERVATION input {{:?}} {{:?}}",left,right);
                     .expect("original comparison body");
                 let mut meter = Meter::new(limits(work));
                 meter.enable_charge_capture(64, 256);
-                let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+                let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &checked,
                     function.body,
                     function.slots,
@@ -386,7 +386,7 @@ println!("IT019_OBSERVATION input {{:?}} {{:?}}",left,right);
                     let observation = checked.call_observing_applications(
                         &QualifiedName::unqualified(name).expect("declared name"),
                         vec![left.clone(), right.clone()],
-                        &qsl_semantics::model::object_environment::ObjectEnvironment::new(
+                        &fsl_semantics::model::object_environment::ObjectEnvironment::new(
                             ObjectClosure::default(),
                         ),
                         &mut call_meter,
@@ -561,22 +561,22 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
     assert_eq!(sibling, original);
 }
 
-fn family_checked(source: &str) -> qsl_package::CheckedPackage {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
+fn family_checked(source: &str) -> fsl_package::CheckedPackage {
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
         "fr018-ledger.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("original source forms");
-    qsl_package::CheckedPackage::link(
-        qsl_semantics::check::PackageDeclarations::assemble(
+    let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
+    fsl_package::CheckedPackage::link(
+        fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "fr018-ledger".to_owned(),
             unit,
-            qsl_semantics::model::intake::SelectedModels::default(),
+            fsl_semantics::model::intake::SelectedModels::default(),
             Vec::new(),
         )
         .expect("original source assembles")

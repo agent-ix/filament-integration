@@ -12,9 +12,9 @@ use filament_exact::{Meter, NodeKey, ScalarLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::unit::UnitGraph;
 use filament_specification::{vectors_of, TestCase};
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::PackageDeclarations;
-use qsl_semantics::model::intake::SelectedModels;
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::model::intake::SelectedModels;
 
 const UNITS: &str = "dimension Distance; unit m : Distance = rational(1, 1); unit cm : Distance = rational(1, 100) * m; dimension Duration; unit s : Duration = rational(1, 1);";
 
@@ -40,7 +40,7 @@ pub struct Original {
         dead_code,
         reason = "only binder-boundary tests inspect original forms"
     )]
-    pub expressions: BTreeMap<String, qsl_forms::Expression>,
+    pub expressions: BTreeMap<String, fsl_forms::Expression>,
     /// Original checked package; never reconstructed from a test body.
     pub package: CheckedPackage,
     /// Unit graph admitted from the original source declarations.
@@ -57,20 +57,20 @@ pub fn original(functions: &str) -> Original {
 /// Check original functions with additional original unit declarations.
 pub fn original_with(extra: &str, functions: &str) -> Original {
     let source = source_text(extra, functions);
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("original quantity source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let forms = qsl_forms::build_unit(&parsed).expect("original quantity source forms");
+    let forms = fsl_forms::build_unit(&parsed).expect("original quantity source forms");
     let expressions = forms
         .forms()
         .iter()
         .filter_map(|form| match form.form() {
-            qsl_forms::DeclarationForm::Function(function) => {
+            fsl_forms::DeclarationForm::Function(function) => {
                 Some((function.name.clone(), function.body.clone()))
             }
             _ => None,
@@ -167,7 +167,7 @@ pub fn evaluate_denied(
         function.body
     };
     let mut meter = denied_meter(limits, denial);
-    let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         &original.package,
         node,
         function.slots,
@@ -224,9 +224,9 @@ fn generation_core(
     denial: Option<filament_exact::InjectedDenial>,
 ) -> usize {
     use filament_contract_codegen::{ClaimDisposition, ExactScalarRefusal, OperationProvenance};
-    let emission = qsl_package::emit_checked(
+    let emission = fsl_package::emit_checked(
         &original.package,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original quantity source emits");
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
@@ -393,7 +393,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         driver.push_str("{\n");
         for (index, operand) in operands.into_iter().enumerate() {
             let mut input_meter = Meter::new(operand_limits());
-            let input = qsl_eval::value::evaluate_closed_with_frame(
+            let input = fsl_eval::value::evaluate_closed_with_frame(
                 &authority.package,
                 operand,
                 function.slots,
@@ -427,7 +427,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                     operand,
                     &|node| {
                         let mut leaf_meter = Meter::new(operand_limits());
-                        let leaf = qsl_eval::value::evaluate_closed_with_frame(
+                        let leaf = fsl_eval::value::evaluate_closed_with_frame(
                             &authority.package,
                             node,
                             function.slots,
@@ -762,8 +762,8 @@ fn computed_operations(package: &CheckedPackageV2, root: &CheckedNodeId) -> Vec<
 fn prepare_operand(
     package: &CheckedPackageV2,
     ir: &CheckedNodeId,
-    node: qsl_semantics::check::CheckedNode<'_>,
-    leaf: &dyn Fn(qsl_semantics::check::CheckedNode<'_>) -> filament_exact::Value,
+    node: fsl_semantics::check::CheckedNode<'_>,
+    leaf: &dyn Fn(fsl_semantics::check::CheckedNode<'_>) -> filament_exact::Value,
     symbol: &dyn Fn(&CheckedNodeId) -> String,
     out: &mut String,
     count: &mut usize,

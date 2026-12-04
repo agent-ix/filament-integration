@@ -13,9 +13,9 @@ use filament_exact::{
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use qsl_package::CheckedPackage;
-use qsl_semantics::{
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::CheckedPackage;
+use fsl_semantics::{
     check::{CheckCause, CheckRefusal, PackageDeclarations},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
@@ -101,15 +101,15 @@ fn qsl_binary(
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {left_type}, b: {right_type}): {result_type} pure {{ a {operator} b }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal"),
         "decimal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses the decimal function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the decimal function");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the decimal function");
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -152,15 +152,15 @@ fn qsl_convert(
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {input_type}): {result_type} pure {{ convert<{result_type}>(a) }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-convert"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-convert"),
         "decimal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses decimal conversion");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds decimal conversion");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds decimal conversion");
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -211,15 +211,15 @@ fn qsl_decimal_literal_with_denial(
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(): {result_type} pure {{ {body} }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-literals"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-literals"),
         "decimal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses Decimal literal source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds Decimal literal source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds Decimal literal source");
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -764,11 +764,11 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
          type T = Decimal[{lo},{hi};{first},{last};exact];\n\
          function f using v(a: T): T pure {{ a }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-d10"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d10"),
         "decimal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses D10 type declaration");
     assert!(
@@ -776,7 +776,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         "D10 syntax: {:?}",
         parsed.diagnostics()
     );
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds D10 type declaration");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds D10 type declaration");
     let declarations = match PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -790,7 +790,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
                 refusal
                     .errors
                     .iter()
-                    .all(|error| error.cause.code() == qsl_foundation::diagnostic::Code::IllTyped),
+                    .all(|error| error.cause.code() == fsl_foundation::diagnostic::Code::IllTyped),
                 "D10 S3 must refuse as ill_typed: {refusal:?}"
             );
             return false;
@@ -804,7 +804,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
                 refusals
                     .iter()
                     .all(|refusal| refusal.cause.code()
-                        == qsl_foundation::diagnostic::Code::IllTyped),
+                        == fsl_foundation::diagnostic::Code::IllTyped),
                 "D10 must refuse as ill_typed: {refusals:?}"
             );
             false
@@ -822,15 +822,15 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLim
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: {type_spelling}): {type_spelling} pure {{ a }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-membership"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-membership"),
         "decimal.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses membership function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds membership function");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds membership function");
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1427,11 +1427,11 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
          type R = Decimal[0,1000;1,1;exact];\n\
          function f using v(p: P, r: R): {result} pure {{ {body} }}\n"
     );
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", "ir669-d25"),
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d25"),
         "decimal.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 parses D25 source");
     assert!(
@@ -1439,7 +1439,7 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
         "D25 syntax: {:?}",
         parsed.diagnostics()
     );
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds D25 source");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds D25 source");
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -1696,11 +1696,11 @@ fn d29() {
         cases.into_iter().enumerate()
     {
         let source = format!("{HEADER}{body}");
-        let parsed = qsl_cst::parse(
-            qsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
+        let parsed = fsl_cst::parse(
+            fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             source.as_bytes(),
-            qsl_cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("S1 reads the original D29 source");
         assert!(
@@ -1709,17 +1709,17 @@ fn d29() {
         );
         assert!(!parsed.diagnostics().is_empty());
         for diagnostic in parsed.diagnostics() {
-            assert_eq!(diagnostic.phase, qsl_foundation::Phase::Parse);
-            assert_eq!(diagnostic.code, qsl_foundation::Code::InvalidSyntax);
+            assert_eq!(diagnostic.phase, fsl_foundation::Phase::Parse);
+            assert_eq!(diagnostic.code, fsl_foundation::Code::InvalidSyntax);
         }
         // Refused syntax never enters forms, type checking or evaluation.
         assert_eq!(source.matches(missing_mode).count(), 1);
         let exact_source = source.replace(missing_mode, explicit_mode);
-        let exact_parsed = qsl_cst::parse(
-            qsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
+        let exact_parsed = fsl_cst::parse(
+            fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             exact_source.as_bytes(),
-            qsl_cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("S1 reads the explicit exact counterpart");
         assert!(
@@ -1728,7 +1728,7 @@ fn d29() {
             exact_parsed.diagnostics()
         );
         let unit =
-            qsl_forms::build_unit(&exact_parsed).expect("S2 builds the explicit exact source");
+            fsl_forms::build_unit(&exact_parsed).expect("S2 builds the explicit exact source");
         let graph = PackageDeclarations::assemble(
             exact_parsed.source().reference().clone(),
             "ir-1344".to_owned(),

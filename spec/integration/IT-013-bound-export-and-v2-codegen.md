@@ -30,7 +30,7 @@ FSL-emitted V2 bytes → contract IR admission → codegen derivation.
 
 The original partition fixture injects the binding-export result because its
 FSL-compiled unit has no abstraction relation. The additional natural-path
-fixture observes the production `QslCg` decision and checks that export is
+fixture observes the production `FslCg` decision and checks that export is
 skipped. The additional model fixture forces the driver's relation seam and
 delegates to FSL's real `export_bindings`: FSL returns an `Unbound` refusal
 for a model-field expression and `Ok` for its scalar siblings. FSL's compiler
@@ -57,7 +57,7 @@ addition and Boolean negation operations.
    IT-013-SC-03: codegen generates the IR-confirmed Boolean negation claim
    with a nonempty source map. This control makes no Boolean proof claim.
 4. Drive an unbound FSL-compiled integer addition through the production
-   `QslCg` path with a Kani generation context.
+   `FslCg` path with a Kani generation context.
    IT-013-SC-04: codegen returns one supported Kani record with a retained
    scalar harness, and FSL's checked-package call of `step(4)` completes with
    the integer 5.
@@ -69,7 +69,7 @@ addition and Boolean negation operations.
    `Subtract`, keeping the checked FSL source and generated identity.
    IT-013-SC-06: real Kani returns `Falsified` with a counterexample on the
    generated soundness assertion, rather than a compilation refusal.
-7. Drive three scalar requirement items through the natural `QslCg` relation
+7. Drive three scalar requirement items through the natural `FslCg` relation
    decision while observing export calls.
    IT-013-SC-07: a package without an abstraction relation skips
    `export_bindings`; every item reaches codegen and no item is refused.

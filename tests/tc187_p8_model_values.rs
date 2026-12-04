@@ -19,8 +19,8 @@ use filament_semantic_value::{
         QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
     },
 };
-use qsl_package::CheckedPackage;
-use qsl_semantics::check::{
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     PackageDeclarations,
 };
@@ -243,9 +243,9 @@ fn selected(
     package: &CheckedPackage,
     whole: bool,
 ) -> (
-    qsl_semantics::check::CheckedNode<'_>,
+    fsl_semantics::check::CheckedNode<'_>,
     usize,
-    &qsl_semantics::check::FormedUnits,
+    &fsl_semantics::check::FormedUnits,
 ) {
     let function = package.graph().function_state(0).expect("original observe");
     assert_eq!(function.name, "observe");
@@ -263,7 +263,7 @@ fn selected(
 fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, native_meter: &Meter) {
     let (node, slots, formed_units) = selected(package, whole);
     let mut meter = Meter::new(limits());
-    let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+    let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
         node,
         slots,
@@ -491,12 +491,12 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     agree(&package, true, &Outcome::Completed(result), &meter);
 }
 
-fn span(source: &str, text: &str) -> qsl_foundation::Span {
+fn span(source: &str, text: &str) -> fsl_foundation::Span {
     let starts: Vec<_> = source.match_indices(text).map(|(index, _)| index).collect();
     let [start] = starts.as_slice() else {
         panic!("one original {text}: {starts:?}");
     };
-    qsl_foundation::Span {
+    fsl_foundation::Span {
         start: *start,
         end: start + text.len(),
     }
@@ -534,7 +534,7 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             Some(ratio.clone()),
             "original class root ratio {names:?}"
         );
-        let id = serde_json::to_value(qsl_semantics::check::wire_id::structural_id(&row.key))
+        let id = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&row.key))
             .expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");

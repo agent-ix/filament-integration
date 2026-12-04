@@ -18,9 +18,9 @@ use filament_contract_ir::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
@@ -34,7 +34,7 @@ const AUTHORED_VERSION: &str = "1.0.0";
 
 /// The domain package identity and every ordinary object it declares. FSL FR-094
 /// "Model declaration nodes" roots every object of the selected document, including
-/// the unit's unused `Rock` (FSL `qsl-package` emit tests, `model_key("Rock")`).
+/// the unit's unused `Rock` (FSL `fsl-package` emit tests, `model_key("Rock")`).
 const IDENTITY: &str = "acme/orders";
 const DECLARATIONS: [&str; 3] = ["Gadget", "Rock", "Widget"];
 
@@ -67,16 +67,16 @@ fn unit_selecting() -> String {
 /// FSL's emitted package for `unit`: parse, form, model intake, assemble,
 /// check, link and emit, through the crates' public APIs.
 fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "test:model-owner"),
         "program.native",
         unit.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
-    let unit = qsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = admit_unit(
         &unit.selections().models,
         &package_input([document]).expect("domain package has its declared identity"),
@@ -90,7 +90,7 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
             .expect("the package checks");
     let emission = emit_checked(
         &CheckedPackage::link(graph),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("the package emits");
     assert_eq!(emission.omitted(), []);

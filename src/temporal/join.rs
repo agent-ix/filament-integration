@@ -9,8 +9,8 @@ use filament_mltl::{
     report::{AssessmentExecution, ResultRelationKind, SettlementBasis, TemporalTruth},
 };
 use filament_observation::authority::{availability, completeness, OpenClosed};
-use qsl_eval::temporal::evidence::PackageMismatch;
-use qsl_eval::temporal::{
+use fsl_eval::temporal::evidence::PackageMismatch;
+use fsl_eval::temporal::{
     evidence::{
         matches_result_identity, ActivationState, EvaluatedEvidence, EvidencePackage,
         EvidenceResult, ExecutionDisposition, NonValueKind as NativeNonValueKind, Relation,
@@ -18,8 +18,8 @@ use qsl_eval::temporal::{
     },
     ProgressClosure,
 };
-use qsl_package::BarePackage;
-use qsl_package::NativeJoinBudget;
+use fsl_package::BarePackage;
+use fsl_package::NativeJoinBudget;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -799,7 +799,7 @@ fn build<'a>(
         let source = projection.source();
         let selected = &result.subject;
         let subject_matches = selected.package_identity == projection.package().name()
-            && selected.package_version == qsl_package::CHECKED_PACKAGE_V2
+            && selected.package_version == fsl_package::CHECKED_PACKAGE_V2
             && selected.clause == input.occurrence.node
             && selected.occurrence.role == input.occurrence.role
             && selected.occurrence.ordinal == input.occurrence.ordinal

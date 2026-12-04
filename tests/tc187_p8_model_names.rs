@@ -8,9 +8,9 @@ use filament_contract_ir::{
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_foundation::SourceIdentity;
-use qsl_package::{emit_checked, CheckedPackage};
-use qsl_semantics::{
+use fsl_foundation::SourceIdentity;
+use fsl_package::{emit_checked, CheckedPackage};
+use fsl_semantics::{
     check::{wire_id::structural_id, AssemblyCause, AssemblyRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
@@ -145,15 +145,15 @@ fn assemble(
     documents: &[Vec<u8>],
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = source(body);
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = qsl_forms::build_unit(&parsed).expect("source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
     let input =
         package_input(documents.iter().map(Vec::as_slice)).expect("domain document identities");
     let models = admit_unit(
@@ -185,7 +185,7 @@ fn emitted(
         .expect("namespace checking");
     let emission = emit_checked(
         &CheckedPackage::link(graph),
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("native checked emission");
     assert!(emission.omitted().is_empty());
@@ -370,23 +370,23 @@ fn unitless_imported_length_retains_original_first_refusal() {
         "missing_declaration/missing-name"
     );
     assert_eq!(&source[error.span.start..error.span.end], M);
-    let compiled = qsl_replay::compile_package(
-        qsl_replay::CompileUnit {
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "tc110-model-names"),
             package_name: "agent-ix/tc110-model-names".to_owned(),
             path: "model-names.native",
             bytes: source.as_bytes(),
         },
         docs.iter().map(Vec::as_slice),
-        &qsl_replay::DependencyInput::default(),
-        qsl_replay::StageLimits::default(),
-        qsl_replay::ReplayLimits::default(),
+        &fsl_replay::DependencyInput::default(),
+        fsl_replay::StageLimits::default(),
+        fsl_replay::ReplayLimits::default(),
     )
     .expect_err("public compiler also refuses unitless Length");
-    let qsl_replay::ReplayRefusal::Recompile(native) = compiled else {
+    let fsl_replay::ReplayRefusal::Recompile(native) = compiled else {
         panic!("native compile refusal: {compiled:?}")
     };
-    let qsl_replay::CompileRefusal::Assembly {
+    let fsl_replay::CompileRefusal::Assembly {
         refusal: native_refusal,
         region,
     } = *native
@@ -495,14 +495,14 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
         .push(duplicate);
     let bytes = serde_json::to_vec(&native).expect("duplicate input JSON");
     let text = source(&format!("{M} {LOCAL}"));
-    let parsed = qsl_cst::parse(
+    let parsed = fsl_cst::parse(
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         text.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parse");
-    let unit = qsl_forms::build_unit(&parsed).expect("source forms");
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
     let input = package_input([bytes.as_slice()]).expect("package input");
     let refused = admit_unit(
         &unit.selections().models,
@@ -533,7 +533,7 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
     );
     assert_eq!(
         first.code,
-        qsl_foundation::diagnostic::Code::InvalidModelBinding
+        fsl_foundation::diagnostic::Code::InvalidModelBinding
     );
     assert_eq!(first.detail, "agent-ix-semantic-ir refused this document at $.dimensions[1].identity (/ir/dimensions/1/identity) on ix://acme/rpc/dimension/Time (agent-ix.semantic-ir.DUPLICATE_IDENTITY): the identity ix://acme/rpc/dimension/Time is already declared");
     assert_eq!(

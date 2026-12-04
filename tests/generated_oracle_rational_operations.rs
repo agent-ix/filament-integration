@@ -23,7 +23,7 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{Integer, LimitKind, Meter, Outcome, Rational, Value};
 use ix_trace_rs::trace;
-use qsl_package::emit_checked;
+use fsl_package::emit_checked;
 
 #[derive(Clone, Copy)]
 enum Expected {
@@ -196,7 +196,7 @@ fn original_rational_arithmetic_agrees_with_generated_native_observations() {
     let producer = family_checked_source::checked(&source);
     let emission = emit_checked(
         &producer,
-        qsl_package::EmitLimits::new(qsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
     )
     .expect("original Rational source emits");
     assert!(emission.omitted().is_empty());
@@ -270,7 +270,7 @@ fn observe() {
         for case in row.cases {
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
-                let evaluation = qsl_eval::value::evaluate_closed_with_frame(
+                let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
                     function.body,
                     function.slots,

@@ -18,7 +18,7 @@ use filament_contract_ir::{
     ContractPackageWireV1,
 };
 use ix_trace_rs::trace;
-use qsl_replay::{
+use fsl_replay::{
     acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
     StageLimits,
 };

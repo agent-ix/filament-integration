@@ -4,12 +4,12 @@
 use filament_exact::{Cancel, Integer, Rational};
 use filament_specification::{vectors_of, TestCase};
 use ix_trace_rs::trace;
-use qsl_foundation::source::provenance::RawSourceRef;
-use qsl_semantics::check::{
+use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_semantics::check::{
     AssemblyCause, AssemblyLimits, AssemblyRefusal, PackageDeclarations, TopologyFault,
     TopologyRetained,
 };
-use qsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::model::intake::SelectedModels;
 
 const U11Q_INPUTS: &str = "Document 1 declares `dimension T;` and `unit z : T = 0;`; document 2 declares `dimension L;` and `unit u_self : L = 1 * u_self;`; the request lists document 1 before document 2; then the request lists document 2 before document 1";
 const U11Q_EXPECTED: &str = "the first run: `invalid_package`/`invalid-value` at `z` (`T` is processed first); the second run: `invalid_package`/`definition-cycle` retaining `u_self -> u_self` (`L` is processed first) (FR-142-AC-17)";
@@ -37,18 +37,18 @@ fn source(declarations: &str) -> String {
     )
 }
 
-fn parsed_unit(identity: &str, source: &str) -> (RawSourceRef, qsl_forms::ParsedUnit) {
-    let parsed = qsl_cst::parse(
-        qsl_foundation::SourceIdentity::new("agent-ix", identity),
+fn parsed_unit(identity: &str, source: &str) -> (RawSourceRef, fsl_forms::ParsedUnit) {
+    let parsed = fsl_cst::parse(
+        fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "tc187-u11.native",
         source.as_bytes(),
-        qsl_cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     (
         parsed.source().reference().clone(),
-        qsl_forms::build_unit(&parsed).expect("U11 source forms"),
+        fsl_forms::build_unit(&parsed).expect("U11 source forms"),
     )
 }
 
