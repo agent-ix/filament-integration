@@ -20,6 +20,11 @@ path = "src/lib.rs"
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
 filament-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "6f636b267b6795ca5fa0a035f68b0cd95d30e029", features = ["serde_json"] }
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main" }
+filament-driver = { git = "https://github.com/agent-ix/filament-driver", branch = "main" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "main", features = ["test-support"] }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
+# Native I11 integration is implemented by the official FSL qualification owner.
+xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
 fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
@@ -49,9 +54,6 @@ filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "m
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
 filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", branch = "main", features = ["exact"] }
 filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "main" }
-filament-driver = { git = "https://github.com/agent-ix/filament-driver", branch = "main" }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "main", features = ["test-support"] }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"

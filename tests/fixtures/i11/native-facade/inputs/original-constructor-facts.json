@@ -1,0 +1,49 @@
+{
+  "package": {
+    "format": "native-linked-package/1",
+    "identity": "package:refund",
+    "revision": "1",
+    "digest_bytes": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  },
+  "order": {"kind": "ix://agent-ix/commerce/type/Order", "identity": "order:O1"},
+  "shipment": {"kind": "ix://agent-ix/commerce/type/Shipment", "identity": "shipment:S1"},
+  "relationship": {
+    "identity": "relationship:O1-S1",
+    "declaration": "ix://agent-ix/commerce/relationship/Order-shipment"
+  },
+  "record": {
+    "identity": "unsealed-record",
+    "binding_identity": "binding:refund",
+    "source_identity": "source:payments",
+    "schema_identity": "schema:refund/v1",
+    "signal_identity": "signal:refund",
+    "trigger_identity": "trigger:refund-request",
+    "unit": "USD",
+    "value_type": "decimal",
+    "canonical_value": "12.00",
+    "visibility": "external",
+    "anchor_nanos": 10,
+    "event_time_nanos": 10,
+    "ingestion_time_nanos": 11,
+    "clock_identity": "clock:event-time",
+    "clock_revision": "1",
+    "clock_uncertainty_nanos": 2
+  },
+  "scope": {
+    "population_identity": "unsealed-population",
+    "membership_rule_identity": "unsealed-membership",
+    "membership_digest_bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "member_identity": "member:O1",
+    "observation_source": "source:payments",
+    "completeness_dependency": "completeness:O1",
+    "progress_dependency": "progress:O1",
+    "clock_identity": "clock:event-time",
+    "clock_revision": "1",
+    "closure_identity": "closure-definition:windows",
+    "closure_digest_bytes": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+    "window_identity": "window:O1",
+    "range_start_nanos": 0,
+    "range_end_nanos": 30,
+    "membership_complete": true
+  }
+}

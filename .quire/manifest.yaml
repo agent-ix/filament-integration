@@ -1,0 +1,21 @@
+name: filament-integration-traces
+version: 0.1.0
+description: Native integration source claims and their owning repositories
+artifact_types: []
+traceability:
+  trace_id_qualifiers:
+  - prefix: FSpec-
+    repository: agent-ix/filament-specification
+  - prefix: FSL-
+    repository: agent-ix/filament-spec-language
+  trace_tags:
+    markers:
+    - name: rust-trace-attribute
+      language: rust
+      pattern: '#\[trace\(((?:\s*"[^"]*"\s*,?)+)\)\]'
+      template: '#[trace({ids})]'
+    implements:
+    - name: rust-implements-attribute
+      language: rust
+      pattern: '#\[implements\(((?:\s*"[^"]*"\s*,?)+)\)\]'
+      template: '#[implements({ids})]'
