@@ -614,7 +614,7 @@ fn refund_request(
             members: vec![Member {
                 object_identity: id(&facts.scope.member_identity),
                 record_identity: record_identity.clone(),
-                anchor: Anchor::TimestampNanos(10),
+                anchor: Anchor::TimestampNanos(facts.record.anchor_nanos),
             }],
         },
         records: vec![AdmittedRecord {
@@ -1014,6 +1014,13 @@ mod tests {
             &changed.records[0].value,
             ValueState::Present { canonical_value, .. } if canonical_value == "13.00"
         ));
+
+        let mut changed = facts();
+        changed.record.anchor_nanos = 12;
+        let changed = refund_request(producer, changed, authority::Limits::owner_max())
+            .expect("changed explicit anchor input");
+        assert_eq!(changed.records[0].anchor, Anchor::TimestampNanos(12));
+        assert_eq!(changed.scope.members[0].anchor, Anchor::TimestampNanos(12));
     }
 
     #[test]
