@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Agent-IX
 //! Original descriptor preparation and real native execution through Runtime's port.
 //!
-//! The closed descriptor has `producer` and `steps`. Each step selects exactly
+//! The closed descriptor has `producer`, `original_constructor_facts` and `steps`. Each step selects exactly
 //! one of `authorize_reconcile`, `persist_pending_and_drop`, `reopen_and_reconcile`
 //! and supplies its `inputs`: manifest, decision, authority_grant, idempotency_key,
 //! effect_request, transport_receipt and now_ns file references. Preparation is
@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use xtask::qualification::runtime_i11::NativeI11Caller;
 
-use super::observation::{qualify_refund, RefundEvidence};
+use super::observation::{qualify_refund, OriginalConstructorFacts, RefundEvidence};
 use super::store::read_bounded;
 use super::{
     decode, AuthorizedRequest, I11Attempt, I11Fault, I11HistorySnapshot, I11HistoryStore,
@@ -89,6 +89,7 @@ impl Step {
 struct Descriptor {
     steps: Vec<Step>,
     producer: String,
+    original_constructor_facts: String,
 }
 
 /// Original preparation with its finite input closure and supplied descriptor.
@@ -338,7 +339,10 @@ impl NativeI11Caller for IsolatedI11Facade {
             .steps
             .iter()
             .flat_map(|step| step.inputs().references())
-            .chain([descriptor.producer.as_str()])
+            .chain([
+                descriptor.producer.as_str(),
+                descriptor.original_constructor_facts.as_str(),
+            ])
         {
             validate_reference(path)?;
             if !references.iter().any(|existing| existing == path) {
@@ -382,13 +386,25 @@ impl NativeI11Caller for IsolatedI11Facade {
             &input.descriptor.producer,
             self.limits.effective().max_document_bytes,
         )?;
+        let facts = read_input(
+            &input_root,
+            &input.descriptor.original_constructor_facts,
+            self.limits.effective().max_document_bytes,
+        )?;
+        let original_constructor_facts: OriginalConstructorFacts =
+            decode(&facts, self.limits.effective())?;
         let attempts = input
             .descriptor
             .steps
             .iter()
             .map(|step| self.attempt(step.inputs(), &input_root, cancel))
             .collect::<Result<Vec<_>, _>>()?;
-        let evidence = qualify_refund(&producer, self.observation_limits, self.query_limits)?;
+        let evidence = qualify_refund(
+            &producer,
+            original_constructor_facts,
+            self.observation_limits,
+            self.query_limits,
+        )?;
         // All supplied files and independent business evidence are admitted before
         // creating pending state. The existing Runtime stager owns the closure.
         let mut store = None;

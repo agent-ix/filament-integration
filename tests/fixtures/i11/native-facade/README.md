@@ -19,9 +19,8 @@ independently authored schema references under `reference-schema/`.
 
 Read `field-proof.md` for derivation, source/ABI assumptions and the separate
 outer FR-1046 gate. `source-provenance.json` identifies frozen git objects.
-`checkpoint-summary.json` gives whole-value hashes and byte counts.
 `completeness-assertions.json` records 212 packet-integrity assertions, not
-native execution results. `SHA256SUMS` covers every other packet file.
+native execution results.
 
 The two Python files perform self-contained explicit-data composition and
 integrity arithmetic only. Neither imports nor executes repository code.

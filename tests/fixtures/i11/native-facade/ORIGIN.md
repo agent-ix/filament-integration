@@ -9,8 +9,9 @@ independent identity/cost arithmetic; they are not captured candidate output.
 
 The original packet/archive and its manifest remain unchanged and off-repo. This
 directory is an immutable data/proof subset, not a repackaging of the complete
-archive. The imported `checkpoint-summary.json` is original packet data, kept
-byte-identical; this repository's authored files add no digest or checksum records.
+archive. The imported checkpoint hash summary is omitted because this repository
+does not retain checksum catalogs; independently authored expected values remain
+unchanged.
 The verbatim original README/proof also refer to the complete archive's source
 provenance, identity preimages and data scripts; those remain in that original
 archive rather than becoming executable or redundant runtime fixture inputs here.

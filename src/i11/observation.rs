@@ -12,6 +12,7 @@ use obs::{
     ResourceLimits, ScopeKind, ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind,
     ValueState, Visibility,
 };
+use serde::Deserialize;
 
 /// Native observation failures retain the original owner's typed conditions.
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +32,81 @@ pub enum QObsFault {
     /// The admitted original fixture lacks its required record.
     #[error("QObs original refund record missing")]
     MissingRecord,
+    /// The explicit independently supplied constructor-facts input is malformed.
+    #[error("QObs original constructor facts invalid")]
+    InvalidOriginalFacts,
+}
+
+/// Explicit independently supplied inputs for the original refund constructor.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OriginalConstructorFacts {
+    package: PackageFacts,
+    order: SubjectFacts,
+    shipment: SubjectFacts,
+    relationship: RelationshipFacts,
+    record: RecordFacts,
+    scope: ScopeFacts,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackageFacts {
+    format: String,
+    identity: String,
+    revision: String,
+    digest_bytes: Vec<u8>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubjectFacts {
+    kind: String,
+    identity: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RelationshipFacts {
+    identity: String,
+    declaration: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordFacts {
+    identity: String,
+    binding_identity: String,
+    source_identity: String,
+    schema_identity: String,
+    signal_identity: String,
+    trigger_identity: String,
+    unit: String,
+    value_type: String,
+    canonical_value: String,
+    anchor_nanos: i64,
+    event_time_nanos: i64,
+    ingestion_time_nanos: i64,
+    clock_identity: String,
+    clock_revision: String,
+    clock_uncertainty_nanos: u64,
+    visibility: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopeFacts {
+    population_identity: String,
+    membership_rule_identity: String,
+    membership_digest_bytes: Vec<u8>,
+    member_identity: String,
+    observation_source: String,
+    completeness_dependency: String,
+    progress_dependency: String,
+    clock_identity: String,
+    clock_revision: String,
+    closure_identity: String,
+    closure_digest_bytes: Vec<u8>,
+    window_identity: String,
+    range_start_nanos: i64,
+    range_end_nanos: i64,
+    membership_complete: bool,
 }
 
 impl From<obs::ReferenceRefusal> for QObsFault {
@@ -314,11 +390,12 @@ impl EvidenceProfile {
 #[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 pub fn qualify_query_control(
     producer_bytes: &[u8],
+    facts: OriginalConstructorFacts,
     control: QueryControl,
     limits: authority::Limits,
     query_limits: query::Limits,
 ) -> Result<RefundEvidence, QObsFault> {
-    let mut request = refund_request(producer_bytes, limits)?;
+    let mut request = refund_request(producer_bytes, facts, limits)?;
     let original = request
         .records
         .first()
@@ -409,21 +486,17 @@ pub fn qualify_query_control(
 /// Construct the original independently supplied refund facts through public APIs.
 /// The input is the raw listed producer proposal, never a trusted context export.
 ///
-/// Fixture contract (FSpec-FR-182-AC-5): the packet's declared run inputs are the
-/// producer and the seven attempt files only. The business facts below (source:payments,
-/// refund binding and schema, USD 12.00, event 10 / ingestion 11, the window and its
-/// closure) are the packet's explicit `original-constructor-facts`, and every one of its
-/// five whole expected observations (including the wrong-subject refusal with no
-/// dispatch) carries this same 24-field business value. See
-/// `tests/fixtures/i11/native-facade/field-proof.md`, "Independent original refund
-/// construction". They are therefore fixed here on purpose and pinned by a unit test;
-/// the request amount is not an input to them.
+/// Fixture contract (FSpec-FR-182-AC-5): the packet supplies these original business
+/// facts through its listed `original-constructor-facts.json` input. All five independent
+/// expected observations carry this same 24-field business value. The attempt request
+/// amount is separate and does not alter the supplied observation value.
 #[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 pub fn admit_refund(
     producer_bytes: &[u8],
+    facts: OriginalConstructorFacts,
     limits: authority::Limits,
 ) -> Result<Box<QualifiedObservation>, QObsFault> {
-    let mut request = refund_request(producer_bytes, limits)?;
+    let mut request = refund_request(producer_bytes, facts, limits)?;
     authority::population::assign_request_identities(&mut request, limits)?;
     admit_request(request)
 }
@@ -435,23 +508,34 @@ fn admit_request(request: AdmissionRequest) -> Result<Box<QualifiedObservation>,
     }
 }
 
+#[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 fn refund_request(
     producer_bytes: &[u8],
+    facts: OriginalConstructorFacts,
     limits: authority::Limits,
 ) -> Result<AdmissionRequest, QObsFault> {
+    if facts.record.visibility != "external" || !facts.scope.membership_complete {
+        return Err(QObsFault::InvalidOriginalFacts);
+    }
+    let digest = |bytes: Vec<u8>| -> Result<Digest, QObsFault> {
+        let value: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| QObsFault::InvalidOriginalFacts)?;
+        Ok(Digest::new(value))
+    };
     let producer = StaticProducerBundle::admit_json(producer_bytes)?;
     let order = QualifiedSubject::new(
         &producer,
-        SubjectKind::new("ix://agent-ix/commerce/type/Order")?,
-        SubjectIdentity::new("order:O1")?,
+        SubjectKind::new(&facts.order.kind)?,
+        SubjectIdentity::new(&facts.order.identity)?,
     )?;
     let shipment = QualifiedSubject::new(
         &producer,
-        SubjectKind::new("ix://agent-ix/commerce/type/Shipment")?,
-        SubjectIdentity::new("shipment:S1")?,
+        SubjectKind::new(&facts.shipment.kind)?,
+        SubjectIdentity::new(&facts.shipment.identity)?,
     )?;
-    let relationship_id = RelationshipIdentity::new("relationship:O1-S1")?;
-    let declaration = "ix://agent-ix/commerce/relationship/Order-shipment";
+    let relationship_id = RelationshipIdentity::new(&facts.relationship.identity)?;
+    let declaration = &facts.relationship.declaration;
     let relationship = Relationship::new(
         &producer,
         declaration,
@@ -462,43 +546,43 @@ fn refund_request(
     let extent =
         RelationshipExtent::new(&producer, declaration, RelationshipExtentState::Complete)?;
     let record = AdmittedRecord {
-        identity: id("unsealed-record"),
-        binding_identity: id("binding:refund"),
-        source_identity: id("source:payments"),
-        schema_identity: id("schema:refund/v1"),
+        identity: id(&facts.record.identity),
+        binding_identity: id(&facts.record.binding_identity),
+        source_identity: id(&facts.record.source_identity),
+        schema_identity: id(&facts.record.schema_identity),
         subject: order.clone(),
-        signal_identity: id("signal:refund"),
-        trigger_identity: id("trigger:refund-request"),
-        unit: id("USD"),
+        signal_identity: id(&facts.record.signal_identity),
+        trigger_identity: id(&facts.record.trigger_identity),
+        unit: id(&facts.record.unit),
         value: ValueState::Present {
-            value_type: id("decimal"),
-            canonical_value: "12.00".to_owned(),
+            value_type: id(&facts.record.value_type),
+            canonical_value: facts.record.canonical_value.clone(),
         },
         visibility: Visibility::External,
-        anchor: Anchor::TimestampNanos(10),
-        event_time_nanos: 10,
-        ingestion_time_nanos: Some(11),
+        anchor: Anchor::TimestampNanos(facts.record.anchor_nanos),
+        event_time_nanos: facts.record.event_time_nanos,
+        ingestion_time_nanos: Some(facts.record.ingestion_time_nanos),
         causal_relationship_identity: Some(relationship_id),
-        clock_identity: id("clock:event-time"),
-        clock_revision: id("1"),
-        clock_uncertainty_nanos: 2,
+        clock_identity: id(&facts.record.clock_identity),
+        clock_revision: id(&facts.record.clock_revision),
+        clock_uncertainty_nanos: facts.record.clock_uncertainty_nanos,
     };
     let record_identity = authority::observation::record_identity(&record, limits)?;
     let request = AdmissionRequest {
         package: PackageSelection {
-            format: obs::NATIVE_LINKED_PACKAGE_FORMAT.to_owned(),
-            identity: id("package:refund"),
-            revision: id("1"),
-            digest: Digest::new([1; 32]),
+            format: facts.package.format,
+            identity: id(&facts.package.identity),
+            revision: id(&facts.package.revision),
+            digest: digest(facts.package.digest_bytes)?,
         },
         producer,
         binding: ObservationBinding {
-            identity: id("binding:refund"),
-            source_identity: id("source:payments"),
-            schema_identity: id("schema:refund/v1"),
-            signal_identity: id("signal:refund"),
-            trigger_identity: id("trigger:refund-request"),
-            unit: id("USD"),
+            identity: id(&facts.record.binding_identity),
+            source_identity: id(&facts.record.source_identity),
+            schema_identity: id(&facts.record.schema_identity),
+            signal_identity: id(&facts.record.signal_identity),
+            trigger_identity: id(&facts.record.trigger_identity),
+            unit: id(&facts.record.unit),
             subject_kind: order.kind().clone(),
             required: true,
         },
@@ -507,28 +591,28 @@ fn refund_request(
         relationship_extents: vec![extent],
         required_relationships: Vec::new(),
         scope: ScopeSelection {
-            population_identity: id("unsealed-population"),
-            membership_rule_identity: id("unsealed-membership"),
-            membership_digest: Digest::new([0; 32]),
+            population_identity: id(&facts.scope.population_identity),
+            membership_rule_identity: id(&facts.scope.membership_rule_identity),
+            membership_digest: digest(facts.scope.membership_digest_bytes)?,
             membership_document: Vec::new(),
-            required_member_identities: vec![id("member:O1")],
-            observation_sources: vec![id("source:payments")],
-            completeness_dependencies: vec![id("completeness:O1")],
-            progress_dependencies: vec![id("progress:O1")],
-            clock_identity: id("clock:event-time"),
-            clock_revision: id("1"),
-            membership_complete: true,
-            closure_identity: Some(id("closure-definition:windows")),
-            closure_digest: Some(Digest::new([4; 32])),
+            required_member_identities: vec![id(&facts.scope.member_identity)],
+            observation_sources: vec![id(&facts.scope.observation_source)],
+            completeness_dependencies: vec![id(&facts.scope.completeness_dependency)],
+            progress_dependencies: vec![id(&facts.scope.progress_dependency)],
+            clock_identity: id(&facts.scope.clock_identity),
+            clock_revision: id(&facts.scope.clock_revision),
+            membership_complete: facts.scope.membership_complete,
+            closure_identity: Some(id(&facts.scope.closure_identity)),
+            closure_digest: Some(digest(facts.scope.closure_digest_bytes)?),
             kind: ScopeKind::Window {
-                window_identity: id("window:O1"),
+                window_identity: id(&facts.scope.window_identity),
             },
             range: ClockRange::Timestamp {
-                start_nanos: 0,
-                end_nanos: 30,
+                start_nanos: facts.scope.range_start_nanos,
+                end_nanos: facts.scope.range_end_nanos,
             },
             members: vec![Member {
-                object_identity: id("member:O1"),
+                object_identity: id(&facts.scope.member_identity),
                 record_identity: record_identity.clone(),
                 anchor: Anchor::TimestampNanos(10),
             }],
@@ -551,10 +635,11 @@ fn refund_request(
 #[implements("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 pub fn qualify_refund(
     producer_bytes: &[u8],
+    facts: OriginalConstructorFacts,
     limits: authority::Limits,
     query_limits: query::Limits,
 ) -> Result<RefundEvidence, QObsFault> {
-    let qualified = admit_refund(producer_bytes, limits)?;
+    let qualified = admit_refund(producer_bytes, facts, limits)?;
     qualify_population(
         qualified,
         EvidenceProfile::OriginalRefund,
@@ -895,12 +980,19 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn facts() -> OriginalConstructorFacts {
+        serde_json::from_slice(include_bytes!(
+            "../../tests/fixtures/i11/native-facade/inputs/original-constructor-facts.json"
+        ))
+        .expect("independent constructor facts")
+    }
+
     #[test]
     #[trace("FSpec-FR-182-AC-5")]
     fn original_refund_facts_are_the_packet_constructor_facts() {
         let producer =
             include_bytes!("../../tests/fixtures/i11/native-facade/inputs/producer.json");
-        let request = refund_request(producer, authority::Limits::owner_max())
+        let request = refund_request(producer, facts(), authority::Limits::owner_max())
             .expect("original constructor inputs");
         assert_eq!(request.binding.source_identity.as_str(), "source:payments");
         assert_eq!(request.binding.schema_identity.as_str(), "schema:refund/v1");
@@ -913,6 +1005,15 @@ mod tests {
         assert_eq!(record.unit.as_str(), "USD");
         assert_eq!(record.event_time_nanos, 10);
         assert_eq!(record.ingestion_time_nanos, Some(11));
+
+        let mut changed = facts();
+        changed.record.canonical_value = "13.00".to_owned();
+        let changed = refund_request(producer, changed, authority::Limits::owner_max())
+            .expect("changed explicit constructor input");
+        assert!(matches!(
+            &changed.records[0].value,
+            ValueState::Present { canonical_value, .. } if canonical_value == "13.00"
+        ));
     }
 
     #[test]
@@ -921,9 +1022,9 @@ mod tests {
         let producer =
             include_bytes!("../../tests/fixtures/i11/native-facade/inputs/producer.json");
         let limits = authority::Limits::owner_max();
-        let original = qualify_refund(producer, limits, query::Limits::owner_max())
+        let original = qualify_refund(producer, facts(), limits, query::Limits::owner_max())
             .expect("original independent owner chain");
-        let mut request = refund_request(producer, limits)
+        let mut request = refund_request(producer, facts(), limits)
             .expect("independent foreign-source constructor inputs");
         request.binding.source_identity = id("source:foreign");
         request.scope.observation_sources = vec![id("source:foreign")];

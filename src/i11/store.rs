@@ -112,15 +112,12 @@ impl I11HistoryStore {
         }
         let effective = limits.effective();
         let mut entries = Vec::new();
-        let mut stray = None;
+        let mut stray = Vec::new();
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             if is_stray_temp(&entry.file_name()) {
-                // A single writer leaves at most one unfinished commit file; it was
-                // never acknowledged, so it is not history and is removed below.
-                if stray.replace(entry.path()).is_some() {
-                    return Err(I11Fault::InvalidHistory);
-                }
+                stray.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
+                stray.push(entry);
                 continue;
             }
             if u64::try_from(entries.len()).map_err(|_| I11Fault::Limit(I11Limit::HistoryEvents))?
@@ -131,11 +128,15 @@ impl I11HistoryStore {
             entries.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
             entries.push(entry);
         }
-        if let Some(path) = stray {
-            if !fs::symlink_metadata(&path)?.file_type().is_file() {
+        let next_name = format!("{:06}.json", entries.len());
+        let expected_temp = temp_name(&next_name);
+        for entry in stray {
+            if entry.file_name() != std::ffi::OsStr::new(&expected_temp)
+                || !entry.file_type()?.is_file()
+            {
                 return Err(I11Fault::InvalidHistory);
             }
-            fs::remove_file(&path)?;
+            fs::remove_file(entry.path())?;
             File::open(root)?.sync_all()?;
         }
         entries.sort_by_key(|entry| entry.file_name());
@@ -405,28 +406,27 @@ impl I11HistoryStore {
             .documents
             .iter()
             .any(|document| matches!(document.event, HistoryEvent::Received { .. }));
-        let valid = match (self.pending(), event) {
-            (None, HistoryEvent::Pending { attempt }) => {
-                authorize(attempt, self.effective)?.is_none()
-            }
-            (Some(_), HistoryEvent::Retry { now_ns }) => now_ns.parse::<i128>().is_ok(),
-            (Some(pending), HistoryEvent::TransportCall { request, receipt }) => {
-                *request == pending.effect_request
-                    && *receipt == pending.transport_receipt
-                    && !has_call
-            }
-            (Some(pending), HistoryEvent::Received { receipt }) => {
-                *receipt == pending.transport_receipt
-                    && self.documents.iter().any(|document| {
+        let valid =
+            match (self.pending(), event) {
+                (None, HistoryEvent::Pending { attempt }) => {
+                    authorize(attempt, self.effective)?.is_none()
+                }
+                (Some(_), HistoryEvent::Retry { now_ns }) => now_ns.parse::<i128>().is_ok(),
+                (Some(pending), HistoryEvent::TransportCall { request, receipt }) => {
+                    *request == pending.effect_request
+                        && *receipt == pending.transport_receipt
+                        && !has_call
+                }
+                (Some(pending), HistoryEvent::Received { receipt }) => {
+                    *receipt == pending.transport_receipt && self.documents.iter().any(|document| {
                         matches!(
                             &document.event,
                             HistoryEvent::TransportCall { receipt: actual, .. } if actual == receipt
                         )
-                    })
-                    && !has_received
-            }
-            _ => false,
-        };
+                    }) && !has_received
+                }
+                _ => false,
+            };
         if valid {
             Ok(())
         } else {
@@ -445,8 +445,8 @@ impl I11HistoryStore {
         let name = self.next_name();
         let final_path = self.root.join(&name);
         let temp_path = self.root.join(temp_name(&name));
-        let written = write_synced(&temp_path, &bytes)
-            .and_then(|()| fs::hard_link(&temp_path, &final_path));
+        let written =
+            write_synced(&temp_path, &bytes).and_then(|()| fs::hard_link(&temp_path, &final_path));
         if let Err(error) = written {
             let _ = fs::remove_file(&temp_path);
             return Err(I11Fault::Io(error));
@@ -572,7 +572,10 @@ mod tests {
             .ok()
             .expect("authorization");
         let before = store.snapshot().expect("durable pending");
-        assert!(store.key_conflict(&original).expect("same inputs").is_none());
+        assert!(store
+            .key_conflict(&original)
+            .expect("same inputs")
+            .is_none());
         let mut changed = original.clone();
         changed.effect_request.arguments.amount.value = "1201".to_owned();
         let refusal = store
@@ -582,5 +585,56 @@ mod tests {
         assert_eq!(refusal.reason, I11RefusalReason::KeyConflict);
         assert_eq!(refusal.history, before);
         assert_eq!(refusal.history.usage.transport_calls, 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-182-AC-3", "FSpec-FR-329-AC-3")]
+    fn authorize_pending_checks_a_retained_key_binding() {
+        let root = tempfile::tempdir().expect("owned output");
+        let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+        let original = attempt();
+        store
+            .authorize_pending(&original)
+            .expect("storage")
+            .ok()
+            .expect("authorization");
+
+        // Model a durable pending record whose immutable binding differs from
+        // this otherwise valid request. The public path must consult the guard.
+        let mut retained = original.clone();
+        retained.effect_request.arguments.amount.value = "1199".to_owned();
+        let event = HistoryEvent::Pending { attempt: retained };
+        let bytes = canonical(&event, store.effective).expect("canonical retained event");
+        fs::write(root.path().join("000000.json"), &bytes).expect("replace retained record");
+        store.documents[0] = StoredDocument {
+            name: "000000.json".to_owned(),
+            bytes,
+            event,
+        };
+
+        let refusal = match store.authorize_pending(&original).expect("storage") {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("retained key conflict must be refused"),
+        };
+        assert_eq!(refusal.reason, I11RefusalReason::KeyConflict);
+        assert_eq!(refusal.history.usage.transport_calls, 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-182-AC-4")]
+    fn reopen_removes_only_temps_named_for_the_next_event() {
+        let root = tempfile::tempdir().expect("owned output");
+        fs::write(root.path().join(".000000.json.tmp"), b"partial").expect("first temp");
+        let reopened = I11HistoryStore::open_existing(root.path(), limits()).expect("reopen");
+        assert!(reopened.documents.is_empty());
+        assert!(!root.path().join(".000000.json.tmp").exists());
+
+        fs::write(root.path().join(".000001.json.tmp"), b"wrong next event")
+            .expect("misnamed temp");
+        assert!(matches!(
+            I11HistoryStore::open_existing(root.path(), limits()),
+            Err(I11Fault::InvalidHistory)
+        ));
+        assert!(root.path().join(".000001.json.tmp").exists());
     }
 }

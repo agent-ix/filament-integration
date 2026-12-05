@@ -2,18 +2,27 @@
 // Copyright (C) 2026 Agent-IX
 //! Independent raw producer facts and full expected closed-query artifacts.
 
-use filament_integration::i11::observation::{qualify_query_control, qualify_refund, QueryControl};
+use filament_integration::i11::observation::{
+    qualify_query_control, qualify_refund, OriginalConstructorFacts, QueryControl,
+};
 use filament_observation::authority::{self, query, Context, History, SubjectSelection};
 use filament_observation::{Identity, ValueState, Visibility};
 use ix_trace_rs::trace;
 
 const PRODUCER: &[u8] = include_bytes!("fixtures/i11/native-facade/inputs/producer.json");
+const ORIGINAL_FACTS: &[u8] =
+    include_bytes!("fixtures/i11/native-facade/inputs/original-constructor-facts.json");
+
+fn facts() -> OriginalConstructorFacts {
+    serde_json::from_slice(ORIGINAL_FACTS).expect("original constructor facts")
+}
 
 #[test]
 #[trace("FSpec-FR-182-AC-5", "FSpec-IT-078-SC-02")]
 fn original_refund_uses_real_producer_context_and_all_native_authority_components() {
     let evidence = qualify_refund(
         PRODUCER,
+        facts(),
         authority::Limits::owner_max(),
         query::Limits::owner_max(),
     )
@@ -84,6 +93,7 @@ fn original_refund_uses_real_producer_context_and_all_native_authority_component
 fn adjacent_closed_windows_have_independent_full_native_results_and_one_shared_boundary_member() {
     let first = qualify_query_control(
         PRODUCER,
+        facts(),
         QueryControl::FirstWindow,
         authority::Limits::owner_max(),
         query::Limits::owner_max(),
@@ -91,6 +101,7 @@ fn adjacent_closed_windows_have_independent_full_native_results_and_one_shared_b
     .expect("first real closed population");
     let second = qualify_query_control(
         PRODUCER,
+        facts(),
         QueryControl::SecondWindow,
         authority::Limits::owner_max(),
         query::Limits::owner_max(),
@@ -159,6 +170,7 @@ fn adjacent_closed_windows_have_independent_full_native_results_and_one_shared_b
 fn closed_snapshot_uses_explicit_members_and_native_exposure_order_outside_window_time_range() {
     let snapshot = qualify_query_control(
         PRODUCER,
+        facts(),
         QueryControl::ClosedSnapshot,
         authority::Limits::owner_max(),
         query::Limits::owner_max(),

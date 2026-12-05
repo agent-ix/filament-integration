@@ -256,9 +256,7 @@ above. The raw wrong-subject grant is not replaced with a prior successful grant
 
 ## Delivery boundary and remaining qualification work
 
-`checkpoint-summary.json` records the five complete-value SHA-256 hashes and
-lengths. `SHA256SUMS` covers the complete packet except itself. The original
-independent RUN007 packet remains unchanged. No source/norm contradiction was
+The original independent RUN007 packet remains unchanged. No source/norm contradiction was
 found in the five selected source contracts; the exact optional
 effect_observation absence and all native nulls are preserved.
 
