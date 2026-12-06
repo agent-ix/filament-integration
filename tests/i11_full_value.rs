@@ -5,6 +5,10 @@
 //! Existing test-support selections run no lifecycle cases or generated parity
 //! units. These tests accept only the native whole-value/staging behavior; they
 //! provide no lifecycle, generated-parity or all-parts qualification acceptance.
+//!
+//! The historical packet's descriptor echo predates the explicit constructor-facts
+//! reference. Only `original_descriptor` is materialized from the supplied source
+//! descriptor file. Every semantic expectation remains the original packet value.
 
 use std::ffi::OsString;
 use std::fs;
@@ -36,7 +40,11 @@ fn read_json(path: &Path) -> Value {
 }
 
 fn expected(case: &str) -> Value {
-    read_json(&packet().join(format!("{case}-observation.expected.json")))
+    let mut expected = read_json(&packet().join(format!("{case}-observation.expected.json")));
+    let source = fs::read(packet().join(format!("{case}-descriptor.json")))
+        .expect("independently supplied original descriptor bytes");
+    expected["original_descriptor"] = serde_json::to_value(source).expect("source byte oracle");
+    expected
 }
 
 fn comparison_details(execution: &xtask::qualification::Execution) -> Value {
@@ -255,6 +263,7 @@ fn independent_whole_native_values_match_all_five_real_shared_runtime_routes() {
 fn nested_expected_mutations_fail_whole_comparison_with_the_same_real_native_result() {
     let original = expected("initial");
     let mutations = [
+        ("descriptor-byte", "/original_descriptor/0", json!(0)),
         (
             "request",
             "/steps/0/reconciled/receipt/effect_request/arguments/amount/value",
