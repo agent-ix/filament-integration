@@ -164,10 +164,8 @@ fn model_node_ids(package: &CheckedPackageV2) -> BTreeMap<String, CheckedNodeId>
         .collect()
 }
 
-fn operation_nodes(
-    package: &CheckedPackageV2,
-    operation: &str,
-) -> Vec<filament_contract_ir::CheckedNodeId> {
+#[implements("IT-013-SC-02", "IT-013-SC-03")]
+fn operation_nodes(package: &CheckedPackageV2, operation: &str) -> Vec<CheckedNodeId> {
     let node_ids = package
         .resolved_graph()
         .nodes
@@ -188,6 +186,7 @@ fn operation_nodes(
     node_ids
 }
 
+#[implements("IT-013-SC-02")]
 fn generated_scalar_claims(
     package: &CheckedPackageV2,
     operation: &str,
