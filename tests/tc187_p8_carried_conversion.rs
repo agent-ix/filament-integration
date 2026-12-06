@@ -37,6 +37,7 @@ fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
          convert<Quantity<m,{carrier}>>({operand}) }}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "carried-conversion"),
         "carried.native",
         source.as_bytes(),
@@ -73,7 +74,11 @@ fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
     let m = declared("m");
     let inch = declared("inch");
     let graph = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("original conversion checks");
     (CheckedPackage::link(graph), m, inch)
 }
@@ -90,6 +95,7 @@ fn limits(bits: u64, digits: u64, edges: u64, work: u64, results: u64) -> Scalar
         value_occurrences: 1,
         work_units: work,
         result_units: results,
+        projection_bytes: 0,
     }
 }
 

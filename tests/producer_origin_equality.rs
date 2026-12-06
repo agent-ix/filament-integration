@@ -72,6 +72,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100,
     work_units: 100,
     result_units: 100,
+    projection_bytes: 100,
 };
 
 fn admitted() -> &'static CheckedPackageV2 {
@@ -96,13 +97,16 @@ fn admitted() -> &'static CheckedPackageV2 {
 
 fn admitted_declaration_key(name: &str) -> NodeKey {
     let node = admitted_declaration(name);
-    let wire = serde_json::to_value(&node.node_id).expect("admitted node ID serializes");
+    let structural = admitted()
+        .structural_key(&node.node_id)
+        .expect("admitted structural key");
+    let wire = serde_json::to_value(structural).expect("admitted structural key serializes");
     node_key_from_json(&wire).expect("admitted structural ID is a NodeKey")
 }
 
 fn admitted_declaration(name: &str) -> &CheckedSemanticNodeV2 {
     let matches: Vec<_> = admitted()
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {
@@ -126,7 +130,7 @@ fn admitted_declaration(name: &str) -> &CheckedSemanticNodeV2 {
 fn admitted_model_type(name: &str) -> (NodeKey, EffectiveId) {
     let original = format!("ix://{MODEL_IDENTITY}/{name}");
     let matches: Vec<_> = admitted()
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter_map(|node| match &node.owner {
@@ -145,7 +149,10 @@ fn admitted_model_type(name: &str) -> (NodeKey, EffectiveId) {
             matches.len()
         );
     };
-    let wire = serde_json::to_value(&node.node_id).expect("model node ID serializes");
+    let structural = admitted()
+        .structural_key(&node.node_id)
+        .expect("admitted model structural key");
+    let wire = serde_json::to_value(structural).expect("model structural key serializes");
     let key = node_key_from_json(&wire).expect("IR-admitted model node is a NodeKey");
     let effective = EffectiveId::new(
         None,

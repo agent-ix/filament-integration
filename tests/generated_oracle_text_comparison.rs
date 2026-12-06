@@ -24,7 +24,6 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{
     admit_text, LimitKind, Meter, Outcome, Text, TextPayload, TextProfile, TextType, Value,
 };
-use fsl_package::{emit_checked, EmitLimits};
 use ix_trace_rs::trace;
 
 struct Row {
@@ -155,11 +154,13 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
         ));
     }
     let producer = family_checked_source::checked(&source);
-    let emission = emit_checked(
+    let emitted = fsl_replay::spine::package(
         &producer,
-        EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_replay::spine::PackageLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("original checked source emits");
+    let emission = emitted.value().emission();
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
@@ -187,6 +188,7 @@ fn original_text_comparisons_agree_with_generated_native_observations() {
         .expect("original text comparisons generate");
     assert_eq!(output.claim_map.items.len(), cases.len());
     let authority = family_checked_source::checked(&source);
+    let authority = authority.package();
     let mut expected = Vec::new();
     let mut driver = String::from(
         r#"

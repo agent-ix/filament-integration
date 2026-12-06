@@ -50,6 +50,7 @@ fn limits(i: u64, e: u64, o: u64, w: u64, r: u64) -> ScalarLimits {
         text_input_bytes: 0,
         text_scalars: 0,
         normalized_scalars: 0,
+        projection_bytes: 0,
     }
 }
 #[trace(
@@ -132,7 +133,7 @@ fn check_operation(
         panic!("quantity operation family");
     };
     assert!(evaluation.losses.is_empty());
-    let graph = original.package.graph();
+    let graph = original.package.package().graph();
     let function = graph
         .function_by_identity(graph.function_identity(name).expect("original identity"))
         .expect("original function");
@@ -278,6 +279,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
     let functions = format!("function refused using v(): {result} pure {{ {expression} }}");
     let text = source::source_text(EXTRA, &functions);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
@@ -305,7 +307,11 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
     .expect("original refusal declarations assemble");
     let regions = declarations.regions();
     let refusals = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("no checked package published");
     let [refusal] = refusals.as_slice() else {
         panic!("one exact refusal: {refusals:?}");
@@ -321,7 +327,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
         );
     }
     assert_eq!(
-        refusal.cause,
+        *refusal.cause,
         if nonzero {
             CheckCause::Unproved(Obligation::Nonzero)
         } else {
@@ -604,7 +610,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
     }
-    let graph = original.package.graph();
+    let graph = original.package.package().graph();
     let function = graph
         .function_by_identity(
             graph
@@ -618,7 +624,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     };
     let mut preparation = Meter::new(limits(128, 8, 8, 64, 4));
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
-        &original.package,
+        original.package.package(),
         *power,
         function.slots,
         Vec::new(),
@@ -877,6 +883,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     );
     let text=source::source_text(EXTRA,"function compoundTarget using v(): Quantity<J> pure { convert<Quantity<kg*m^2*s^-2>>(1 N_m) }");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
@@ -895,13 +902,17 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     .expect("original compound target assembles");
     let regions = declarations.regions();
     let refusals = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("compound target differs from the declared nominal J result");
     let [refusal] = refusals.as_slice() else {
         panic!("one original compound-result type mismatch: {refusals:?}");
     };
     assert!(matches!(
-        refusal.cause,
+        *refusal.cause,
         fsl_semantics::check::CheckCause::IllTyped(_)
     ));
     assert_eq!(

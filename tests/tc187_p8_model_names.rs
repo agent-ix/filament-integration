@@ -8,12 +8,13 @@ use filament_contract_ir::{
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{
     check::{wire_id::structural_id, AssemblyCause, AssemblyRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input, UnitIntakeCause},
+        intake::{admit_unit, UnitIntakeCause},
         refusal::ModelRefusalCause,
     },
 };
@@ -146,6 +147,7 @@ fn assemble(
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = source(body);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         source.as_bytes(),
@@ -181,7 +183,11 @@ fn emitted(
     let assembled = assembled.expect("namespace assembly");
     inspect(&source, &assembled);
     let graph = assembled
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("namespace checking");
     let emission = emit_checked(
         &CheckedPackage::link(graph),
@@ -377,24 +383,32 @@ fn unitless_imported_length_retains_original_first_refusal() {
             path: "model-names.native",
             bytes: source.as_bytes(),
         },
-        docs.iter().map(Vec::as_slice),
+        &package_input(docs.iter().map(Vec::as_slice)).expect("original model intake"),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
     )
     .expect_err("public compiler also refuses unitless Length");
-    let fsl_replay::ReplayRefusal::Recompile(native) = compiled else {
+    let fsl_replay::ReplayRefusal::Recompile {
+        refusal: native, ..
+    } = compiled
+    else {
         panic!("native compile refusal: {compiled:?}")
     };
     let fsl_replay::CompileRefusal::Assembly {
         refusal: native_refusal,
-        region,
+        regions,
     } = *native
     else {
         panic!("first assembly refusal: {native:?}")
     };
     assert_eq!(native_refusal, refused);
-    let region = region.expect("original model-selection source region");
+    let [region] = regions.as_slice() else {
+        panic!("one original model-selection source region: {regions:?}");
+    };
+    let region = region
+        .as_ref()
+        .expect("original model-selection source region");
     assert_eq!(
         region.start(),
         u64::try_from(error.span.start).expect("source offset")
@@ -496,6 +510,7 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
     let bytes = serde_json::to_vec(&native).expect("duplicate input JSON");
     let text = source(&format!("{M} {LOCAL}"));
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         text.as_bytes(),

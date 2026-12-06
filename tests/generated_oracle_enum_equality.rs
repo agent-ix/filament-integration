@@ -23,15 +23,9 @@ use filament_contract_ir::{
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{LimitKind, Meter, Outcome, Value};
-use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{ACME_COLORS_COMPARISON_SOURCE, ACME_COLORS_DOMAIN_PACKAGE};
-use fsl_semantics::{
-    check::PackageDeclarations,
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
-};
+use fsl_model_intake::package_input;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// Work allowances: ample, exhausted before the first charge, and exhausted after one to three
@@ -44,7 +38,7 @@ const MEMBERS: &str = r#"
 fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, filament_semantic_value::enumeration::EnumValue> {
     let compiled = fsl_replay::compile_admitted(
         fsl_replay::CompileUnit { source: fsl_replay::SourceIdentity::new("agent-ix", "enum-comparison"), package_name: "agent-ix/enum-comparison".to_owned(), path: "enum-comparison.native", bytes: source.as_bytes() },
-        [document.as_bytes()], &fsl_replay::DependencyInput::default(), fsl_replay::StageLimits::default(), fsl_replay::ReplayLimits::default(),
+        &fsl_model_intake::package_input([document.as_bytes()]).expect("original colors model intake"), &fsl_replay::DependencyInput::default(), fsl_replay::StageLimits::default(), fsl_replay::ReplayLimits::default(),
     ).expect("original colors source compiles");
     let wire: serde_json::Value = serde_json::from_slice(compiled.package().bytes()).expect("emission JSON");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
@@ -66,38 +60,41 @@ fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, fi
 #[test]
 fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     let document = ACME_COLORS_DOMAIN_PACKAGE.as_bytes();
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "enum-comparison"),
-        "enum-comparison.native",
-        ACME_COLORS_COMPARISON_SOURCE.as_bytes(),
+    let cancel = filament_exact::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "enum-comparison"),
+            path: "enum-comparison.native",
+            bytes: ACME_COLORS_COMPARISON_SOURCE.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
     .expect("the FSpec native source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let raw = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("the native source forms");
-    let models = admit_unit(
-        &unit.selections().models,
+    let models = fsl_replay::spine::select(
+        parsed.value(),
         &package_input([document]).expect("the colors model has its declared identity"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
     .expect("the FSpec colors model admits");
-    let graph = PackageDeclarations::assemble(
-        raw,
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
         "agent-ix/enum-comparison".to_owned(),
-        unit,
-        models,
-        Vec::new(),
+        models.value(),
+        &fsl_replay::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
     )
-    .expect("the unit assembles")
-    .check(CheckingLimits::default())
     .expect("the unit checks");
-    let package = fsl_package::CheckedPackage::link(graph);
-    let emission = fsl_package::emit_checked(
-        &package,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+    let package = checked.value().package();
+    let emitted = fsl_replay::spine::package(
+        checked.value(),
+        fsl_replay::spine::PackageLimits::default(),
+        &cancel,
     )
     .expect("the package emits");
+    let emission = emitted.value().emission();
     assert!(emission.omitted().is_empty());
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("emitted JSON");
@@ -270,6 +267,7 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
             concat!(
                 "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
                 "fsl-replay = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
+                "fsl-model-intake = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
                 "filament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", branch = \"main\" }\n",
                 "filament-semantic-value = { git = \"https://github.com/agent-ix/filament-semantic-value\", branch = \"main\" }\n",
                 "serde_json = \"1\"\n",

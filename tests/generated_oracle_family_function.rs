@@ -46,7 +46,7 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
             path: "family-functions.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -62,7 +62,7 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
         panic!("the exact original emission admits");
     };
     let integers = package
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {

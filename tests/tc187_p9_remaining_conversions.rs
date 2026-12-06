@@ -48,6 +48,7 @@ fn limits(i: u64, d: u64, e: u64, o: u64, w: u64, r: u64) -> ScalarLimits {
         text_input_bytes: 0,
         text_scalars: 0,
         normalized_scalars: 0,
+        projection_bytes: 0,
     }
 }
 fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
@@ -59,7 +60,7 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
     let FamilyOutcome::Evaluated(outcome) = &evaluation.outcome else {
         panic!("original value family");
     };
-    let graph = original.package.graph();
+    let graph = original.package.package().graph();
     let function = graph
         .function_by_identity(graph.function_identity(name).expect("original identity"))
         .expect("original function");

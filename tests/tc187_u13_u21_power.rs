@@ -65,6 +65,7 @@ fn parsed_unit(
 ) {
     let text = source(declarations);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u13-u21"),
         "tc187-u13-u21.native",
         text.as_bytes(),
@@ -90,7 +91,11 @@ fn checked_package(declarations: &str) -> CheckedPackage {
     .expect("power declarations assemble");
     CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("power declarations check"),
     )
 }
@@ -127,6 +132,7 @@ fn limits(integer_bits: u64, work_units: u64, result_units: u64) -> ScalarLimits
         value_occurrences: 1,
         work_units,
         result_units,
+        projection_bytes: 0,
     }
 }
 

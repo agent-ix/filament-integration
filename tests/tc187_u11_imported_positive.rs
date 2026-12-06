@@ -9,13 +9,11 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::{emit_checked, CheckedPackage};
 use fsl_semantics::{
     check::{wire_id::structural_id, Owner, PackageDeclarations},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    model::{accounting::ModelNormalizationLimits, intake::admit_unit},
     value::nominal_payload::NominalPayload,
 };
 use ix_trace_rs::trace;
@@ -81,6 +79,7 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
     );
     assert!(source.contains("unit cm : P::L = rational(1, 100) * P::m;"));
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc187-u11-imported-positive"),
         "tc187-u11-imported-positive.native",
         source.as_bytes(),
@@ -130,7 +129,11 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
     let dimension_key = cm.dimension_node();
 
     let checked = assembled
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("the imported unit and its using function check");
     let graph_nodes = checked.semantic_graph().nodes().collect::<Vec<_>>();
     let model_node = |identity: &str| {

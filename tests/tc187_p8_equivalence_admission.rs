@@ -6,15 +6,13 @@ use std::collections::BTreeMap;
 use filament_exact::{NodeKey, Rational};
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::{SourceIdentity, Span};
+use fsl_model_intake::package_input;
 use fsl_semantics::{
     check::{
         wire_id::structural_id, AssemblyCause, AssemblyError, AssemblyRefusal, EquivalenceClasses,
         EquivalenceFault, EquivalenceRetained, PackageDeclarations,
     },
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -77,6 +75,7 @@ fn document(identity: &str, area: bool) -> Vec<u8> {
 fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!("{HEADER}\n{body}");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc111-equivalence"),
         "equivalence.native",
         source.as_bytes(),

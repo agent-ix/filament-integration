@@ -46,7 +46,7 @@ fn admitted(source: &str) -> AdmittedContext {
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -83,6 +83,7 @@ fn limits() -> ScalarLimits {
         value_occurrences: 16,
         work_units: 1024,
         result_units: 16,
+        projection_bytes: 0,
     }
 }
 
@@ -106,7 +107,7 @@ fn lift<T>(outcome: Outcome<T>, completed: impl FnOnce(T) -> Value) -> Outcome<V
     }
 }
 
-fn counters(meter: &Meter) -> [u64; 10] {
+fn counters(meter: &Meter) -> [u64; filament_exact::METER_CELL_COUNTER_COUNT] {
     LimitKind::ALL.map(|kind| meter.consumed(kind))
 }
 
@@ -119,7 +120,8 @@ fn conversion(
     deny: bool,
 ) -> (Outcome<Value>, Meter, AdmittedContext) {
     let source = format!("{HEADER} {declarations} function observe using v(): Quantity<{target}> pure {{ convert<Quantity<{target}>>({n} {source_unit}) }}");
-    let package = family_checked_source::checked(&source);
+    let checked = family_checked_source::checked(&source);
+    let package = checked.package();
     let context = admitted(&source);
     let name = "observe";
     let function = package
@@ -144,7 +146,7 @@ fn conversion(
     };
     let mut source_meter = new_meter();
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
-        &package,
+        package,
         function.body,
         function.slots,
         Vec::new(),
@@ -402,7 +404,8 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
     bind("U02", "Normalize `(L*T)/T` and `L^0`", "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map");
     for expression in ["(1 m * 1 s) / 1 s", "1 m ^ 0"] {
         let source = format!("{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(): Boolean pure {{ {expression} = {expression} }}");
-        let package = family_checked_source::checked(&source);
+        let checked = family_checked_source::checked(&source);
+        let package = checked.package();
         let context = admitted(&source);
         let name = "observe";
         let function = package

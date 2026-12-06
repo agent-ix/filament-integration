@@ -28,6 +28,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn selected_vector(id: &str) -> &'static QualificationVector {
@@ -114,6 +115,7 @@ fn checked_text_literal(
         profile.as_str(),
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text-type.native",
         source.as_bytes(),
@@ -131,10 +133,14 @@ fn checked_text_literal(
     )
     .expect("S3 assembles bounded Text");
     let checked = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .map_err(|mut refusals| {
             assert_eq!(refusals.len(), 1, "one Text literal admission refusal");
-            refusals.remove(0).cause
+            *refusals.remove(0).cause
         })?;
     let package = CheckedPackage::link(checked);
     let mut meter = Meter::new(LIMITS);
@@ -203,6 +209,7 @@ fn checked_compare_with_limits(
         profile = profile.as_str(),
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text.native",
         source.as_bytes(),
@@ -220,7 +227,11 @@ fn checked_compare_with_limits(
             Vec::new(),
         )
         .expect("S3 assembles the text source")
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("S4 checks the text source"),
     );
     let mut meter = Meter::new(limits);
@@ -360,6 +371,7 @@ fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
          profile v = \"filament.value.complete/v1\";\n\
          function invalid using v(a: Text): Boolean pure { a = a }\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "bare-text.native",
         source.as_bytes(),
@@ -395,6 +407,7 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
         .expect("T06 names reader bytes");
     assert_eq!(bytes.len(), 2, "T06 has two reader bytes");
     let source_refusal = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "invalid-text.native",
         &bytes,
@@ -548,6 +561,7 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
          function wrong using v(a: Text[0, 16; nfc], b: Text[0, 16; binary-utf8]): \
          Boolean pure { a = b }\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "mixed-profiles.native",
         source.as_bytes(),
@@ -564,7 +578,11 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
         Vec::new(),
     )
     .expect("S3 assembles mixed profiles")
-    .check(CheckingLimits::default())
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
     .expect_err("S4 refuses distinct text profiles");
     assert!(refusals
         .iter()
@@ -592,6 +610,7 @@ const T11_LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 6,
     result_units: 1,
+    projection_bytes: 5,
 };
 
 const T14_LIMITS: ScalarLimits = ScalarLimits {
@@ -881,6 +900,7 @@ fn tc186_t16_admission_limit_precedence_is_exact() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 3,
     };
     let scalar = ScalarLimits {
         normalized_scalars: 0,
@@ -1047,6 +1067,7 @@ mod enum_rows {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
 
     const ZERO: ScalarLimits = ScalarLimits {
@@ -1060,6 +1081,7 @@ mod enum_rows {
         value_occurrences: 0,
         work_units: 0,
         result_units: 0,
+        projection_bytes: 0,
     };
 
     fn selected_vector(id: &str) {
@@ -1083,6 +1105,7 @@ mod enum_rows {
              profile v = \"filament.value.complete/v1\";\n{body}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
             "enum.native",
             source.as_bytes(),
@@ -1116,7 +1139,11 @@ mod enum_rows {
     fn checked_true(body: &str) -> Meter {
         let package = CheckedPackage::link(
             assemble(body)
-                .check(CheckingLimits::default())
+                .check(
+                    filament_semantic_value::checking::CheckMode::Linked,
+                    CheckingLimits::default(),
+                    &fsl_eval::value::S6aRewardEvaluator,
+                )
                 .expect("S4 checks enum comparison"),
         );
         let mut meter = Meter::new(UNBOUNDED);
@@ -1141,7 +1168,11 @@ mod enum_rows {
 
     fn checked_ill_typed(body: &str) {
         let refusals = assemble(body)
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect_err("S4 refuses an ill-typed enum comparison");
         assert!(
             refusals

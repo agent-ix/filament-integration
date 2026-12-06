@@ -14,11 +14,12 @@ use filament_semantic_value::{
 };
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_semantics::{
-    check::{CheckCause, CheckRefusal, PackageDeclarations},
+    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
     model::{
         accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input, SelectedModels},
+        intake::{admit_unit, SelectedModels},
     },
 };
 use ix_trace_rs::trace;
@@ -59,6 +60,7 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
     };
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",
         text.as_bytes(),
@@ -109,11 +111,15 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
     let regions = package.regions();
     let source = package.source.clone();
     let refusals = package
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("invalid source must refuse checking");
     assert_eq!(
         refusals,
-        vec![CheckRefusal {
+        vec![SemanticCheckRefusal {
             location: ExpressionLocation::at(
                 ExpressionOwner::Body {
                     function: "bad".to_owned(),
@@ -121,7 +127,7 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
                 },
                 &[0]
             ),
-            cause: CheckCause::IllTyped(cause)
+            cause: Box::new(CheckCause::IllTyped(cause))
         }]
     );
     let refusal = &refusals[0];
@@ -160,6 +166,7 @@ fn limits(allowance: u64) -> ScalarLimits {
         value_occurrences: allowance,
         work_units: allowance,
         result_units: allowance,
+        projection_bytes: allowance,
     }
 }
 

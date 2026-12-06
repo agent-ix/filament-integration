@@ -92,6 +92,7 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
             "{DECLARATIONS}function candidate using v(): Quantity<m> pure {{ {operation} }}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u14-static"),
             "tc187-u14-static.native",
             source.as_bytes(),
@@ -164,6 +165,7 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         });
         assert_eq!(
             evaluate_quantity(quantity_operation, &mut meter),
@@ -176,13 +178,17 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
         }
         let regions = declarations.regions();
         let refusals = declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect_err("static U14 refusal prevents checked-package publication");
         let [refusal] = refusals.as_slice() else {
             panic!("{operation}: one static refusal: {refusals:?}");
         };
         assert_eq!(
-            refusal.cause,
+            *refusal.cause,
             CheckCause::IllTyped(IllTypedCause::TypeMismatch),
             "{operation}"
         );

@@ -10,12 +10,13 @@ use fsl_analyze::{
     monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest},
 };
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire};
 use fsl_replay::{
     spine::{check, parse, select, ParseRequest, SpineLimits},
     DependencyInput, MonitorTarget, TimingObligationSettings,
 };
-use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use fsl_semantics::library::LibraryName;
 
 /// Producer outputs retained intact for driver preparation, including its witnesses.
 pub struct Produced {

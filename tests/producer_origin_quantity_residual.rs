@@ -98,6 +98,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 1024,
     work_units: 1024,
     result_units: 1024,
+    projection_bytes: 1024,
 };
 
 fn meter() -> Meter {
@@ -135,7 +136,7 @@ fn admitted() -> &'static CheckedPackageV2 {
 
 fn declaration(name: &str) -> &'static CheckedSemanticNodeV2 {
     let nodes: Vec<_> = admitted()
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {
@@ -154,8 +155,13 @@ fn declaration(name: &str) -> &'static CheckedSemanticNodeV2 {
 }
 
 fn key(id: &CheckedNodeId) -> NodeKey {
-    node_key_from_json(&serde_json::to_value(id).expect("admitted ID serializes"))
-        .expect("admitted structural ID decodes")
+    let structural = admitted()
+        .structural_key(id)
+        .expect("admitted structural key");
+    node_key_from_json(
+        &serde_json::to_value(structural).expect("admitted structural key serializes"),
+    )
+    .expect("admitted structural ID decodes")
 }
 
 fn named_key(name: &str) -> NodeKey {
@@ -281,6 +287,7 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
         value_occurrences: 1,
         work_units: 3,
         result_units: 1,
+        projection_bytes: 0,
     };
     let mut first = Meter::new(limits);
     let Outcome::Completed(converted) = convert_quantity(
@@ -448,6 +455,7 @@ fn admitted_quantity_huge_power_denies_before_computation_with_exact_over_u64_am
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 0,
     });
     let Outcome::Incomplete(record) = evaluate_quantity(
         QuantityOperation::Power(table.resolve(&base).expect("admitted metre"), &exponent),

@@ -133,9 +133,14 @@ fn the_step_one_monitor_declarations_admit_into_a_type_environment() {
     let cancel = Cancel::new();
     let mut rows = collect_clause("C", STEP_ONE, LIMITS, &cancel).expect("genuine root admits");
     let (environment, expected) = rows
-        .read_closure(&cancel, |_, closure, facts| {
-            let environment =
-                filament_driver::monitor::build_type_environment(closure, facts, LIMITS, &cancel);
+        .read_closure(&cancel, |authority, closure, facts| {
+            let environment = filament_driver::monitor::build_type_environment(
+                authority.admitted_package(),
+                closure,
+                facts,
+                LIMITS,
+                &cancel,
+            );
             let expected =
                 facts.source_records.len() + facts.source_tuples.len() + facts.source_unions.len();
             (environment, expected)
@@ -341,6 +346,7 @@ fn outcome_after(
             value_occurrences: big,
             work_units: big,
             result_units: big,
+            projection_bytes: big,
         },
         stack_frames: 100_000,
         scratch_elements: 1_000_000,

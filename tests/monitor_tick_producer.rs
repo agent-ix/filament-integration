@@ -92,6 +92,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
+use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode};
 use filament_contract_ir::CheckedNodeId;
 use filament_contract_runtime::monitor::{
     build, BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, Program,
@@ -103,7 +104,6 @@ use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationC
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorTarget;
-use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
 use fsv_failing_allocator::{arm, disarm, FailingAllocator};
 use ix_trace_rs::trace;
 
@@ -191,6 +191,7 @@ impl Reference {
             capacities: self.capacities.clone(),
             activation_capacity: self.activation_capacity,
             unprojectable: Default::default(),
+            exact: false,
         })
     }
 }
@@ -262,7 +263,7 @@ fn prepare_fixture(
                     TickBound {
                         lower: interval.lower().clone(),
                         lower_closed: interval.lower_closed(),
-                        upper: interval.upper().clone(),
+                        upper: interval.upper().cloned(),
                         upper_closed: interval.upper_closed(),
                     },
                 )
@@ -351,6 +352,7 @@ fn budget() -> StepBudget {
             value_occurrences: big,
             work_units: big,
             result_units: big,
+            projection_bytes: big,
         },
         stack_frames: 100_000,
         scratch_elements: 1_000_000,

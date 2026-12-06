@@ -89,10 +89,10 @@ fn producer_rekeys_a_genuinely_reachable_unsupported_initializer() {
     assert_eq!(diagnostic.locus.structural_key, *original.structural_key());
     assert_eq!(diagnostic.locus.body_path, vec![14, 0]);
     assert_eq!(diagnostic.locus.occurrence.as_ref(), Some(generated));
-    let CheckedTerm::Aggregate { members } = original.body() else {
+    let CheckedTerm::Aggregate { members, .. } = original.body() else {
         panic!("actual root bindings");
     };
-    let CheckedTerm::Binding { name, value } = &members[14] else {
+    let CheckedTerm::Binding { name, value, .. } = &members[14] else {
         panic!("actual uncertainty binding");
     };
     assert_eq!(name.as_ref(), "uncertainty");

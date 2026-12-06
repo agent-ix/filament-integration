@@ -34,6 +34,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-order"),
         "tc187-u11-order.native",
         source.as_bytes(),

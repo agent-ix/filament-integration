@@ -449,11 +449,13 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         ));
     }
     let producer = family_checked_source::checked(&source);
-    let emission = fsl_package::emit_checked(
+    let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_replay::spine::PackageLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("actual equality source emits");
+    let emission = emitted.value().emission();
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
@@ -629,6 +631,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         "changed Integer descriptor preserves the complete healthy sibling claim and binding"
     );
     let authority = family_checked_source::checked(&source);
+    let authority = authority.package();
     let mut expected = Vec::new();
     let mut driver = String::from(
         r#"

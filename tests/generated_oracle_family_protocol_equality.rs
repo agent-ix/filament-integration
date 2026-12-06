@@ -112,7 +112,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
             path: "protocol-equality.native",
             bytes: source.as_bytes(),
         },
-        [model.as_slice()],
+        &fsl_model_intake::package_input([model.as_slice()]).expect("original model intake"),
         &fsl_replay::DependencyInput::default(),
         Default::default(),
         Default::default(),
@@ -343,6 +343,7 @@ println!("IT019_OBSERVATION source input: {:?}",input);
 
 fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
         "protocol-equality.native",
         source.as_bytes(),
@@ -353,7 +354,7 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("original protocol forms");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::package_input([model]).expect("actual model input"),
+        &fsl_model_intake::package_input([model]).expect("actual model input"),
         Default::default(),
     )
     .expect("original model selection");
@@ -366,7 +367,11 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
             Vec::new(),
         )
         .expect("original protocol assembly")
-        .check(Default::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            Default::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("original protocol checks"),
     )
 }

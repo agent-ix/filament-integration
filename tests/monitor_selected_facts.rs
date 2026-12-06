@@ -11,8 +11,9 @@ use filament_contract_ir::{
 use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
 // An original model source for the representable record-field selection.

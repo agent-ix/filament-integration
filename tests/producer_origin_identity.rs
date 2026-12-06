@@ -556,6 +556,7 @@ fn meter() -> Meter {
         value_occurrences: 1024,
         work_units: 1024,
         result_units: 1024,
+        projection_bytes: 1024,
     })
 }
 
@@ -806,6 +807,7 @@ fn admitted_conversion_charges_in_read_edge_arithmetic_target_retain_order() {
         value_occurrences: 1,
         work_units: 6,
         result_units: 1,
+        projection_bytes: 0,
     });
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
