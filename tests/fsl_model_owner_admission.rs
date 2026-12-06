@@ -17,7 +17,6 @@ use fsl_package::contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedTerm,
 };
-use fsl_package::emit_checked;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
@@ -89,13 +88,14 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
         &cancel,
     )
     .expect("the package checks");
-    let emission = emit_checked(
-        checked.value().package(),
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+    let emission = fsl_replay::spine::package(
+        checked.value(),
+        fsl_replay::spine::PackageLimits::default(),
+        &cancel,
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted(), []);
-    emission.package().bytes().to_vec()
+    assert_eq!(emission.value().emission().omitted(), []);
+    emission.value().package().bytes().to_vec()
 }
 
 /// Supply the selected domain document by identity and the required features.
