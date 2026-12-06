@@ -103,7 +103,7 @@ pub(super) fn formula_error(error: TlFormulaError) -> Error {
     }
 }
 
-#[implements("IT-022-SC-05", "FR-350-AC-3")]
+#[implements("IT-022-SC-05", "FR-350-AC-3", "FR-350-AC-4", "FR-350-AC-9")]
 pub(super) fn construct(
     package: &CheckedPackageV2,
     subject: &TemporalSubjectView<'_>,
