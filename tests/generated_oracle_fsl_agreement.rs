@@ -11,13 +11,12 @@ use fsl_package::contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };
-use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// The actual producer package and its independently read emitted V2 package.
 struct Admitted {
-    qsl: CheckedPackage,
+    qsl: fsl_replay::spine::CheckedUnit,
     ir: CheckedPackageV2,
 }
 
@@ -54,7 +53,6 @@ fn admit(source: &str) -> Admitted {
         &cancel,
     )
     .expect("the source checks");
-    let qsl = checked.value().package().clone();
     let emission = fsl_replay::spine::package(
         checked.value(),
         fsl_replay::spine::PackageLimits::default(),
@@ -78,7 +76,10 @@ fn admit(source: &str) -> Admitted {
         CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         other => panic!("the emitted bytes must admit: {other:?}"),
     };
-    Admitted { qsl, ir }
+    Admitted {
+        qsl: checked.into_value(),
+        ir,
+    }
 }
 
 fn operation_nodes(package: &CheckedPackageV2, identity: &str) -> Vec<CheckedNodeId> {
@@ -149,17 +150,19 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
     };
     let identity = admitted
         .qsl
+        .package()
         .graph()
         .function_identity("negation")
         .expect("the admitted function identity");
     let body = admitted
         .qsl
+        .package()
         .graph()
         .function_by_identity(identity)
         .expect("the admitted function body");
     let mut qsl_meter = filament_exact::Meter::new(limits());
     let qsl = fsl_eval::value::evaluate_closed_with_frame(
-        &admitted.qsl,
+        admitted.qsl.package(),
         body.body,
         body.slots,
         Vec::new(),
@@ -275,6 +278,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
     .expect("the owner decoder reads the admitted key, without synthesizing an identity");
     let locations = admitted
         .qsl
+        .package()
         .graph()
         .occurrences()
         .filter(|(node, _, _)| node == &key)
@@ -286,7 +290,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
         "the selected emitted node has one actual source occurrence"
     );
     let mut qsl_meter = Meter::new(limits());
-    let observation = admitted.qsl.call_observing_applications(
+    let observation = admitted.qsl.package().call_observing_applications(
         &QualifiedName::unqualified("step").expect("declared source name"),
         vec![Value::Integer(Integer::from(4_i64))],
         &ObjectEnvironment::default(),
@@ -445,8 +449,16 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                 };
                 let function = admitted
                     .qsl
+                    .package()
                     .graph()
-                    .function_by_identity(admitted.qsl.graph().function_identity("truth").unwrap())
+                    .function_by_identity(
+                        admitted
+                            .qsl
+                            .package()
+                            .graph()
+                            .function_identity("truth")
+                            .unwrap(),
+                    )
                     .unwrap();
                 let mut expected = Vec::new();
                 for work in [1024, 0, 1] {
@@ -454,7 +466,7 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                     allowance.work_units = work;
                     let mut meter = filament_exact::Meter::new(allowance);
                     let result = fsl_eval::value::evaluate_closed_with_frame(
-                        &admitted.qsl,
+                        admitted.qsl.package(),
                         function.body,
                         function.slots,
                         Vec::new(),

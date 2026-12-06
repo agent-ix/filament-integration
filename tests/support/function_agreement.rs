@@ -41,7 +41,8 @@ fn actual_generated_function_preserves_the_whole_fsl_call_envelope() {
             path: "oracle-function.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("original empty model input"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
