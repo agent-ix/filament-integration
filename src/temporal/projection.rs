@@ -13,6 +13,7 @@ use filament_mltl::tl::{
 use fsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
 use fsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
 use fsl_package::{CheckedNodeId, CheckedPackageV2};
+use ix_trace_rs::implements;
 
 use super::{
     AdmittedObservationRevision, MappingBindingRefusal, TlFormulaComponent, TlFormulaError,
@@ -369,6 +370,7 @@ pub enum TlProjectionError {
 
 impl TlProjectionError {
     /// Stable machine discriminator; callers need not branch on error text.
+    #[implements("IT-022-SC-14", "FR-350-AC-8")]
     pub const fn code(&self) -> TlProjectionCode {
         match self {
             Self::Binding(_) => TlProjectionCode::Binding,
@@ -613,6 +615,7 @@ fn check_intervals(
 
 /// Project one actual native instance atomically through the selected owner readers.
 /// No evaluator, callback, mirror record or content-derived identity is used.
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
 pub fn project_tl<'a>(
     package: &'a CheckedPackageV2,
     subject: &TemporalSubjectView<'a>,

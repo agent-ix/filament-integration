@@ -12,6 +12,7 @@ use filament_mltl::tl::{
 };
 use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
 use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
+use ix_trace_rs::implements;
 
 use super::super::{
     construct_tl_formula, formula::check_serialized_size, TlFormulaComponent, TlFormulaError,
@@ -57,6 +58,7 @@ pub(super) fn error(error: OwnerReadError, original: OwnerLimits, max_bytes: u64
     Error::Owner(Box::new(error))
 }
 
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
 pub(super) fn assessment_error(
     error: filament_mltl::OwnerReadError,
     original: OwnerLimits,
@@ -101,6 +103,7 @@ pub(super) fn formula_error(error: TlFormulaError) -> Error {
     }
 }
 
+#[implements("IT-022-SC-05", "FR-350-AC-3")]
 pub(super) fn construct(
     package: &CheckedPackageV2,
     subject: &TemporalSubjectView<'_>,

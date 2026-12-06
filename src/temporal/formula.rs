@@ -12,6 +12,7 @@ use fsl_package::checked_views::{
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
+use ix_trace_rs::implements;
 
 use super::{validate_mapping_binding, MappingBindingRefusal};
 
@@ -220,6 +221,7 @@ fn charge(used: &mut u64, setting: u64, limit: TlFormulaLimit) -> Result<(), TlF
 /// charges nodes then work before allocation; each emission charges work. Owner
 /// serialization is capped before canonical allocation, using the owner's Serialize
 /// implementation. No evaluator runs, and no runtime Boolean valuation is invented.
+#[implements("IT-020-SC-02", "FR-350-AC-3")]
 pub fn construct_tl_formula(
     package: &CheckedPackageV2,
     subject: &TemporalSubjectView<'_>,

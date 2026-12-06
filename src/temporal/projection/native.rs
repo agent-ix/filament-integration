@@ -27,6 +27,7 @@ use fsl_package::checked_views::{
 use fsl_package::{
     CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
 };
+use ix_trace_rs::implements;
 
 use super::{
     positions, Budget, NativeProjectionInput, TlMissingPremise as Missing,
@@ -50,6 +51,7 @@ pub(super) struct Facts<'subject, 'input> {
 }
 
 #[allow(clippy::too_many_arguments)] // All inputs are independent original owner values at this boundary.
+#[implements("IT-022-SC-05", "FR-350-AC-2", "FR-350-AC-3")]
 pub(super) fn check<'subject, 'input>(
     package: &CheckedPackageV2,
     subject: &'subject TemporalSubjectView<'_>,

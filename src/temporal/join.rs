@@ -20,6 +20,7 @@ use fsl_eval::temporal::{
 };
 use fsl_package::BarePackage;
 use fsl_package::NativeJoinBudget;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -221,6 +222,7 @@ impl TlJoinOwnerRefusals {
         self.native.as_ref()
     }
     /// Original non-evaluating TL mapped-result owner refusal.
+    #[implements("FR-350-AC-6")]
     pub fn mapped(&self) -> Option<&filament_mltl::OwnerReadError> {
         self.mapped.as_ref()
     }
