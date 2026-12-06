@@ -4,7 +4,7 @@
 //! The record is RFC 8785 canonical JSON. Owner bytes are lowercase hexadecimal
 //! strings and every integer is a decimal string, so no JSON number appears.
 
-use filament_contract_ir::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
+use fsl_package::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
 use fsl_eval::temporal::{
     evidence::{EvidenceRef, ExecutionDisposition},
     ProgressClosure, ProgressCompleteness,

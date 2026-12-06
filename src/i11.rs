@@ -75,10 +75,10 @@ pub enum I11Fault {
     Io(#[from] std::io::Error),
     /// Shared canonical admission failed.
     #[error("I11 canonical reader: {0}")]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
     /// Shared canonical encoding failed.
     #[error("I11 canonical writer: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// The typed fixture or persisted event failed decoding.
     #[error("I11 typed document: {0}")]
     Decode(#[from] serde_json::Error),
@@ -159,7 +159,7 @@ pub struct I11Success {
     /// Typed FR-329 receipt generated only after real execution/reconciliation.
     pub receipt: EffectDecisionReceipt,
     /// Actual shared canonical receipt document, not a display representation.
-    pub receipt_document: quire_canonical::Document,
+    pub receipt_document: filament_canonical::Document,
     /// Exact canonical receipt bytes.
     pub receipt_bytes: Vec<u8>,
     /// Actual durable state after the operation.
@@ -265,9 +265,9 @@ fn authorize(
     }
     let tuple = [&request.adapter, &decision.identity, &decision.action];
     let key_value = serde_json::to_value(tuple)?;
-    let key = quire_canonical::to_vec(
+    let key = filament_canonical::to_vec(
         &key_value,
-        quire_canonical::Limits::new(limits.max_document_bytes),
+        filament_canonical::Limits::new(limits.max_document_bytes),
     )?;
     if key != attempt.idempotency_key.as_bytes() {
         return Ok(Some(I11RefusalReason::KeyMismatch));
@@ -286,9 +286,9 @@ fn authorize(
 
 fn canonical<T: Serialize>(value: &T, limits: I11Limits) -> Result<Vec<u8>, I11Fault> {
     let value = serde_json::to_value(value)?;
-    Ok(quire_canonical::to_vec(
+    Ok(filament_canonical::to_vec(
         &value,
-        quire_canonical::Limits::new(limits.max_document_bytes),
+        filament_canonical::Limits::new(limits.max_document_bytes),
     )?)
 }
 
@@ -296,10 +296,10 @@ fn canonical<T: Serialize>(value: &T, limits: I11Limits) -> Result<Vec<u8>, I11F
 // it implements no single acceptance criterion (FSL-FR-1061-AC-6, the unlisted
 // provision refusal, is enforced by the shared listed-input stager).
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limits: I11Limits) -> Result<T, I11Fault> {
-    let document = quire_canonical::read(bytes, limits.max_document_bytes)?;
-    if quire_canonical::to_vec(
+    let document = filament_canonical::read(bytes, limits.max_document_bytes)?;
+    if filament_canonical::to_vec(
         &document,
-        quire_canonical::Limits::new(limits.max_document_bytes),
+        filament_canonical::Limits::new(limits.max_document_bytes),
     )? != bytes
     {
         return Err(I11Fault::Noncanonical);

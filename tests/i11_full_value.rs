@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 use filament_integration::i11::{I11Limits, IsolatedI11Facade};
 use filament_observation::authority::{self, query};
 use ix_trace_rs::trace;

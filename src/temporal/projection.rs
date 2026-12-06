@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-022: atomic projection through the original native and TL owner APIs.
 
-use filament_contract_ir::{CheckedNodeId, CheckedPackageV2};
+use fsl_package::{CheckedNodeId, CheckedPackageV2};
 use filament_mltl::request::{
     self, ObservationInputs, RequestInput, TemporalInput, ValidatedTemporalRequest,
 };
@@ -405,7 +405,7 @@ impl TlInput {
 pub struct ValidatedTlProjection<'a> {
     package: &'a CheckedPackageV2,
     bytes: Vec<u8>,
-    source: &'a filament_contract_ir::CheckedSourceMapEntry,
+    source: &'a fsl_package::CheckedSourceMapEntry,
     formula: TlFormulaComponent,
     propositions: PropositionMapDocument,
     input: TlInput,
@@ -439,7 +439,7 @@ impl<'a> ValidatedTlProjection<'a> {
         &self.bytes
     }
     /// Original admitted source occurrence and all exact half-open source spans.
-    pub fn source(&self) -> &'a filament_contract_ir::CheckedSourceMapEntry {
+    pub fn source(&self) -> &'a fsl_package::CheckedSourceMapEntry {
         self.source
     }
     /// Actual owner-admitted formula and original predicate relation.
@@ -553,7 +553,7 @@ fn check_intervals(
     subject: &TemporalSubjectView<'_>,
     budget: &mut Budget,
 ) -> Result<(), TlProjectionError> {
-    use filament_contract_ir::CheckedOperationInterval as Interval;
+    use fsl_package::CheckedOperationInterval as Interval;
     use fsl_package::checked_views::FormulaOperation as Op;
     budget.charge(subject.formula_graph().len(), None)?;
     for node in subject.formula_graph() {

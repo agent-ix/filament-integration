@@ -110,9 +110,9 @@ fn pending_is_durable_before_actual_transport_and_receipt_attribution() {
     assert_eq!(success.receipt.effect_request.identity, "request:Q1");
     assert_eq!(success.receipt.transport_receipt.identity, "receipt:T1");
     assert_eq!(success.receipt.lineage, Default::default());
-    let canonical = quire_canonical::to_vec(
+    let canonical = filament_canonical::to_vec(
         &success.receipt_document,
-        quire_canonical::Limits::new(16_384),
+        filament_canonical::Limits::new(16_384),
     )
     .expect("native canonical document");
     assert_eq!(canonical, success.receipt_bytes);
@@ -444,7 +444,7 @@ fn caller() -> filament_integration::i11::IsolatedI11Facade {
 
 fn jcs(value: &impl serde::Serialize) -> Vec<u8> {
     let value = serde_json::to_value(value).expect("authored input");
-    quire_canonical::to_vec(&value, quire_canonical::Limits::new(65_536)).expect("canonical input")
+    filament_canonical::to_vec(&value, filament_canonical::Limits::new(65_536)).expect("canonical input")
 }
 
 fn references(prefix: &str) -> serde_json::Value {
@@ -506,7 +506,7 @@ fn real_facade_drops_caller_reopens_owned_history_and_retains_same_native_eviden
         {"operation":"reopen_and_reconcile", "inputs": references("resumed")}
     ]}));
     let caller = caller();
-    let cancel = filament_exact::Cancel::new();
+    let cancel = fsl_replay::Cancel::new();
     let prepared = caller
         .prepare(&original, &cancel)
         .expect("native pure preparation");
@@ -563,7 +563,7 @@ fn preparation_enumerates_missing_inputs_without_io_and_rejects_duplicate_unknow
 ) {
     use xtask::qualification::runtime_i11::NativeI11Caller;
     let caller = caller();
-    let cancel = filament_exact::Cancel::new();
+    let cancel = fsl_replay::Cancel::new();
     let descriptor = serde_json::json!({"producer":"not-created/producer.json", "steps":[
         {"operation":"authorize_reconcile", "inputs":references("not-created")}
     ]});
@@ -615,7 +615,7 @@ fn facade_operational_fault_retains_native_business_context_pending_bytes_and_ac
     let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
         {"operation":"authorize_reconcile", "inputs":references("initial")}
     ]}));
-    let cancel = filament_exact::Cancel::new();
+    let cancel = fsl_replay::Cancel::new();
     let prepared = caller
         .prepare(&original, &cancel)
         .expect("native original preparation");
@@ -689,7 +689,7 @@ fn real_facade_preserves_native_retry_changed_amount_and_fresh_subject_refusal_r
         );
         let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":steps}));
         let caller = caller();
-        let cancel = filament_exact::Cancel::new();
+        let cancel = fsl_replay::Cancel::new();
         let prepared = caller
             .prepare(&original, &cancel)
             .expect("real preparation");
@@ -777,7 +777,7 @@ fn actual_native_receipt_ingress_rejects_malformed_duplicate_unknown_and_noncano
             {"operation":"authorize_reconcile", "inputs":references("initial")}
         ]}));
         let caller = caller();
-        let cancel = filament_exact::Cancel::new();
+        let cancel = fsl_replay::Cancel::new();
         let prepared = caller
             .prepare(&descriptor, &cancel)
             .expect("real preparation");
@@ -820,7 +820,7 @@ fn actual_native_input_reader_rejects_symlink_producer_without_effects() {
         {"operation":"authorize_reconcile", "inputs":references("not-created")}
     ]}));
     let caller = caller();
-    let cancel = filament_exact::Cancel::new();
+    let cancel = fsl_replay::Cancel::new();
     let prepared = caller
         .prepare(&descriptor, &cancel)
         .expect("pure reference enumeration");

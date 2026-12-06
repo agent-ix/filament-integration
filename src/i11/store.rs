@@ -312,7 +312,7 @@ impl I11HistoryStore {
         };
         let receipt_bytes = canonical(&receipt, self.effective)?;
         let receipt_document =
-            quire_canonical::read(&receipt_bytes, self.effective.max_document_bytes)?;
+            filament_canonical::read(&receipt_bytes, self.effective.max_document_bytes)?;
         Ok(I11Success {
             receipt,
             receipt_document,

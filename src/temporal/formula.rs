@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, io};
 
-use filament_contract_ir::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
+use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
 use fsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,

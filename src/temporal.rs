@@ -3,7 +3,7 @@
 //!
 //! This check admits no TL projection and invokes neither evaluator.
 
-use filament_contract_ir::CheckedPackageV2;
+use fsl_package::CheckedPackageV2;
 use fsl_package::checked_views::{
     mapping_support, Classification, Closure, MappingRefusal, TemporalSubjectView,
 };

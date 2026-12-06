@@ -25,7 +25,7 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 use filament_observation::authority::{self, query};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};

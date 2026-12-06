@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_contract_ir::{
+use fsl_package::{
     CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
 };
 use filament_observation::authority::{
