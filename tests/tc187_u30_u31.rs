@@ -34,6 +34,7 @@ fn source(declarations: &str) -> String {
 
 fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc187-u30-u31"),
         "tc187-u30-u31.native",
         text.as_bytes(),
@@ -114,12 +115,16 @@ fn assert_check_mismatch(declarations: &str, selected: &str) {
     let package = assemble(&text).expect("the mismatched expression assembles");
     let regions = package.regions();
     let refusals = package
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("a different unit type refuses checking");
     let [refusal] = refusals.as_slice() else {
         panic!("one typed mismatch at {selected}: {refusals:?}");
     };
-    assert!(matches!(&refusal.cause, CheckCause::IllTyped(_)));
+    assert!(matches!(refusal.cause.as_ref(), CheckCause::IllTyped(_)));
     assert_eq!(
         refusal.cause.catalog_code().map(|code| code.to_string()),
         Some("ill_typed/type-mismatch".to_owned())
@@ -152,7 +157,11 @@ fn public_u30_quantity_parameter_uses_ms_and_refuses_other_units_or_names() {
     let package = assemble(&accepted).expect("f(3 ms) assembles");
     let ms = declared_ms(&package, &accepted);
     let checked = package
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("f(3 ms) checks without evaluation or charge");
     let callable = checked.callable("f").expect("f is publicly callable");
     match callable.parameters {
@@ -198,7 +207,11 @@ fn public_u31_result_names_ms_and_refuses_a_converted_s_result() {
     let package = assemble(&accepted).expect("returning d assembles");
     let ms = declared_ms(&package, &accepted);
     let checked = package
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("returning d checks");
     let callable = checked.callable("f").expect("f is publicly callable");
     let [(_, ValueType::Quantity(parameter_unit))] = callable.parameters else {

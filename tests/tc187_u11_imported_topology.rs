@@ -7,12 +7,10 @@ use std::fs;
 
 use filament_exact::{Integer, Rational};
 use filament_specification::{vectors_of, TestCase};
+use fsl_model_intake::package_input;
 use fsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -73,6 +71,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
          {MODEL_SELECTION}\n{declarations}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-topology"),
         "tc187-u11-imported-topology.native",
         source.as_bytes(),

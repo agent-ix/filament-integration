@@ -9,10 +9,9 @@ use filament_contract_ir::{
     CheckedPackageV2ReadResult, CheckedTerm,
 };
 use filament_exact::{Meter, NodeKey, ScalarLimits};
-use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::unit::UnitGraph;
 use filament_specification::{vectors_of, TestCase};
-use fsl_package::CheckedPackage;
+use fsl_replay::spine::{self, CheckedUnit};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 
@@ -42,7 +41,7 @@ pub struct Original {
     )]
     pub expressions: BTreeMap<String, fsl_forms::Expression>,
     /// Original checked package; never reconstructed from a test body.
-    pub package: CheckedPackage,
+    pub package: CheckedUnit,
     /// Unit graph admitted from the original source declarations.
     pub units: UnitGraph,
     /// Genuine declaration keys indexed by their original source names.
@@ -57,15 +56,18 @@ pub fn original(functions: &str) -> Original {
 /// Check original functions with additional original unit declarations.
 pub fn original_with(extra: &str, functions: &str) -> Original {
     let source = source_text(extra, functions);
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
-        "quantity-operations.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = spine::parse(
+        &spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
+            path: "quantity-operations.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
     .expect("original quantity source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let forms = fsl_forms::build_unit(&parsed).expect("original quantity source forms");
+    let forms = parsed.value().unit().clone();
     let expressions = forms
         .forms()
         .iter()
@@ -77,7 +79,7 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
         })
         .collect();
     let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
+        parsed.value().source().reference().clone(),
         "agent-ix/quantity-operations".to_owned(),
         forms,
         SelectedModels::default(),
@@ -90,11 +92,22 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
         .iter()
         .map(|(key, span)| (source[span.start..span.end].to_owned(), key.clone()))
         .collect();
-    let package = CheckedPackage::link(
-        declarations
-            .check(CheckingLimits::default())
-            .expect("original quantity source checks"),
+    let models = spine::select(
+        parsed.value(),
+        &fsl_model_intake::ModelPackageInput::default(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &cancel,
     );
+    let package = spine::check(
+        parsed.value(),
+        "agent-ix/quantity-operations".to_owned(),
+        models.expect("original selections admit").value(),
+        &spine::DependencyInput::default(),
+        spine::SpineLimits::default(),
+        &cancel,
+    )
+    .expect("original quantity source checks")
+    .into_value();
     Original {
         functions: functions.to_owned(),
         declarations: extra.to_owned(),
@@ -118,6 +131,7 @@ pub fn limits(integer_bits: u64, work_units: u64) -> ScalarLimits {
         value_occurrences: 2,
         work_units,
         result_units: 1,
+        projection_bytes: 0,
     }
 }
 
@@ -149,7 +163,7 @@ pub fn evaluate_denied(
     limits: ScalarLimits,
     denial: Option<filament_exact::InjectedDenial>,
 ) -> (filament_eval::Evaluation, Meter) {
-    let graph = original.package.graph();
+    let graph = original.package.package().graph();
     let function = graph
         .function_by_identity(
             graph
@@ -168,7 +182,7 @@ pub fn evaluate_denied(
     };
     let mut meter = denied_meter(limits, denial);
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
-        &original.package,
+        original.package.package(),
         node,
         function.slots,
         Vec::new(),
@@ -224,16 +238,21 @@ fn generation_core(
     denial: Option<filament_exact::InjectedDenial>,
 ) -> usize {
     use filament_contract_codegen::{ClaimDisposition, ExactScalarRefusal, OperationProvenance};
-    let emission = fsl_package::emit_checked(
+    let emission = spine::package(
         &original.package,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        spine::PackageLimits::default(),
+        &fsl_replay::Cancel::new(),
     )
     .expect("original quantity source emits");
-    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
+    assert!(
+        emission.value().emission().omitted().is_empty(),
+        "{:?}",
+        emission.value().emission().omitted()
+    );
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let package = match CheckedPackageV2::read(
-        emission.package().bytes(),
+        emission.value().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -271,7 +290,7 @@ fn generation_core(
                     "unexpected bound refusal: {name}"
                 );
                 let refused = package
-                    .graph()
+                    .resolved_graph()
                     .nodes
                     .iter()
                     .find(|node| node.node_id == unbounded_type)
@@ -357,7 +376,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             panic!("{name}: {:?}", claim.result);
         };
         assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
-        let graph = authority.package.graph();
+        let graph = authority.package.package().graph();
         let function = graph
             .function_by_identity(graph.function_identity(name).expect("original identity"))
             .expect("original function");
@@ -394,7 +413,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         for (index, operand) in operands.into_iter().enumerate() {
             let mut input_meter = Meter::new(operand_limits());
             let input = fsl_eval::value::evaluate_closed_with_frame(
-                &authority.package,
+                authority.package.package(),
                 operand,
                 function.slots,
                 Vec::new(),
@@ -428,7 +447,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                     &|node| {
                         let mut leaf_meter = Meter::new(operand_limits());
                         let leaf = fsl_eval::value::evaluate_closed_with_frame(
-                            &authority.package,
+                            authority.package.package(),
                             node,
                             function.slots,
                             Vec::new(),
@@ -469,7 +488,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                     if let Some(key) = quantity.unit().declared_key() {
                         // The emitted declared quantity type must join the original FSL key.
                         assert!(package
-                            .graph()
+                            .resolved_graph()
                             .nodes
                             .iter()
                             .any(|node| same_key(&node.node_id, key)));
@@ -727,7 +746,9 @@ pub fn accounting(meter: &Meter, events: &[filament_exact::AdmittedCharge], tota
             LimitKind::ScaleExpansion
             | LimitKind::TextInputBytes
             | LimitKind::TextScalars
-            | LimitKind::NormalizedScalars => 0,
+            | LimitKind::NormalizedScalars
+            | LimitKind::ProjectionBytes
+            | LimitKind::LiveOccurrences => 0,
         };
         assert_eq!(meter.consumed(kind), expected, "{kind:?}");
     }

@@ -5,7 +5,6 @@
 mod source;
 
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
@@ -29,23 +28,23 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
         source::HEADER,
         source::UNITS,
     );
-    let (raw, unit) = source::parsed("namespace", &text);
-    let checked = PackageDeclarations::assemble(
-        raw,
-        "agent-ix/tc187-p8".to_owned(),
-        unit,
-        SelectedModels::default(),
-        Vec::new(),
+    let parsed = source::parsed("namespace", &text);
+    let checked = source::checked(
+        &parsed,
+        "agent-ix/tc187-p8",
+        &fsl_model_intake::ModelPackageInput::new(),
     )
-    .expect("separate namespaces assemble")
-    .check(CheckingLimits::default())
     .expect("record and quantity parameters check");
-    let callable = checked.callable("inspect").expect("original function");
+    let callable = checked
+        .package()
+        .graph()
+        .callable("inspect")
+        .expect("original function");
     assert!(matches!(
         callable.parameters,
         [(_, ValueType::Composite(_)), (_, ValueType::Quantity(_))]
     ));
-    let admitted = source::emitted(checked, None);
+    let admitted = source::emitted(&checked, None);
     let nodes = &admitted.resolved_graph().nodes;
     let named: Vec<_> = nodes
         .iter()
@@ -80,18 +79,19 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
             })
         })
         .expect("inspect emitted");
-    let filament_contract_ir::CheckedTerm::Aggregate { members } = admitted
+    let filament_contract_ir::CheckedTerm::Aggregate { members, .. } = admitted
         .term(&function.node_id)
         .expect("original function term")
     else {
         panic!("function aggregate");
     };
-    let filament_contract_ir::CheckedTerm::Binding { name, value } = &members[0] else {
+    let filament_contract_ir::CheckedTerm::Binding { name, value, .. } = &members[0] else {
         panic!("parameters binding");
     };
     assert_eq!(name.as_ref(), "parameters");
     let filament_contract_ir::CheckedTerm::Aggregate {
         members: parameters,
+        ..
     } = value.as_ref()
     else {
         panic!("parameter group: {value:?}");
@@ -121,8 +121,14 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
     let refusal = PackageDeclarations::assemble_units(
         "agent-ix/tc187-p8-linked".to_owned(),
         vec![
-            source::parsed("first", &first),
-            source::parsed("second", &second),
+            {
+                let parsed = source::parsed("first", &first);
+                (parsed.source().reference().clone(), parsed.unit().clone())
+            },
+            {
+                let parsed = source::parsed("second", &second);
+                (parsed.source().reference().clone(), parsed.unit().clone())
+            },
         ],
         SelectedModels::default(),
         Vec::new(),
@@ -173,6 +179,7 @@ fn quantity_is_reserved_at_the_record_name() {
     u32();
     let text = format!("{}record Quantity {{ ready: Boolean; }}", source::HEADER);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "reserved"),
         "reserved.native",
         text.as_bytes(),

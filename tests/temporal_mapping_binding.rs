@@ -9,15 +9,8 @@ use filament_contract_ir::{
     TemporalForm,
 };
 use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
-use fsl_semantics::{
-    check::PackageDeclarations,
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
-};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// Emit once and admit twice: the packages have equal contents and distinct owners.
@@ -29,36 +22,38 @@ fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.event-position.false-extension/v1";
 model M = "acme/orders";
-temporal Due using t over (g: M::Gadget) clock "events" on origin {
+temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     eventually[0,2] holds(true)
 }
 "#;
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
-        "temporal-binding.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+            path: "temporal-binding.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
-    .expect("the temporal source parses");
-    assert!(parsed.diagnostics().is_empty());
-    let raw = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([document.as_slice()]).expect("the domain document reads"),
+    .expect("real temporal source stages");
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([document.as_slice()]).expect("original model input"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("the selected model admits");
-    let graph = PackageDeclarations::assemble(
-        raw,
+    .expect("real selected model admission");
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
         "agent-ix/temporal-binding".to_owned(),
-        unit,
-        models,
-        Vec::new(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
     )
-    .expect("the package assembles")
-    .check(CheckingLimits::default())
-    .expect("the temporal package checks");
+    .expect("real semantic checking");
+    let graph = checked.value().package().graph().clone();
     let selections: Vec<_> = graph
         .temporal_clauses()
         .iter()

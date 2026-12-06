@@ -57,19 +57,18 @@ import with `MissingImport`, locating it at the model-root owner's identity.
 
 ## Version lock
 
-The lock is `Cargo.lock`. `Cargo.toml` names each first-party repository by
-branch `main`, and the lock fixes that branch to one commit, so all the crates
-of a repository resolve to the same revision. FSL's lowering and the code
-generator share one set of Contract IR types. The table is generated from the
-lock file.
+`Cargo.toml` selects repository sources by branch, tag or revision. `Cargo.lock`
+records the resolved commits and package identities. Shared model and kernel
+types use matching source selectors. Some upstream repositories retain multiple
+source identities.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lock-dark.svg">
-  <img alt="The version lock is Cargo.lock. It pins filament-spec-language, filament-core-data, filament-canonical, filament-contract-ir, filament-eval, filament-semantic-value, ix-trace-rs, filament-contract-codegen, filament-contract-runtime, filament-driver, filament-exact, filament-mltl, filament-observation, quire-rs, filament-specification, filament-verification-contracts, filament-walk, tl-mltl, tl-syntax each to one exact commit, so every crate of a repository resolves to a single copy." src="docs/images/lock-light.svg">
+  <img alt="Repository sources and their dependency relationships in the version lock." src="docs/images/lock-light.svg">
 </picture>
 
-To move the lock, run `cargo update -p <crate>` for the repository you want and
-commit the new `Cargo.lock` together with a passing test run.
+To update a dependency, adjust its manifest selector when needed, regenerate the
+lock with Cargo, and run the focused tests for its consumers.
 
 ## Filament ecosystem
 

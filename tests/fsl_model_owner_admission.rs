@@ -16,17 +16,9 @@ use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedTerm,
 };
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_package::{emit_checked, CheckedPackage};
-use fsl_semantics::{
-    check::PackageDeclarations,
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
-};
-use ix_trace_rs::trace;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
 /// The version the authored domain package document carries.
@@ -66,35 +58,44 @@ fn unit_selecting() -> String {
 
 /// FSL's emitted package for `unit`: parse, form, model intake, assemble,
 /// check, link and emit, through the crates' public APIs.
+#[implements("IT-012-SC-01")]
 fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
-    let parsed = fsl_cst::parse(
-        SourceIdentity::new("agent-ix", "test:model-owner"),
-        "program.native",
-        unit.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &SourceIdentity::new("agent-ix", "test:model-owner"),
+            path: "program.native",
+            bytes: unit.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
     .expect("S1 admits the unit");
-    assert_eq!(parsed.diagnostics(), []);
-    let raw = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([document]).expect("domain package has its declared identity"),
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([document])
+            .expect("domain package has its declared identity"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
     .expect("the domain package admits");
-    let graph =
-        PackageDeclarations::assemble(raw, "agent-ix/it-012".to_owned(), unit, models, Vec::new())
-            .expect("the unit assembles")
-            .check(CheckingLimits::default())
-            .expect("the package checks");
-    let emission = emit_checked(
-        &CheckedPackage::link(graph),
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
+        "agent-ix/it-012".to_owned(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
+    )
+    .expect("the package checks");
+    let emission = fsl_replay::spine::package(
+        checked.value(),
+        fsl_replay::spine::PackageLimits::default(),
+        &cancel,
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted(), []);
-    emission.package().bytes().to_vec()
+    assert_eq!(emission.value().emission().omitted(), []);
+    emission.value().package().bytes().to_vec()
 }
 
 /// Supply the selected domain document by identity and the required features.
@@ -163,10 +164,8 @@ fn model_node_ids(package: &CheckedPackageV2) -> BTreeMap<String, CheckedNodeId>
         .collect()
 }
 
-fn operation_nodes(
-    package: &CheckedPackageV2,
-    operation: &str,
-) -> Vec<filament_contract_ir::CheckedNodeId> {
+#[implements("IT-013-SC-02", "IT-013-SC-03")]
+fn operation_nodes(package: &CheckedPackageV2, operation: &str) -> Vec<CheckedNodeId> {
     let node_ids = package
         .resolved_graph()
         .nodes
@@ -187,6 +186,7 @@ fn operation_nodes(
     node_ids
 }
 
+#[implements("IT-013-SC-02")]
 fn generated_scalar_claims(
     package: &CheckedPackageV2,
     operation: &str,

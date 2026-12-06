@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-022: atomic projection through the original native and TL owner APIs.
 
-use filament_contract_ir::{CheckedNodeId, CheckedPackageV2};
+use filament_mltl::observation::authority::clock;
 use filament_mltl::request::{
     self, ObservationInputs, RequestInput, TemporalInput, ValidatedTemporalRequest,
 };
-use filament_observation::authority::clock;
-use fsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
-use fsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
-use tl_mltl::{
+use filament_mltl::syntax::PropositionMapDocument;
+use filament_mltl::tl::{
     past::history::ValidatedPositionHistory,
     wire::{OwnerLimits, OwnerReadError, ValidatedTrace},
 };
-use tl_syntax::PropositionMapDocument;
+use fsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
+use fsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
+use fsl_package::{CheckedNodeId, CheckedPackageV2};
+use ix_trace_rs::implements;
 
 use super::{
     AdmittedObservationRevision, MappingBindingRefusal, TlFormulaComponent, TlFormulaError,
@@ -286,8 +287,8 @@ pub enum TlProjectionError {
     /// Original mapping admission refusal.
     #[error("projection mapping refused: {0:?}")]
     Binding(MappingBindingRefusal),
-    /// Every original unsupported dimension is retained.
-    #[error("the selected native subject has no supported TL mapping")]
+    /// The complete original classification is outside finite bridge support.
+    #[error("the selected native subject is outside finite bridge support")]
     Unsupported(Box<Classification>),
     /// Named missing premise; a missing value is never false.
     #[error("projection input is incomplete: {0:?}")]
@@ -312,21 +313,24 @@ pub enum TlProjectionError {
     /// Original typed TL producer/reader failure.
     #[error("TL owner admission refused: {0}")]
     Owner(#[source] Box<OwnerReadError>),
+    /// Original typed Filament temporal-assessment reader refusal.
+    #[error("temporal assessment owner admission refused: {0}")]
+    AssessmentOwner(#[source] Box<filament_mltl::OwnerReadError>),
     /// Preserve original syntax-owner refusals without a copied wire record.
     #[error("TL proposition map refused: {0}")]
-    PropositionMap(tl_syntax::PropositionMapError),
+    PropositionMap(filament_mltl::syntax::PropositionMapError),
     /// Original strict syntax reader failure.
     #[error("TL syntax reader refused: {0}")]
-    SyntaxRead(tl_syntax::StrictDocumentReadError),
+    SyntaxRead(filament_mltl::syntax::StrictDocumentReadError),
     /// Original owner canonical encoding failure.
     #[error("TL syntax encoding refused: {0}")]
     SyntaxEncoding(#[source] serde_json::Error),
     /// Original position-history constructor failure.
     #[error("TL history constructor refused: {0}")]
-    History(#[source] tl_mltl::HistoryError),
+    History(#[source] filament_mltl::tl::HistoryError),
     /// Original exact-number constructor failure.
     #[error("TL clock number refused: {0}")]
-    ExactNumber(#[source] tl_mltl::ExactNumberError),
+    ExactNumber(#[source] filament_mltl::tl::ExactNumberError),
     /// An IR value in the record holds a non-integer JSON number.
     #[error("correspondence encoding refused a non-integer number")]
     NonIntegerNumber,
@@ -349,10 +353,24 @@ pub enum TlProjectionError {
         #[source]
         owner: Option<Box<OwnerReadError>>,
     },
+    /// Assessment owner stopped at the bridge's lowered byte ceiling.
+    #[error("projection bytes limit reached: {value} > {setting}")]
+    AssessmentLimitReached {
+        /// Original bridge counter whose byte ceiling was lowered.
+        limit: TlProjectionLimit,
+        /// First excess byte, always `setting + 1`.
+        value: u64,
+        /// Effective bridge byte ceiling.
+        setting: u64,
+        /// Original assessment owner refusal, retained without conversion.
+        #[source]
+        owner: Box<filament_mltl::OwnerReadError>,
+    },
 }
 
 impl TlProjectionError {
     /// Stable machine discriminator; callers need not branch on error text.
+    #[implements("IT-022-SC-14", "FR-350-AC-8")]
     pub const fn code(&self) -> TlProjectionCode {
         match self {
             Self::Binding(_) => TlProjectionCode::Binding,
@@ -363,6 +381,7 @@ impl TlProjectionError {
             Self::NativeClock(_) => TlProjectionCode::NativeClock,
             Self::Formula(_) => TlProjectionCode::Formula,
             Self::Owner(_)
+            | Self::AssessmentOwner(_)
             | Self::PropositionMap(_)
             | Self::SyntaxRead(_)
             | Self::SyntaxEncoding(_)
@@ -370,7 +389,9 @@ impl TlProjectionError {
             | Self::ExactNumber(_) => TlProjectionCode::Owner,
             Self::NonIntegerNumber | Self::Canonical(_) => TlProjectionCode::Encoding,
             Self::Correspondence => TlProjectionCode::CorrespondenceMismatch,
-            Self::LimitReached { .. } => TlProjectionCode::LimitReached,
+            Self::LimitReached { .. } | Self::AssessmentLimitReached { .. } => {
+                TlProjectionCode::LimitReached
+            }
         }
     }
 }
@@ -405,7 +426,7 @@ impl TlInput {
 pub struct ValidatedTlProjection<'a> {
     package: &'a CheckedPackageV2,
     bytes: Vec<u8>,
-    source: &'a filament_contract_ir::CheckedSourceMapEntry,
+    source: &'a fsl_package::CheckedSourceMapEntry,
     formula: TlFormulaComponent,
     propositions: PropositionMapDocument,
     input: TlInput,
@@ -439,7 +460,7 @@ impl<'a> ValidatedTlProjection<'a> {
         &self.bytes
     }
     /// Original admitted source occurrence and all exact half-open source spans.
-    pub fn source(&self) -> &'a filament_contract_ir::CheckedSourceMapEntry {
+    pub fn source(&self) -> &'a fsl_package::CheckedSourceMapEntry {
         self.source
     }
     /// Actual owner-admitted formula and original predicate relation.
@@ -553,8 +574,8 @@ fn check_intervals(
     subject: &TemporalSubjectView<'_>,
     budget: &mut Budget,
 ) -> Result<(), TlProjectionError> {
-    use filament_contract_ir::CheckedOperationInterval as Interval;
     use fsl_package::checked_views::FormulaOperation as Op;
+    use fsl_package::CheckedOperationInterval as Interval;
     budget.charge(subject.formula_graph().len(), None)?;
     for node in subject.formula_graph() {
         if !matches!(
@@ -594,6 +615,7 @@ fn check_intervals(
 
 /// Project one actual native instance atomically through the selected owner readers.
 /// No evaluator, callback, mirror record or content-derived identity is used.
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
 pub fn project_tl<'a>(
     package: &'a CheckedPackageV2,
     subject: &TemporalSubjectView<'a>,
@@ -663,7 +685,8 @@ fn project_with<'a>(
         observations: selection.observations,
     };
     let owner_limits = owners::limits(selection.owner_limits, limits.max_bytes);
-    let owner_error = |error| owners::error(error, selection.owner_limits, limits.max_bytes);
+    let owner_error =
+        |error| owners::assessment_error(error, selection.owner_limits, limits.max_bytes);
     let document = request::derive(request_input, owner_limits).map_err(owner_error)?;
     budget.bytes(document.bytes().len())?;
     let request =

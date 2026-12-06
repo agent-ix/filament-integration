@@ -127,7 +127,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
             path: "fr018-ledger.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -563,6 +563,7 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
 
 fn family_checked(source: &str) -> fsl_package::CheckedPackage {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
         "fr018-ledger.native",
         source.as_bytes(),
@@ -580,7 +581,11 @@ fn family_checked(source: &str) -> fsl_package::CheckedPackage {
             Vec::new(),
         )
         .expect("original source assembles")
-        .check(filament_semantic_value::checking::CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("original source checks"),
     )
 }

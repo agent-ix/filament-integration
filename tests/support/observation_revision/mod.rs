@@ -4,17 +4,17 @@
 
 #![allow(dead_code)] // Each target uses a different part of the fixture.
 
-use filament_observation::authority::{
+use filament_mltl::observation::authority::{
     self as a, bundle, AuthoritySelection, Context, Document, History, Limits, OpenClosed,
     SubjectSelection, TemporalBoundary,
 };
-use filament_observation::{
+use filament_mltl::observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
     Identity, Member, ObservationBinding, PackageSelection, QualifiedObservation, QualifiedSubject,
     ResourceLimits, ScopeKind, ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind,
     ValueState, Visibility, NATIVE_LINKED_PACKAGE_FORMAT, PRODUCER_INTERFACE_VERSION,
 };
-use filament_observation::{ProducerConfiguration, Revision};
+use filament_mltl::observation::{ProducerConfiguration, Revision};
 
 pub fn id(text: &str) -> Identity {
     Identity::new(text)
@@ -161,11 +161,11 @@ impl Fixture {
                     } else {
                         i128::from(shape.start + offset)
                     },
-                    ingestion_time_nanos: if shape.form == Form::Timestamp {
+                    ingestion_time_nanos: Some(if shape.form == Form::Timestamp {
                         6
                     } else {
                         i128::from(shape.start + offset) + 1
-                    },
+                    }),
                     causal_relationship_identity: None,
                     clock_identity: id(clock),
                     clock_revision: id("clock-version"),
@@ -239,6 +239,7 @@ impl Fixture {
             },
             expected_subject: subject,
             relationships: vec![],
+            relationship_extents: vec![],
             required_relationships: vec![],
             scope: ScopeSelection {
                 population_identity: id("candidate"),
@@ -540,6 +541,7 @@ impl Fixture {
             a::closure::read(closure.bytes(), c, &closure_selection, limits()).unwrap();
         let completeness_selection = a::completeness::Selection::new(
             id("boundary"),
+            self.boundary(),
             self.qualified
                 .records()
                 .iter()
@@ -644,7 +646,7 @@ impl Fixture {
                         )
                         .unwrap(),
                         self.interval(self.point(), self.point()),
-                        self.point() + 1,
+                        Some(self.point() + 1),
                     ),
                     limits(),
                 )

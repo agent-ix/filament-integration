@@ -39,6 +39,7 @@ fn source(declarations: &str) -> String {
 
 fn parsed_unit(identity: &str, source: &str) -> (RawSourceRef, fsl_forms::ParsedUnit) {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "tc187-u11.native",
         source.as_bytes(),

@@ -59,6 +59,7 @@ fn limits(integer_bits: u64, unit_edges: u64, work_units: u64, result_units: u64
         value_occurrences: 1,
         work_units,
         result_units,
+        projection_bytes: 0,
     }
 }
 

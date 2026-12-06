@@ -32,6 +32,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn selected_vector(id: &str) -> &'static QualificationVector {
@@ -156,6 +157,7 @@ fn observed_binary(
         operation.symbol()
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee.native",
         source.as_bytes(),
@@ -178,7 +180,11 @@ fn observed_binary(
     );
     let package = CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("S4 checks the IEEE source"),
     );
     let evaluation = package
@@ -229,6 +235,7 @@ fn observed_sqrt(
          {{ filament::value::ieee::sqrt(a) }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-root.native",
         source.as_bytes(),
@@ -251,7 +258,11 @@ fn observed_sqrt(
     );
     let package = CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("S4 checks the IEEE square-root source"),
     );
     let evaluation = package
@@ -310,6 +321,7 @@ fn checked_float_source(function: &str) -> CheckedPackage {
          profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-callable.native",
         source.as_bytes(),
@@ -332,7 +344,11 @@ fn checked_float_source(function: &str) -> CheckedPackage {
     );
     CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("S4 checks the IEEE callable source"),
     )
 }
@@ -1001,6 +1017,7 @@ fn ieee_limits(integer_bits: u64, occurrences: u64, work: u64, results: u64) -> 
         value_occurrences: occurrences,
         work_units: work,
         result_units: results,
+        projection_bytes: 0,
     }
 }
 
@@ -1179,6 +1196,7 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
          function equal using v(a: Float32[nearest-even], b: Float32[nearest-even]): \
          Boolean pure { a = b }\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-equal.native",
         source.as_bytes(),
@@ -1201,7 +1219,11 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
     );
     let package = CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("S4 checks the IEEE comparison source"),
     );
     let evaluation = package
@@ -1453,6 +1475,7 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
          function mixed using v(a: Float32[nearest-even], b: Float64[nearest-even]): \
          Boolean pure { a = b }\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-mixed.native",
         source.as_bytes(),
@@ -1474,14 +1497,26 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
             .expect("the selected IEEE profile admits"),
     );
     let refusals = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("S4 refuses mixed IEEE widths");
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-width refusal: {refusals:?}");
     };
     assert_eq!(
-        refusal.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+        *refusal.cause,
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven)
+            )),
+            right_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven)
+            )),
+        }
     );
     let mut meter = Meter::new(LIMITS);
     let runtime = compare_ieee(
@@ -1495,12 +1530,13 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     assert!(meter.admitted_charges().is_empty(), "no runtime charge");
 }
 
-fn assert_f20_source_admission_refusal(function: &str) {
+fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{function}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-f20.native",
         source.as_bytes(),
@@ -1526,14 +1562,17 @@ fn assert_f20_source_admission_refusal(function: &str) {
             .expect("the selected IEEE profile admits"),
     );
     let refusals = declarations
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("S4 refuses F20 before evaluation");
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one F20 refusal: {refusals:?}");
     };
     assert_eq!(
-        refusal.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        *refusal.cause, expected,
         "F20 typed admission refusal for {function}"
     );
 }
@@ -1546,7 +1585,34 @@ fn tc193_f20_admission_refusals_have_no_charge() {
     assert!(operands.len() >= 2, "F20 names both IEEE widths");
     let left = u32::try_from(operands[0]).expect("F20 first operand is binary32");
     let right = operands[1];
-    for function in [
+    let float32 = filament_exact::ValueType::Float(filament_exact::FloatType::new(
+        IeeeWidth::Binary32,
+        RoundingMode::NearestEven,
+    ));
+    let float64 = filament_exact::ValueType::Float(filament_exact::FloatType::new(
+        IeeeWidth::Binary64,
+        RoundingMode::NearestEven,
+    ));
+    let expected = [
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left_type: Box::new(float32.clone()),
+            right_type: Box::new(float64),
+        },
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Add,
+            left_type: Box::new(float32),
+            right_type: Box::new(filament_exact::ValueType::Int(
+                IntegerInterval::new(Integer::zero(), Integer::one()).expect("authored Int[0,1]"),
+            )),
+        },
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+    ];
+    for (function, expected) in [
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { a = b }",
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::totalOrder(a, b) }",
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::bitIdentical(a, b) }",
@@ -1554,8 +1620,8 @@ fn tc193_f20_admission_refusals_have_no_charge() {
         "function f using v(a: Float32[nearest-even], b: Int[0,1]): Float32[nearest-even] pure { a + b }",
         "function f using v(a: Float32[nearest-even]): Decimal[0,10;0,0;nearest-even] pure { convert<Decimal[0,10;0,0;nearest-even]>(a) }",
         "function f using v(a: Float32[nearest-even]): Int[0,1] pure { convert<Int[0,1]>(a) }",
-    ] {
-        assert_f20_source_admission_refusal(function);
+    ].into_iter().zip(expected) {
+        assert_f20_source_admission_refusal(function, expected);
     }
     let mut meter = Meter::new(ieee_limits(0, 0, 0, 0));
     for comparison in IeeeComparison::ALL {

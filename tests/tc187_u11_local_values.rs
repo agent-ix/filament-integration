@@ -17,6 +17,7 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-local-values"),
         "tc187-u11-local-values.native",
         source.as_bytes(),

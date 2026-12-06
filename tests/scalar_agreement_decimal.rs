@@ -15,7 +15,7 @@ use filament_specification::{vectors_of, TestCase};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
-    check::{CheckCause, CheckRefusal, PackageDeclarations},
+    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
 use ix_trace_rs::trace;
@@ -31,6 +31,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn decimal(coefficient: i64, scale: u32) -> Decimal {
@@ -102,6 +103,7 @@ fn qsl_binary(
          function f using v(a: {left_type}, b: {right_type}): {result_type} pure {{ a {operator} b }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal"),
         "decimal.native",
         source.as_bytes(),
@@ -118,7 +120,11 @@ fn qsl_binary(
         Vec::new(),
     )
     .expect("S3 assembles the decimal function")
-    .check(CheckingLimits::default())
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
     .expect("S4 checks the decimal function");
     let package = CheckedPackage::link(graph);
     let mut meter = Meter::new(limits);
@@ -153,6 +159,7 @@ fn qsl_convert(
          function f using v(a: {input_type}): {result_type} pure {{ convert<{result_type}>(a) }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-convert"),
         "decimal.native",
         source.as_bytes(),
@@ -169,7 +176,11 @@ fn qsl_convert(
         Vec::new(),
     )
     .expect("S3 assembles decimal conversion")
-    .check(CheckingLimits::default())
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
     .expect("S4 checks decimal conversion");
     let package = CheckedPackage::link(graph);
     let mut meter = Meter::new(limits);
@@ -196,7 +207,7 @@ fn qsl_decimal_literal(
     body: &str,
     result_type: &str,
     limits: ScalarLimits,
-) -> Result<(Outcome<Value>, Vec<ValueLoss>, Meter), Vec<CheckRefusal>> {
+) -> Result<(Outcome<Value>, Vec<ValueLoss>, Meter), Vec<SemanticCheckRefusal>> {
     qsl_decimal_literal_with_denial(body, result_type, limits, None)
 }
 
@@ -205,13 +216,14 @@ fn qsl_decimal_literal_with_denial(
     result_type: &str,
     limits: ScalarLimits,
     denial: Option<filament_exact::InjectedDenial>,
-) -> Result<(Outcome<Value>, Vec<ValueLoss>, Meter), Vec<CheckRefusal>> {
+) -> Result<(Outcome<Value>, Vec<ValueLoss>, Meter), Vec<SemanticCheckRefusal>> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(): {result_type} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-literals"),
         "decimal.native",
         source.as_bytes(),
@@ -228,7 +240,11 @@ fn qsl_decimal_literal_with_denial(
         Vec::new(),
     )
     .expect("S3 assembles Decimal literal source")
-    .check(CheckingLimits::default())?;
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )?;
     let package = CheckedPackage::link(graph);
     let mut meter = match denial {
         Some(denial) => Meter::new(limits).with_injected_denial(denial),
@@ -463,6 +479,7 @@ fn limits(
         value_occurrences: occurrences,
         work_units: work,
         result_units: results,
+        projection_bytes: 0,
     }
 }
 
@@ -765,6 +782,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
          function f using v(a: T): T pure {{ a }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d10"),
         "decimal.native",
         source.as_bytes(),
@@ -796,7 +814,11 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
             return false;
         }
     };
-    match declarations.check(CheckingLimits::default()) {
+    match declarations.check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    ) {
         Ok(_) => true,
         Err(refusals) => {
             assert!(!refusals.is_empty());
@@ -823,6 +845,7 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLim
          function f using v(a: {type_spelling}): {type_spelling} pure {{ a }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-membership"),
         "decimal.native",
         source.as_bytes(),
@@ -839,7 +862,11 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLim
         Vec::new(),
     )
     .expect("S3 assembles membership function")
-    .check(CheckingLimits::default())
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
     .expect("S4 checks membership function");
     let package = CheckedPackage::link(graph);
     let mut meter = Meter::new(limits);
@@ -1419,7 +1446,7 @@ fn d24() {
     }
 }
 
-fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
+fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1428,6 +1455,7 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
          function f using v(p: P, r: R): {result} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d25"),
         "decimal.native",
         text.as_bytes(),
@@ -1448,7 +1476,11 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<CheckRefusal>> {
         Vec::new(),
     )
     .expect("S3 assembles D25 source")
-    .check(CheckingLimits::default())
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
     .map(|_| ())
 }
 
@@ -1459,7 +1491,7 @@ fn d25() {
         panic!("S4 must report one mixed-profile refusal: {refusals:?}");
     };
     assert_eq!(
-        refusal.cause,
+        *refusal.cause,
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
     );
     for (body, result_type) in [
@@ -1472,7 +1504,7 @@ fn d25() {
             panic!("D25 {body} must have one ambiguous-literal refusal: {refusals:?}");
         };
         assert_eq!(
-            refusal.cause,
+            *refusal.cause,
             CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)
         );
     }
@@ -1644,7 +1676,7 @@ fn d28() {
             panic!("D28 {body} must have one type-mismatch refusal: {refusals:?}");
         };
         assert_eq!(
-            refusal.cause,
+            *refusal.cause,
             CheckCause::IllTyped(IllTypedCause::TypeMismatch)
         );
     }
@@ -1697,6 +1729,7 @@ fn d29() {
     {
         let source = format!("{HEADER}{body}");
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             source.as_bytes(),
@@ -1716,6 +1749,7 @@ fn d29() {
         assert_eq!(source.matches(missing_mode).count(), 1);
         let exact_source = source.replace(missing_mode, explicit_mode);
         let exact_parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             exact_source.as_bytes(),
@@ -1737,7 +1771,11 @@ fn d29() {
             Vec::new(),
         )
         .expect("S3 assembles the explicit exact source")
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect("S4 admits the explicit exact counterpart");
 
         // RT has an explicit rounding carrier, not a source-parser default.

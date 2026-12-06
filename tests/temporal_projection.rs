@@ -7,14 +7,14 @@ use filament_integration::temporal::{
     project_tl, MappingBindingRefusal, NativeProjectionInput, TlInput, TlLimits, TlMissingPremise,
     TlProjectionError, TlProjectionPremise, TL_CORRESPONDENCE_PROFILE,
 };
+use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::request::TemporalLane;
-use filament_observation::authority::OpenClosed;
+use filament_mltl::syntax::PropositionId;
+use filament_mltl::OwnerReadErrorCode;
 use fsl_eval::temporal::ProgressClosure;
 use fsl_eval::temporal::Valuation;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
 use ix_trace_rs::trace;
-use tl_mltl::wire::OwnerReadErrorCode;
-use tl_syntax::PropositionId;
 
 #[path = "support/temporal_projection.rs"]
 mod projection_support;
@@ -73,13 +73,13 @@ fn genuine_origin_complete_past_history_retains_values_and_clock() {
             assert_eq!(
                 history.document().clock(),
                 Some(&if sample {
-                    tl_mltl::ClockBinding::FixedSample {
-                        epoch: tl_mltl::ExactNumber::new(0, 1).unwrap(),
-                        period: tl_mltl::ExactNumber::new(1, 1).unwrap(),
+                    filament_mltl::tl::ClockBinding::FixedSample {
+                        epoch: filament_mltl::tl::ExactNumber::new(0, 1).unwrap(),
+                        period: filament_mltl::tl::ExactNumber::new(1, 1).unwrap(),
                         unit: "nanoseconds".into(),
                     }
                 } else {
-                    tl_mltl::ClockBinding::EventPosition
+                    filament_mltl::tl::ClockBinding::EventPosition
                 })
             );
         });
@@ -90,7 +90,7 @@ fn genuine_origin_complete_past_history_retains_values_and_clock() {
 #[test]
 fn local_subject_cannot_use_an_independently_admitted_equal_classification() {
     with_case("holds(true)", false, |case| {
-        let (_, foreign, clause) = packages("holds(true)", EVENT);
+        let (_, foreign, clause, _) = packages("holds(true)", EVENT);
         let foreign_subject = temporal_subject(&foreign, &clause).expect("foreign checked subject");
         let classification =
             mapping_support(&foreign_subject, Closure::Complete).expect("foreign classification");
@@ -521,7 +521,7 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
                 "filament.temporal.timestamped-event.finite-window/v1",
             ),
         ] {
-            let (package, _, clause) = packages(formula, profile);
+            let (package, _, clause, _) = packages(formula, profile);
             let subject = temporal_subject(&package, &clause).unwrap();
             let classification = mapping_support(&subject, Closure::Complete).unwrap();
             let result = project_tl(
@@ -538,6 +538,40 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
             };
             assert_eq!(*retained, classification);
         }
+    });
+}
+
+#[trace("IT-022-SC-05", "FR-350-AC-2", "FR-350-AC-3")]
+#[test]
+fn finite_projection_retains_the_supported_infinite_target_before_reading_native_premises() {
+    with_case("holds(true)", false, |case| {
+        let (package, _, clause, _) = packages(
+            "once[0,1] holds(true)",
+            "filament.temporal.infinite-trace/v1",
+        );
+        let subject = temporal_subject(&package, &clause).expect("original infinite subject");
+        let classification =
+            mapping_support(&subject, Closure::Complete).expect("owner classification");
+        assert!(matches!(
+            classification.support,
+            fsl_package::checked_views::Support::Supported {
+                target: fsl_package::checked_views::Target::InfiniteTrace,
+                ..
+            }
+        ));
+        let result = project_tl(
+            &package,
+            &subject,
+            &classification,
+            Closure::Complete,
+            case.native,
+            case.selection,
+            TlLimits::default(),
+        );
+        let Err(TlProjectionError::Unsupported(retained)) = result else {
+            panic!("the finite bridge must refuse before interpreting unrelated native premises");
+        };
+        assert_eq!(*retained, classification);
     });
 }
 
@@ -603,9 +637,9 @@ fn each_bounded_future_operator_preserves_independent_surrounding_target() {
                     assert_eq!(
                         projection.formula().formula().semantic_profile(),
                         if surrounding == Closure::Complete {
-                            tl_syntax::SemanticProfile::ClosedTraceV1
+                            filament_mltl::syntax::SemanticProfile::ClosedTraceV1
                         } else {
-                            tl_syntax::SemanticProfile::OnlinePrefixV1
+                            filament_mltl::syntax::SemanticProfile::OnlinePrefixV1
                         }
                     );
                 });
@@ -646,6 +680,15 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
             (
                 "wrong binding",
                 |r| r.binding.clock_name = "another-clock".into(),
+                Box::new(|e| matches!(e, TlProjectionError::NativeClock(_))),
+            ),
+            (
+                "timed clock cannot replace the finite position clock",
+                |r| {
+                    r.binding.parameters = fsl_package::ClockConfiguration::Timed {
+                        unit: "nanoseconds".into(),
+                    }
+                },
                 Box::new(|e| matches!(e, TlProjectionError::NativeClock(_))),
             ),
             (
@@ -882,12 +925,130 @@ fn fixed_sample_clock_matches_the_owner_anchor_and_units_are_never_converted() {
         with_case("once[0,0] holds(true)", true, |case| {
             let error = case.project(TlLimits::default()).expect_err("past unit");
             // The TL request owner's own refusal (filament-mltl FR-001-AC-9), exactly.
-            let TlProjectionError::Owner(owner) = &error else {
+            let TlProjectionError::AssessmentOwner(owner) = &error else {
                 panic!("tl-projection-owner required: {error:?}")
             };
             assert_eq!(owner.code(), OwnerReadErrorCode::ExpectedMismatch);
             assert_eq!(owner.field(), "clockBinding");
         });
+    });
+}
+
+#[trace("IT-022-SC-14", "FR-350-AC-8")]
+#[test]
+fn exact_trace_output_ceiling_admits_and_one_less_retains_the_original_wire_refusal() {
+    use filament_mltl::tl::wire;
+
+    with_case("holds(true)", false, |case| {
+        let baseline = case
+            .project(TlLimits::default())
+            .expect("complete projection");
+        let TlInput::Future(trace) = baseline.input() else {
+            panic!("real future trace required");
+        };
+        let mut exact = case.selection;
+        exact.owner_limits.max_output_bytes = trace.bytes().len();
+        let admitted = wire::trace::derive(trace.document(), exact.owner_limits)
+            .expect("real wire owner admits its exact output ceiling");
+        assert_eq!(admitted.bytes(), trace.bytes());
+        let mut below = exact;
+        below.owner_limits.max_output_bytes -= 1;
+        let original = wire::trace::derive(trace.document(), below.owner_limits)
+            .expect_err("real wire owner refuses one missing output byte");
+        assert_eq!(
+            original.code(),
+            wire::OwnerReadErrorCode::ResourceIncomplete
+        );
+        assert_eq!(original.field(), "outputBytes");
+        let error = project_tl(
+            case.package,
+            case.subject,
+            case.classification,
+            case.surrounding,
+            case.native,
+            below,
+            TlLimits::default(),
+        )
+        .expect_err("bridge retains the wire owner's original refusal");
+        let TlProjectionError::Owner(retained) = error else {
+            panic!("wire owner refusal required: {error:?}");
+        };
+        assert_eq!(*retained, original);
+    });
+}
+
+#[trace("IT-022-SC-14", "FR-350-AC-8")]
+#[test]
+fn exact_assessment_output_ceiling_admits_and_one_less_retains_the_original_owner_refusal() {
+    use filament_mltl::request::{self, RequestInput, TemporalInput};
+
+    with_case("holds(true)", false, |case| {
+        let baseline = case
+            .project(TlLimits::default())
+            .expect("complete projection");
+        let wire: serde_json::Value = serde_json::from_slice(baseline.request().bytes())
+            .expect("original canonical assessment request");
+        let length_without_limit =
+            baseline.request().bytes().len() - wire["limits"]["maxOutputBytes"].to_string().len();
+        // The limit is in the envelope; the content identity retains its fixed width.
+        let output_bytes =
+            length_without_limit + baseline.request().bytes().len().to_string().len();
+        assert_eq!(
+            length_without_limit + output_bytes.to_string().len(),
+            output_bytes
+        );
+        let mut exact = case.selection;
+        exact.owner_limits.max_output_bytes = output_bytes;
+        let input = match baseline.input() {
+            TlInput::Future(trace) => TemporalInput::Future(trace),
+            TlInput::Past(history) => TemporalInput::Past(history),
+        };
+        let request_input = RequestInput {
+            formula: baseline.formula().formula(),
+            proposition_map: baseline.propositions(),
+            input,
+            clock: exact.clock,
+            subject_identity: baseline.request().subject_identity(),
+            correspondence_identity: TL_CORRESPONDENCE_PROFILE,
+            anchor: baseline.anchor(),
+            observations: exact.observations,
+        };
+        let expected = request::derive(request_input, exact.owner_limits)
+            .expect("real assessment owner admits the independently counted exact ceiling");
+        assert_eq!(expected.bytes().len(), output_bytes);
+        let admitted = project_tl(
+            case.package,
+            case.subject,
+            case.classification,
+            case.surrounding,
+            case.native,
+            exact,
+            TlLimits::default(),
+        )
+        .expect("exact assessment output ceiling");
+        assert_eq!(admitted.request().bytes(), expected.bytes());
+
+        let mut below = exact;
+        below.owner_limits.max_output_bytes =
+            output_bytes.checked_sub(1).expect("nonempty request");
+        let original = request::derive(request_input, below.owner_limits)
+            .expect_err("real assessment reader refuses one missing output byte");
+        assert_eq!(original.code(), OwnerReadErrorCode::ResourceIncomplete);
+        assert_eq!(original.field(), "outputBytes");
+        let error = project_tl(
+            case.package,
+            case.subject,
+            case.classification,
+            case.surrounding,
+            case.native,
+            below,
+            TlLimits::default(),
+        )
+        .expect_err("bridge retains the assessment owner's refusal");
+        let TlProjectionError::AssessmentOwner(retained) = error else {
+            panic!("assessment owner refusal required: {error:?}");
+        };
+        assert_eq!(*retained, original);
     });
 }
 
@@ -998,7 +1159,7 @@ fn a_rational_clock_is_refused_as_a_clock_representation_under_every_unit() {
 #[trace("IT-022-SC-07", "IT-022-SC-16", "FR-350-AC-9")]
 #[test]
 fn contradicted_completeness_is_a_native_premise_and_incomplete_is_incomplete_input() {
-    use filament_observation::authority::completeness::FactStatus;
+    use filament_mltl::observation::authority::completeness::FactStatus;
     projection_support::with_completeness(FactStatus::Contradicted, || {
         with_case("holds(true)", false, |case| {
             let error = case.project(TlLimits::default()).expect_err("contradicted");

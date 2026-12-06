@@ -11,14 +11,12 @@ use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_package::{emit_checked, CheckedPackage};
-use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// The actual producer package and its independently read emitted V2 package.
 struct Admitted {
-    qsl: CheckedPackage,
+    qsl: fsl_replay::spine::CheckedUnit,
     ir: CheckedPackageV2,
 }
 
@@ -27,36 +25,45 @@ fn admit(source: &str) -> Admitted {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{source}"
     );
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "oracle-agreement"),
-        "oracle-agreement.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_replay::SourceIdentity::new("agent-ix", "oracle-agreement"),
+            path: "oracle-agreement.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
     .expect("the source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("the source forms");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "agent-ix/oracle-agreement".to_owned(),
-        unit,
-        SelectedModels::default(),
-        Vec::new(),
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("no selected domain packages"),
+        ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("the source assembles")
-    .check(CheckingLimits::default())
+    .expect("original empty model selection");
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
+        "agent-ix/oracle-agreement".to_owned(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
+    )
     .expect("the source checks");
-    let qsl = CheckedPackage::link(graph);
-    let emission = emit_checked(
-        &qsl,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+    let emission = fsl_replay::spine::package(
+        checked.value(),
+        fsl_replay::spine::PackageLimits::default(),
+        &cancel,
     )
     .expect("the real checked source emits");
     assert!(
-        emission.omitted().is_empty(),
+        emission.value().emission().omitted().is_empty(),
         "no selected claim is omitted"
     );
-    let bytes = emission.package().bytes();
+    let bytes = emission.value().package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emission JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
@@ -69,7 +76,10 @@ fn admit(source: &str) -> Admitted {
         CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         other => panic!("the emitted bytes must admit: {other:?}"),
     };
-    Admitted { qsl, ir }
+    Admitted {
+        qsl: checked.into_value(),
+        ir,
+    }
 }
 
 fn operation_nodes(package: &CheckedPackageV2, identity: &str) -> Vec<CheckedNodeId> {
@@ -102,6 +112,7 @@ fn limits() -> filament_exact::ScalarLimits {
         value_occurrences: 1024,
         work_units: 1024,
         result_units: 1024,
+        projection_bytes: 1024,
     }
 }
 
@@ -139,17 +150,19 @@ fn generated_boolean_negation_matches_the_actual_fsl_body() {
     };
     let identity = admitted
         .qsl
+        .package()
         .graph()
         .function_identity("negation")
         .expect("the admitted function identity");
     let body = admitted
         .qsl
+        .package()
         .graph()
         .function_by_identity(identity)
         .expect("the admitted function body");
     let mut qsl_meter = filament_exact::Meter::new(limits());
     let qsl = fsl_eval::value::evaluate_closed_with_frame(
-        &admitted.qsl,
+        admitted.qsl.package(),
         body.body,
         body.slots,
         Vec::new(),
@@ -265,6 +278,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
     .expect("the owner decoder reads the admitted key, without synthesizing an identity");
     let locations = admitted
         .qsl
+        .package()
         .graph()
         .occurrences()
         .filter(|(node, _, _)| node == &key)
@@ -276,7 +290,7 @@ fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operati
         "the selected emitted node has one actual source occurrence"
     );
     let mut qsl_meter = Meter::new(limits());
-    let observation = admitted.qsl.call_observing_applications(
+    let observation = admitted.qsl.package().call_observing_applications(
         &QualifiedName::unqualified("step").expect("declared source name"),
         vec![Value::Integer(Integer::from(4_i64))],
         &ObjectEnvironment::default(),
@@ -435,8 +449,16 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                 };
                 let function = admitted
                     .qsl
+                    .package()
                     .graph()
-                    .function_by_identity(admitted.qsl.graph().function_identity("truth").unwrap())
+                    .function_by_identity(
+                        admitted
+                            .qsl
+                            .package()
+                            .graph()
+                            .function_identity("truth")
+                            .unwrap(),
+                    )
                     .unwrap();
                 let mut expected = Vec::new();
                 for work in [1024, 0, 1] {
@@ -444,7 +466,7 @@ fn generated_boolean_truth_tables_preserve_typed_values_and_ordered_accounting()
                     allowance.work_units = work;
                     let mut meter = filament_exact::Meter::new(allowance);
                     let result = fsl_eval::value::evaluate_closed_with_frame(
-                        &admitted.qsl,
+                        admitted.qsl.package(),
                         function.body,
                         function.slots,
                         Vec::new(),

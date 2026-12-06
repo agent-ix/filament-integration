@@ -5,10 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_contract_ir::{
-    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
-};
-use filament_observation::authority::{
+use filament_mltl::observation::authority::{
     bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
     OpenClosed,
 };
@@ -27,6 +24,10 @@ use fsl_package::checked_views::instance_bound_atoms;
 use fsl_package::checked_views::{
     Activation, Classification, Closure, Support, Target, TemporalSubjectView,
 };
+use fsl_package::{
+    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+};
+use ix_trace_rs::implements;
 
 use super::{
     positions, Budget, NativeProjectionInput, TlMissingPremise as Missing,
@@ -50,6 +51,7 @@ pub(super) struct Facts<'subject, 'input> {
 }
 
 #[allow(clippy::too_many_arguments)] // All inputs are independent original owner values at this boundary.
+#[implements("IT-022-SC-05", "FR-350-AC-2", "FR-350-AC-3")]
 pub(super) fn check<'subject, 'input>(
     package: &CheckedPackageV2,
     subject: &'subject TemporalSubjectView<'_>,
@@ -63,6 +65,10 @@ pub(super) fn check<'subject, 'input>(
     super::super::validate_mapping_binding(package, subject, classification, surrounding)
         .map_err(Error::Binding)?;
     let target = match classification.support {
+        Support::Supported {
+            target: Target::InfiniteTrace,
+            ..
+        } => return Err(Error::Unsupported(Box::new(classification.clone()))),
         Support::Supported { target, .. } => target,
         Support::Unsupported { .. } => {
             return Err(Error::Unsupported(Box::new(classification.clone())))
@@ -457,7 +463,7 @@ fn check_captures<'a>(
         ordinal: native.occurrence.ordinal,
     };
     let obligation = ObligationKey::new(
-        native.occurrence.node.package.clone(),
+        native.occurrence.node.package.as_ref(),
         serde_json::to_vec(&(&native.occurrence.node, occurrence))
             .map_err(Error::SyntaxEncoding)?,
         native.occurrence.ordinal,

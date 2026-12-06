@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The finite backend retains inferred domains and the typed integer-modulus renderer refusal.
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -24,6 +23,7 @@ fn finite_kani_registry() -> filament_driver::AdmittedRegistry {
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
         wire: None,
+        fairness_kinds: None,
     }])
     .expect("finite Kani provider registers")
 }
@@ -43,7 +43,7 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
             path: "ir669-div07.native",
             bytes: source.as_bytes(),
             package_name: "ir-669-div07",
-            packages: &BTreeMap::new(),
+            packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
             cancel: Cancel::new(),
         },

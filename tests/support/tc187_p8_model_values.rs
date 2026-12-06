@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original model inputs and public intake for this selected-model cohort.
 
-use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::{AssemblyRefusal, PackageDeclarations},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
 use serde_json::{json, Value};
 
@@ -66,15 +64,17 @@ pub fn assemble(
     text: &str,
     missing_mass_root: bool,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "tc113-model-values"),
-        "model-values.native",
-        text.as_bytes(),
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "tc113-model-values"),
+            path: "model-values.native",
+            bytes: text.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &fsl_replay::Cancel::new(),
     )
     .expect("original source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
+    let unit = parsed.value().unit().clone();
     let documents = [
         document("acme/rpc", false),
         document("acme/flow", missing_mass_root),
@@ -89,7 +89,7 @@ pub fn assemble(
     )
     .expect("original models admit");
     PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
+        parsed.value().source().reference().clone(),
         "agent-ix/tc113-model-values".to_owned(),
         unit,
         selected,
@@ -101,7 +101,11 @@ pub fn checked(body: &str, clock: bool) -> CheckedPackage {
     CheckedPackage::link(
         assemble(&source(body, clock), false)
             .expect("original assembly")
-            .check(CheckingLimits::default())
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("original quantity source checks"),
     )
 }

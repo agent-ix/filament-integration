@@ -22,7 +22,6 @@ use filament_contract_ir::{
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
-use fsl_package::emit_checked;
 use ix_trace_rs::trace;
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;
@@ -130,11 +129,13 @@ fn selected_scalar_operations_match_independently_checked_fsl_bodies() {
     let rows = rows();
     let source = source(&rows);
     let producer = checked(&source);
-    let emission = emit_checked(
+    let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        fsl_replay::spine::PackageLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("original checked source emits");
+    let emission = emitted.value().emission();
     assert!(emission.omitted().is_empty());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
@@ -181,6 +182,7 @@ fn selected_scalar_operations_match_independently_checked_fsl_bodies() {
         generate_exact_scalar_oracles(&package, &items).expect("original operation items generate");
     assert_eq!(output.claim_map.items.len(), rows.len());
     let authority = checked(&source);
+    let authority = authority.package();
     let mut expected = Vec::new();
     let mut driver = String::from(
         r#"

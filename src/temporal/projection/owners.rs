@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mechanical construction and strict admission through original TL owners.
 
-use filament_contract_ir::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
-use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
-use tl_mltl::{
+use filament_mltl::syntax::{PropositionEntry, PropositionMapDocument, SyntaxArtifactLimits};
+use filament_mltl::tl::{
     fixed_sample_instant,
     past::history,
     wire::{
@@ -11,7 +10,9 @@ use tl_mltl::{
     },
     ClockBinding, ClockSample, ExactNumber, PositionHistoryDocument, PositionObservation,
 };
-use tl_syntax::{PropositionEntry, PropositionMapDocument, SyntaxArtifactLimits};
+use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
+use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
+use ix_trace_rs::implements;
 
 use super::super::{
     construct_tl_formula, formula::check_serialized_size, TlFormulaComponent, TlFormulaError,
@@ -37,24 +38,64 @@ pub(super) fn limits(original: OwnerLimits, max_bytes: u64) -> OwnerLimits {
     }
 }
 
-pub(super) fn error(error: OwnerReadError, original: OwnerLimits, max_bytes: u64) -> Error {
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
+fn bridge_byte_limit(
+    field: &str,
+    resource_incomplete: bool,
+    original: OwnerLimits,
+    max_bytes: u64,
+) -> Option<(Limit, u64, u64)> {
     let original = original.effective();
-    let cap = match error.field() {
+    let cap = match field {
         "outputBytes" => original.max_output_bytes,
         "inputBytes" => original.max_input_bytes,
-        _ => return Error::Owner(Box::new(error)),
+        _ => return None,
     };
-    if error.code() == OwnerReadErrorCode::ResourceIncomplete
-        && u64::try_from(cap).is_ok_and(|cap| max_bytes <= cap)
-    {
+    (resource_incomplete && u64::try_from(cap).is_ok_and(|cap| max_bytes <= cap)).then_some((
+        Limit::Bytes,
+        max_bytes.saturating_add(1),
+        max_bytes,
+    ))
+}
+
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
+pub(super) fn error(error: OwnerReadError, original: OwnerLimits, max_bytes: u64) -> Error {
+    if let Some((limit, value, setting)) = bridge_byte_limit(
+        error.field(),
+        error.code() == OwnerReadErrorCode::ResourceIncomplete,
+        original,
+        max_bytes,
+    ) {
         return Error::LimitReached {
-            limit: Limit::Bytes,
-            value: max_bytes.saturating_add(1),
-            setting: max_bytes,
+            limit,
+            value,
+            setting,
             owner: Some(Box::new(error)),
         };
     }
     Error::Owner(Box::new(error))
+}
+
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
+pub(super) fn assessment_error(
+    error: filament_mltl::OwnerReadError,
+    original: OwnerLimits,
+    max_bytes: u64,
+) -> Error {
+    if let Some((limit, value, setting)) = bridge_byte_limit(
+        error.field(),
+        error.code() == filament_mltl::OwnerReadErrorCode::ResourceIncomplete,
+        original,
+        max_bytes,
+    ) {
+        return Error::AssessmentLimitReached {
+            limit,
+            value,
+            setting,
+            owner: Box::new(error),
+        };
+    }
+    Error::AssessmentOwner(Box::new(error))
 }
 
 pub(super) fn formula_error(error: TlFormulaError) -> Error {
@@ -77,6 +118,7 @@ pub(super) fn formula_error(error: TlFormulaError) -> Error {
     }
 }
 
+#[implements("IT-022-SC-05", "FR-350-AC-3", "FR-350-AC-4", "FR-350-AC-9")]
 pub(super) fn construct(
     package: &CheckedPackageV2,
     subject: &TemporalSubjectView<'_>,
@@ -146,6 +188,7 @@ pub(super) fn construct(
     let target = facts.target;
     let name = selection.observation.bundle().identity().as_str();
     let input = match target {
+        Target::InfiniteTrace => return Err(Error::Unsupported(Box::new(classification.clone()))),
         Target::ClosedTrace | Target::OnlinePrefix => {
             let trace = TraceDocument {
                 schema_version: TraceSchemaVersion::V1,
@@ -171,7 +214,7 @@ pub(super) fn construct(
                     period: exact(period)?,
                     unit: unit.to_string(),
                 },
-                ClockConfiguration::TimestampedEvent { .. } => {
+                ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
                     return Err(Error::NativePremise(Premise::Clock))
                 }
             };

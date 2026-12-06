@@ -6,12 +6,8 @@ mod source;
 
 use filament_contract_ir::{CheckedNodeOwner, CheckedTerm, LiteralKind};
 use filament_exact::ValueType;
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::model::{
-    accounting::ModelNormalizationLimits,
-    intake::{admit_unit, package_input, SelectedModels},
-};
+use fsl_model_intake::package_input;
+use fsl_semantics::model::{accounting::ModelNormalizationLimits, intake::admit_unit};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -33,18 +29,14 @@ fn original_call_literal_is_typed_by_the_declared_ms_node() {
         source::HEADER,
         source::UNITS,
     );
-    let (raw, unit) = source::parsed("quantity-call", &text);
-    let graph = PackageDeclarations::assemble(
-        raw,
-        "agent-ix/tc187-p8-literal".to_owned(),
-        unit,
-        SelectedModels::default(),
-        Vec::new(),
+    let parsed = source::parsed("quantity-call", &text);
+    let checked = source::checked(
+        &parsed,
+        "agent-ix/tc187-p8-literal",
+        &fsl_model_intake::ModelPackageInput::new(),
     )
-    .expect("call assembles")
-    .check(CheckingLimits::default())
     .expect("f(3 ms) checks");
-    let admitted = source::emitted(graph, None);
+    let admitted = source::emitted(&checked, None);
     let nodes = &admitted.resolved_graph().nodes;
     let ms = nodes
         .iter()
@@ -120,10 +112,11 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         source::HEADER,
         source::UNITS,
     );
-    let (raw, unit) = source::parsed("model-operation", &text);
+    let parsed = source::parsed("model-operation", &text);
+    let input = package_input([document.as_slice()]).expect("native model identity");
     let models = admit_unit(
-        &unit.selections().models,
-        &package_input([document.as_slice()]).expect("native model identity"),
+        &parsed.unit().selections().models,
+        &input,
         ModelNormalizationLimits::default(),
     )
     .expect("native domain intake");
@@ -135,16 +128,9 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         .expect("admitted Timer owner")
         .1
         .clone();
-    let graph = PackageDeclarations::assemble(
-        raw,
-        "agent-ix/tc187-p8-member".to_owned(),
-        unit,
-        models,
-        Vec::new(),
-    )
-    .expect("operation parameter resolves")
-    .check(CheckingLimits::default())
-    .expect("model operation checks");
+    let checked = source::checked(&parsed, "agent-ix/tc187-p8-member", &input)
+        .expect("model operation checks");
+    let graph = checked.package().graph();
     let retain = graph.callable("retain").expect("quantity function");
     let [(_, expected @ ValueType::Quantity(_))] = retain.parameters else {
         panic!("retain quantity parameter");
@@ -163,7 +149,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         operation.parameters(),
         &[("elapsed".to_owned(), expected.clone())]
     );
-    let admitted = source::emitted(graph, Some((MODEL, &document)));
+    let admitted = source::emitted(&checked, Some((MODEL, &document)));
     let nodes = &admitted.resolved_graph().nodes;
     let ms = nodes
         .iter()
@@ -194,6 +180,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     assert_eq!(operation.identity(), Some("filament.op.state.clause"));
     let [CheckedTerm::Aggregate {
         members: parameters,
+        ..
     }, CheckedTerm::Reference { target: anchor }, _] = arguments.as_slice()
     else {
         panic!("clause signature and original anchor: {arguments:?}");
@@ -214,7 +201,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     let CheckedTerm::OperationAnchorBody(body) = &anchor.body else {
         panic!("typed operation anchor");
     };
-    let CheckedTerm::Binding { name, value } = &body.members[0] else {
+    let CheckedTerm::Binding { name, value, .. } = &body.members[0] else {
         panic!("context binding");
     };
     assert_eq!(name.as_ref(), "context");
@@ -228,7 +215,7 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     assert!(
         matches!(&context.owner, Some(CheckedNodeOwner::Model { identity, node }) if identity.as_ref() == MODEL && node.as_ref() == TIMER)
     );
-    let CheckedTerm::Binding { name, value } = &body.members[1] else {
+    let CheckedTerm::Binding { name, value, .. } = &body.members[1] else {
         panic!("operation binding");
     };
     assert_eq!(name.as_ref(), "operation");

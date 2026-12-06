@@ -42,6 +42,7 @@ fn limits() -> ScalarLimits {
         value_occurrences: 100000,
         work_units: 100000,
         result_units: 100000,
+        projection_bytes: 100000,
     }
 }
 fn no_charge(meter: &Meter) {
@@ -55,13 +56,17 @@ fn mismatch(body: &str, clock: bool, selected: &str) {
     let package = model::assemble(&source, false).expect("original quantity declarations assemble");
     let regions = package.regions();
     let refusals = package
-        .check(CheckingLimits::default())
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
         .expect_err("original typed refusal");
     let [refusal] = refusals.as_slice() else {
         panic!("one original refusal: {refusals:?}");
     };
     assert_eq!(
-        refusal.cause,
+        *refusal.cause,
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
     );
     assert_eq!(

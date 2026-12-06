@@ -28,6 +28,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 1024,
     work_units: 1024,
     result_units: 1024,
+    projection_bytes: 1024,
 };
 
 fn assert_scalar_counters(fsl: &Meter, runtime: &Meter) {
@@ -153,7 +154,11 @@ fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPac
     }
     CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("FSL checks the scalar source"),
     )
 }
@@ -164,6 +169,7 @@ fn assembled_source(source: &str, facet: &str) -> PackageDeclarations {
          profile v = \"{facet}\";\n{source}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "scalar.native",
         source.as_bytes(),
@@ -365,6 +371,7 @@ fn division_result_retain_denial_matches_runtime() {
         value_occurrences: 2,
         work_units: 4,
         result_units: 1,
+        projection_bytes: 0,
     };
     for (member, expected) in [
         (DivisionMember::Quotient, Integer::from(2_i64)),
@@ -443,6 +450,7 @@ fn modulus_charge_prefix_and_denials_match_runtime() {
         value_occurrences: 2,
         work_units: 4,
         result_units: 1,
+        projection_bytes: 0,
     };
     for (work, expected_point) in [
         (0, filament_exact::ChargePoint::IntegerModulusOperands),
@@ -521,6 +529,7 @@ fn zero_divisor_stops_after_operand_charge() {
         value_occurrences: 2,
         work_units: 1,
         result_units: 1,
+        projection_bytes: 0,
     };
     for work in [0, 1] {
         let runtime_limits = ScalarLimits {
@@ -743,6 +752,7 @@ fn integer_operator_source_spans_survive_form_building() {
              function op using v(): Integer pure {{ {expression} }}"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669-spans"),
             "scalar.native",
             source.as_bytes(),
@@ -774,7 +784,11 @@ fn rational_slash_never_becomes_integer_division() {
         "function op using v(): Integer pure { 7 / 3 }",
         "filament.value.complete/v1",
     )
-    .check(CheckingLimits::default());
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    );
     assert!(
         no_rational_expectation.is_err(),
         "integer slash needs a rational expected type"

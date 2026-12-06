@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use filament_contract_ir::{
+use filament_driver::contract_model::{
     CheckedCallableReadErrorCode, CheckedMonitorClock, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedRational, CheckedTerm, ClockConfiguration,
@@ -18,7 +18,7 @@ use filament_driver::monitor::{
     MonitorSelection, MonitorSelectionField,
 };
 use filament_driver::monitor_refusal::TargetPremise;
-use filament_exact::{Cancel, CancelCause};
+use filament_driver::replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
@@ -265,7 +265,11 @@ fn initializer_projection_preserves_the_actual_native_source_type_stop() {
     with_request(|request| {
         let admitted = admit_monitor_selection(&request, &Cancel::new()).unwrap();
         let init = admitted.plan().init();
-        let CheckedTerm::Aggregate { members } = init.body() else {
+        let CheckedTerm::Aggregate {
+            members,
+            temporal_profile: _,
+        } = init.body()
+        else {
             panic!("admitted entry aggregate");
         };
         let CheckedTerm::Binding { value, .. } = &members[1] else {
@@ -602,7 +606,11 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
         };
         assert_eq!(*preserved, native);
 
-        let CheckedTerm::Aggregate { members } = plan.init().body() else {
+        let CheckedTerm::Aggregate {
+            members,
+            temporal_profile: _,
+        } = plan.init().body()
+        else {
             panic!("admitted init body");
         };
         let CheckedTerm::Binding { value, .. } = &members[1] else {
@@ -639,11 +647,12 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
 #[test]
 fn native_operation_and_key_invariant_failures_retain_their_payloads() {
     // Direct decoding does not grant the native operation admission proof.
-    let operation: filament_contract_ir::CheckedApplicationOperation = serde_json::from_value(
-        serde_json::json!({"identity": "filament.op.integer.add", "mode": null,
+    let operation: filament_driver::contract_model::CheckedApplicationOperation =
+        serde_json::from_value(
+            serde_json::json!({"identity": "filament.op.integer.add", "mode": null,
             "laws": [], "member": null, "constraints": [], "leaves": []}),
-    )
-    .unwrap();
+        )
+        .unwrap();
     let native = operation
         .read()
         .expect_err("an unadmitted operation cannot expose its views");
@@ -730,6 +739,9 @@ fn timed_model_clock_refuses_an_independent_extra_configured_row() {
             .temporal_bindings()
             .unwrap_or_default()
             .is_empty());
+        let [region] = request.occurrence.regions.as_slice() else {
+            panic!("original clause has one authored source region");
+        };
         let extra = TemporalBinding {
             declaration: request.clause.clone(),
             occurrence: request.occurrence.ordinal,
@@ -737,6 +749,8 @@ fn timed_model_clock_refuses_an_independent_extra_configured_row() {
             clock: ClockConfiguration::TimestampedEvent {
                 timestamp_unit: "ms".into(),
             },
+            source_unit: Some(region.source.clone()),
+            trace: None,
         };
         let request = MonitorPreparationRequest {
             clock_binding: Some(&extra),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently check original IEEE operation source through public FSL APIs.
-use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::PackageDeclarations,
@@ -10,17 +10,19 @@ use fsl_semantics::{
 
 /// Check the authored IEEE source with the selected IEEE profile admitted.
 pub fn checked(source: &str) -> CheckedPackage {
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
-        "scalar-operations.native",
-        source.as_bytes(),
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
+            path: "scalar-operations.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &fsl_replay::Cancel::new(),
     )
     .expect("original source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
+    let unit = parsed.value().unit().clone();
     let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
+        parsed.value().source().reference().clone(),
         "agent-ix/scalar-operations".to_owned(),
         unit,
         SelectedModels::default(),
@@ -33,7 +35,11 @@ pub fn checked(source: &str) -> CheckedPackage {
     );
     CheckedPackage::link(
         declarations
-            .check(CheckingLimits::default())
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
             .expect("original source checks"),
     )
 }

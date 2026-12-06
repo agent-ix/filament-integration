@@ -3,15 +3,16 @@
 
 use std::{collections::BTreeMap, io};
 
-use filament_contract_ir::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
+use filament_mltl::syntax::{
+    FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
+    SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,
+};
 use fsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
-use tl_syntax::{
-    FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
-    SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,
-};
+use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
+use ix_trace_rs::implements;
 
 use super::{validate_mapping_binding, MappingBindingRefusal};
 
@@ -110,8 +111,8 @@ pub enum TlFormulaError {
     /// Binding failed before component traversal.
     #[error("formula input binding refused: {0:?}")]
     Binding(MappingBindingRefusal),
-    /// Exact original unsupported classification.
-    #[error("the owner classification has unsupported dimensions")]
+    /// Exact original classification outside this finite bridge's support.
+    #[error("the classification is outside finite bridge support")]
     Unsupported(Box<Classification>),
     /// Original checked node cannot be represented by the TL owner.
     #[error("checked node cannot be represented by the bounded TL owner")]
@@ -220,6 +221,7 @@ fn charge(used: &mut u64, setting: u64, limit: TlFormulaLimit) -> Result<(), TlF
 /// charges nodes then work before allocation; each emission charges work. Owner
 /// serialization is capped before canonical allocation, using the owner's Serialize
 /// implementation. No evaluator runs, and no runtime Boolean valuation is invented.
+#[implements("IT-020-SC-02", "FR-350-AC-3")]
 pub fn construct_tl_formula(
     package: &CheckedPackageV2,
     subject: &TemporalSubjectView<'_>,
@@ -239,6 +241,11 @@ pub fn construct_tl_formula(
             Target::ClosedTrace => SemanticProfile::ClosedTraceV1,
             Target::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
             Target::OriginCompleteHistory => SemanticProfile::OriginCompleteHistoryV1,
+            Target::InfiniteTrace => {
+                return Err(TlFormulaError::Unsupported(Box::new(
+                    classification.clone(),
+                )))
+            }
         },
     };
     let graph = subject.formula_graph();

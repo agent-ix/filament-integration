@@ -69,7 +69,7 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
             path: "oracle-function.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -85,7 +85,7 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
         panic!("the exact public producer bytes admit");
     };
     let integer = package
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {

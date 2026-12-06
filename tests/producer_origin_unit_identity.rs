@@ -94,6 +94,7 @@ fn meter() -> Meter {
         value_occurrences: 1024,
         work_units: 100_000,
         result_units: 100_000,
+        projection_bytes: 1024,
     })
 }
 
@@ -109,7 +110,7 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
             path: "it-016-retained-units.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

@@ -11,8 +11,9 @@ use filament_contract_ir::{
 use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
 // An original model source for the representable record-field selection.
@@ -98,6 +99,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         max_reading_gap: 100,
         max_activations: 8,
     };
+    let limits = SpineLimits::default();
     let root = emit_plan_root(
         &PlanRootRequest {
             source: &source,
@@ -105,7 +107,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             bytes: text.as_bytes(),
             packages: &packages,
             package_name: &name,
-            limits: SpineLimits::default(),
+            limits,
             clause: "SelectedFacts",
             target: &target,
             settings: &TimingObligationSettings::default(),
@@ -115,16 +117,29 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     .expect("the real FSL producer returns a final PlanRoot emission");
     let emission = root.emission();
     let mut evidence = emission.evidence().clone();
+    let original_document = packages
+        .iter()
+        .find(|(selected, _)| selected.as_str() == identity)
+        .expect("the original selected model input")
+        .1
+        .to_json_bytes();
+    let original_selected_document = packages
+        .iter()
+        .find(|(selected, _)| selected.as_str() == "agent-ix/selected-facts-model")
+        .expect("the original selected record model input")
+        .1
+        .to_json_bytes();
     evidence
-        .insert_domain_package_document(identity, document)
+        .insert_domain_package_document(identity, original_document)
         .expect("selected model evidence");
     evidence
-        .insert_domain_package_document("agent-ix/selected-facts-model", selected_document)
+        .insert_domain_package_document("agent-ix/selected-facts-model", original_selected_document)
         .expect("selected record model evidence");
     let package = match read_checked_package(
         emission.package().bytes(),
         CheckedPackageReadLimits {
-            bytes: 8 * 1024 * 1024,
+            // The handoff reads the same finite envelope the producer may emit.
+            bytes: limits.package.output_bytes,
             nodes: 100_000,
             edges: 1_000_000,
             occurrences: 1_000_000,

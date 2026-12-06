@@ -7,7 +7,6 @@ use filament_contract_ir::{
     TemporalForm,
 };
 use filament_integration::temporal::NativeProjectionInput;
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
 use fsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
@@ -15,13 +14,7 @@ use fsl_eval::temporal::{
 };
 use fsl_package::checked_views::instance_bound_atoms;
 use fsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
-use fsl_semantics::{
-    check::PackageDeclarations,
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
-};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 use crate::{
     projection_support::{self, Case, EVENT},
@@ -29,10 +22,10 @@ use crate::{
 };
 
 pub(super) fn declarations(body: &str) -> String {
-    format!("temporal Due using t over (g: M::Gadget) clock \"events\" on origin {{ {body} }}")
+    format!("temporal Due using t over (g: M::Gadget) clock \"model-steps\" on origin {{ {body} }}")
 }
 
-pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
+pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -42,32 +35,34 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
     let model =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("original model evidence");
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
-        "temporal-binding-axes.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
+            path: "temporal-binding-axes.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
-    .expect("original temporal source parses");
-    assert!(parsed.diagnostics().is_empty());
-    let reference = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("native forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([model.as_slice()]).expect("model input"),
+    .expect("real temporal source stages");
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([model.as_slice()]).expect("original model input"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("model admission");
-    let graph = PackageDeclarations::assemble(
-        reference,
-        "agent-ix/temporal-binding-axes".into(),
-        unit,
-        models,
-        Vec::new(),
+    .expect("real selected model admission");
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
+        "agent-ix/temporal-binding-axes".to_owned(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
     )
-    .expect("package assembly")
-    .check(CheckingLimits::default())
-    .expect("native checker");
+    .expect("real semantic checking");
+    let graph = checked.value().package().graph().clone();
     let clocks = graph
         .temporal_clauses()
         .iter()
@@ -101,7 +96,7 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
         .insert_domain_package_document("acme/orders", model.as_slice())
         .expect("reader model evidence");
     match read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+        CheckedPackageDispatchResult::AdmittedV2(package) => (*package, bytes.to_vec()),
         other => panic!("strict IR admission: {other:?}"),
     }
 }
@@ -113,7 +108,7 @@ pub(super) fn with_source(
     test: impl FnOnce(Case<'_>),
 ) {
     projection_support::with_case("holds(true)", false, |base| {
-        let package = package(declarations);
+        let (package, package_bytes) = package(declarations);
         let mut selected: Option<ClauseOccurrence> = None;
         for (node, kind) in package
             .resolved_graph()
@@ -184,6 +179,7 @@ pub(super) fn with_source(
         }
         test(Case {
             package: &package,
+            package_bytes: &package_bytes,
             subject: &subject,
             classification: &classification,
             surrounding: Closure::Complete,

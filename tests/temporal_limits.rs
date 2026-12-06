@@ -203,6 +203,21 @@ fn assert_projection_limit(error: TlProjectionError, limit: TlProjectionLimit, n
             assert_eq!(value, n);
             assert_eq!(setting, n - 1);
         }
+        TlProjectionError::AssessmentLimitReached {
+            limit: reached,
+            value,
+            setting,
+            owner,
+        } => {
+            assert_eq!(limit, TlProjectionLimit::Bytes);
+            assert_eq!(reached, limit);
+            assert_eq!(value, n);
+            assert_eq!(setting, n - 1);
+            assert_eq!(
+                owner.code(),
+                filament_mltl::OwnerReadErrorCode::ResourceIncomplete
+            );
+        }
         other => panic!("limit-reached required, got {other:?}"),
     }
 }
@@ -359,7 +374,7 @@ fn assert_join_limit(error: TlJoinError, limit: TlProjectionLimit, n: u64) {
 fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection);
+        let native = evaluate_native(&projection, case.package_bytes);
         let mapped = evaluate_mapped(&projection);
         let reference = join_tl(
             &projection,

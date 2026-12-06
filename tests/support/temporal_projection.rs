@@ -14,9 +14,9 @@ use filament_integration::temporal::{
     project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
     TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
 };
+use filament_mltl::observation::authority::{self as a, bundle, Limits, OpenClosed};
 use filament_mltl::request::ObservationInputs;
-use filament_observation::authority::{self as a, bundle, Limits, OpenClosed};
-use filament_semantic_value::checking::CheckingLimits;
+use filament_mltl::tl::wire::OwnerLimits;
 use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
 use fsl_eval::temporal::{
     evidence::{
@@ -30,20 +30,15 @@ use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
 };
 use fsl_semantics::{
-    check::{CheckRefusal, CheckedGraph, PackageDeclarations},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    check::SemanticCheckRefusal, model::accounting::ModelNormalizationLimits, CheckedGraph,
 };
-use tl_mltl::wire::OwnerLimits;
 
 /// Parse and check original source without bypassing native temporal admission.
 pub(crate) fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -62,37 +57,47 @@ temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
 profile v = "filament.model.complete/v1";
 profile t = "{profile}";
 model M = "acme/orders";
-temporal Due using t over (g: M::Gadget) clock "events" on origin {{
+temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
     {formula}
 }}
 "#
         )
     };
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
-        "temporal-binding.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+            path: "temporal-binding.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
-    .expect("the temporal source parses");
-    assert!(parsed.diagnostics().is_empty());
-    let raw = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([document]).expect("the domain document reads"),
+    .expect("the real source stages admit the temporal unit");
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([document]).expect("the original domain document reads"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("the selected model admits");
-    PackageDeclarations::assemble(
-        raw,
+    .expect("the selected original model admits");
+    match fsl_replay::spine::check(
+        parsed.value(),
         "agent-ix/temporal-binding".to_owned(),
-        unit,
-        models,
-        Vec::new(),
-    )
-    .expect("the package assembles")
-    .check(CheckingLimits::default())
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
+    ) {
+        Ok(checked) => Ok(checked.value().package().graph().clone()),
+        Err(error) => match *error
+            .into_refused()
+            .expect("a native semantic check refusal")
+        {
+            fsl_replay::spine::CompileRefusal::Check { refusals } => Err(refusals.into_refusals()),
+            other => panic!("original semantic check refusal required: {other:?}"),
+        },
+    }
 }
 
 thread_local! {
@@ -199,7 +204,7 @@ pub(crate) fn with_sample_clock<T>(
 pub(crate) fn packages(
     formula: &str,
     profile: &str,
-) -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
+) -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId, Vec<u8>) {
     let document =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
@@ -279,7 +284,7 @@ pub(crate) fn packages(
     let [clause] = clauses.as_slice() else {
         panic!("exactly one temporal clause");
     };
-    (first, second, clause.clone())
+    (first, second, clause.clone(), bytes.to_vec())
 }
 
 pub(crate) const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -288,6 +293,7 @@ pub(crate) const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/
 #[derive(Clone, Copy)]
 pub(crate) struct Case<'a> {
     pub(crate) package: &'a CheckedPackageV2,
+    pub(crate) package_bytes: &'a [u8],
     pub(crate) subject: &'a TemporalSubjectView<'a>,
     pub(crate) classification: &'a Classification,
     pub(crate) surrounding: Closure,
@@ -346,7 +352,7 @@ pub(crate) fn with_case_watermark(
         }
     };
     let profile = if sample { SAMPLE } else { EVENT };
-    let (package, _, clause) = packages(formula, profile);
+    let (package, _, clause, package_bytes) = packages(formula, profile);
     let subject = temporal_subject(&package, &clause).expect("checked temporal subject");
     let classification = mapping_support(&subject, surrounding).expect("classification");
     let occurrence = &subject.occurrences()[0];
@@ -451,6 +457,7 @@ pub(crate) fn with_case_watermark(
     let surrounding_closure = read_closure(surrounding_state);
     let completeness_selection = a::completeness::Selection::new(
         observation::id("boundary"),
+        boundary(),
         f.qualified
             .records()
             .iter()
@@ -583,6 +590,7 @@ pub(crate) fn with_case_watermark(
     };
     test(Case {
         package: &package,
+        package_bytes: &package_bytes,
         subject: &subject,
         classification: &classification,
         surrounding,

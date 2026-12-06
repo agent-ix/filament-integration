@@ -7,7 +7,6 @@
 mod support;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -30,15 +29,15 @@ use filament_driver::{
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::{package_input, ModelPackageInput};
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
 use fsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
 use fsl_route::routing::Disposition;
 use fsl_route::Candidate;
 use fsl_semantics::check::AbstractionKey;
-use fsl_semantics::model::intake::{package_input, PackageInput};
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
@@ -149,7 +148,7 @@ impl Upstream for ExportVector {
         path: &str,
         bytes: &[u8],
         package_name: &str,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
@@ -216,7 +215,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
             path: "ir914.native",
             bytes: source.as_bytes(),
             package_name: "agent-ix/it-013",
-            packages: &BTreeMap::new(),
+            packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
             cancel: Cancel::new(),
         },
@@ -300,6 +299,7 @@ fn kani_registry() -> filament_driver::AdmittedRegistry {
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
         wire: None,
+        fairness_kinds: None,
     }])
     .expect("Kani provider registers")
 }
@@ -318,7 +318,7 @@ fn generation_input() -> GenerationInput<'static> {
     }
 }
 
-fn compile_input<'a>(source: &'a str, packages: &'a PackageInput) -> CompileInput<'a> {
+fn compile_input<'a>(source: &'a str, packages: &'a ModelPackageInput) -> CompileInput<'a> {
     CompileInput {
         source: SourceIdentity::new("agent-ix", "ir914-export-observation"),
         path: "ir914.native",
@@ -340,7 +340,7 @@ fn integer_siblings_source() -> String {
     )
 }
 
-fn mixed_model_source() -> (String, PackageInput) {
+fn mixed_model_source() -> (String, ModelPackageInput) {
     let root = support::fsl_root().join("tests/fixtures");
     let path = root.join("spine-model.semantic-ir.json");
     let document = fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
@@ -370,7 +370,7 @@ fn relationless_production_flow_skips_export_and_sends_every_item_to_codegen() {
     let upstream = ExportVector::natural();
     let driven = drive(
         &upstream,
-        compile_input(&source, &BTreeMap::new()),
+        compile_input(&source, &ModelPackageInput::new()),
         &registry,
         None,
         generation_input(),
@@ -507,7 +507,7 @@ fn drive_integer_step() -> Driven {
             path: "it013.native",
             bytes: source.as_bytes(),
             package_name: "agent-ix/it-013",
-            packages: &BTreeMap::new(),
+            packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
             cancel: Cancel::new(),
         },
@@ -559,6 +559,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         value_occurrences: 100,
         work_units: 1000,
         result_units: 1000,
+        projection_bytes: 1024,
     };
     let native = driven
         .package()
@@ -608,6 +609,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
         value_occurrences: 100,
         work_units: 1000,
         result_units: 1000,
+        projection_bytes: 1024,
     };
     let installation = KaniInstallation::discover().expect("cargo-kani is installed");
     let cancel = Cancel::new();
@@ -646,6 +648,7 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
                 value_occurrences: limits.value_occurrences,
                 work_units: limits.work_units,
                 result_units: limits.result_units,
+                projection_bytes: limits.projection_bytes,
             }),
         )
         .expect("FSL evaluates the checked function");

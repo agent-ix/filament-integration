@@ -46,7 +46,7 @@ fn admitted(source: &str) -> AdmittedContext {
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -83,6 +83,7 @@ fn limits() -> ScalarLimits {
         value_occurrences: 16,
         work_units: 1024,
         result_units: 16,
+        projection_bytes: 0,
     }
 }
 
@@ -93,6 +94,7 @@ fn u10_limits() -> ScalarLimits {
         value_occurrences: 1,
         work_units: 6,
         result_units: 1,
+        projection_bytes: 1,
         ..limits()
     }
 }
@@ -106,7 +108,7 @@ fn lift<T>(outcome: Outcome<T>, completed: impl FnOnce(T) -> Value) -> Outcome<V
     }
 }
 
-fn counters(meter: &Meter) -> [u64; 10] {
+fn counters(meter: &Meter) -> [u64; filament_exact::METER_CELL_COUNTER_COUNT] {
     LimitKind::ALL.map(|kind| meter.consumed(kind))
 }
 
@@ -119,7 +121,8 @@ fn conversion(
     deny: bool,
 ) -> (Outcome<Value>, Meter, AdmittedContext) {
     let source = format!("{HEADER} {declarations} function observe using v(): Quantity<{target}> pure {{ convert<Quantity<{target}>>({n} {source_unit}) }}");
-    let package = family_checked_source::checked(&source);
+    let checked = family_checked_source::checked(&source);
+    let package = checked.package();
     let context = admitted(&source);
     let name = "observe";
     let function = package
@@ -144,7 +147,7 @@ fn conversion(
     };
     let mut source_meter = new_meter();
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
-        &package,
+        package,
         function.body,
         function.slots,
         Vec::new(),
@@ -316,7 +319,7 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
-    bind("U10", "Convert `100 cm` to `m` with `ScalarLimitsV1 { integer_bits: 8, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 1, value_occurrences: 1, work_units: 6, result_units: 1 }`; then deny `unit.result-retain`", "the exact tuple returns `1 m`, with the largest amount `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event; the denied named final charge returns incomplete without a partial quantity");
+    bind("U10", "Convert `100 cm` to `m` with `ScalarLimitsV1 { integer_bits: 8, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 1, value_occurrences: 1, work_units: 6, result_units: 1, projection_bytes: 1 }`; then deny `unit.result-retain`", "the exact tuple returns `1 m`, with the largest amount `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event; the denied named final charge returns incomplete without a partial quantity");
     let (healthy, meter, context) = conversion(LENGTH, "cm", "m", 100, u10_limits(), false);
     completed(healthy, &context, "m", rational(1, 1));
     assert_eq!(
@@ -345,7 +348,7 @@ fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
             charge(ChargePoint::UnitResultRetain, None, None, Some(1)),
         ]
     );
-    assert_eq!(counters(&meter), [8, 0, 0, 0, 0, 0, 1, 1, 6, 1]);
+    assert_eq!(counters(&meter), [8, 0, 0, 0, 0, 0, 1, 1, 6, 1, 0]);
     assert_eq!(meter.admitted_charges()[2].integer_bits, Some(8));
     let (denied, stopped, _) = conversion(LENGTH, "cm", "m", 100, u10_limits(), true);
     let Outcome::Incomplete(denied) = denied else {
@@ -362,7 +365,7 @@ fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
         }
     );
     assert_eq!(stopped.admitted_charges(), &meter.admitted_charges()[..5]);
-    assert_eq!(counters(&stopped), [8, 0, 0, 0, 0, 0, 1, 1, 5, 0]);
+    assert_eq!(counters(&stopped), [8, 0, 0, 0, 0, 0, 1, 1, 5, 0, 0]);
     let (sibling, sibling_meter, sibling_context) =
         conversion(LENGTH, "cm", "m", 100, u10_limits(), false);
     completed(sibling, &sibling_context, "m", rational(1, 1));
@@ -402,7 +405,8 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
     bind("U02", "Normalize `(L*T)/T` and `L^0`", "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map");
     for expression in ["(1 m * 1 s) / 1 s", "1 m ^ 0"] {
         let source = format!("{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(): Boolean pure {{ {expression} = {expression} }}");
-        let package = family_checked_source::checked(&source);
+        let checked = family_checked_source::checked(&source);
+        let package = checked.package();
         let context = admitted(&source);
         let name = "observe";
         let function = package

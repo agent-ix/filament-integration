@@ -58,7 +58,8 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
                 path: "monitor-construction.native",
                 bytes: SOURCE.as_bytes(),
             },
-            std::iter::empty::<&[u8]>(),
+            &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+                .expect("original empty model input"),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
@@ -1291,6 +1292,7 @@ fn execution_budget() -> StepBudget {
             value_occurrences: 100_000,
             work_units: 100_000,
             result_units: 100_000,
+            projection_bytes: 1_000_000,
         },
         stack_frames: 10_000,
         scratch_elements: 10_000,
@@ -2469,7 +2471,7 @@ fn tuple_projected_state_outlives_the_temporary_owner_in_declared_position_order
             panic!("source tuple remains retained");
         };
         assert_eq!(
-            std::sync::Arc::strong_count(owner),
+            filament_exact::ValueArc::strong_count(owner),
             1,
             "temporary projection owner was released before build returned"
         );
@@ -2477,7 +2479,7 @@ fn tuple_projected_state_outlives_the_temporary_owner_in_declared_position_order
             panic!("projected State");
         };
         assert_eq!(
-            std::sync::Arc::strong_count(state),
+            filament_exact::ValueArc::strong_count(state),
             2,
             "one original tuple slot and one monitor state owner"
         );
@@ -2655,7 +2657,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 panic!("tuple literal");
             };
             assert_eq!(
-                std::sync::Arc::strong_count(owner),
+                filament_exact::ValueArc::strong_count(owner),
                 1,
                 "deep temporary projection owners all released"
             );
@@ -2715,11 +2717,11 @@ fn record_members_retain_declared_identity_and_original_value_owners() {
         else {
             panic!("retained holder");
         };
-        assert_eq!(std::sync::Arc::strong_count(owner), 1);
+        assert_eq!(filament_exact::ValueArc::strong_count(owner), 1);
         let Value::Composite(state) = monitor.state() else {
             panic!("selected state");
         };
-        assert_eq!(std::sync::Arc::strong_count(state), 2);
+        assert_eq!(filament_exact::ValueArc::strong_count(state), 2);
     }
 }
 
@@ -3521,7 +3523,7 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
         panic!("original sequence");
     };
     assert!(
-        std::sync::Arc::ptr_eq(result, original),
+        filament_exact::ValueArc::ptr_eq(result, original),
         "constructing a record retains the original immutable child"
     );
 
@@ -3553,7 +3555,7 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
     else {
         panic!("original state");
     };
-    assert!(std::sync::Arc::ptr_eq(result, original));
+    assert!(filament_exact::ValueArc::ptr_eq(result, original));
 }
 
 #[trace("TC-098", "IT-018-SC-11", "interface-009-AC-2")]
@@ -4391,8 +4393,8 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
         else {
             panic!("original State")
         };
-        assert!(std::sync::Arc::ptr_eq(result, source));
-        assert_eq!(std::sync::Arc::strong_count(result), 2);
+        assert!(filament_exact::ValueArc::ptr_eq(result, source));
+        assert_eq!(filament_exact::ValueArc::strong_count(result), 2);
 
         let mut input = standard_parts("union-init");
         input
@@ -5407,8 +5409,8 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     else {
         panic!("original element")
     };
-    assert!(std::sync::Arc::ptr_eq(result, original));
-    assert_eq!(std::sync::Arc::strong_count(result), 2);
+    assert!(filament_exact::ValueArc::ptr_eq(result, original));
+    assert_eq!(filament_exact::ValueArc::strong_count(result), 2);
 }
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-1", "interface-010-AC-3")]
@@ -6536,7 +6538,7 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     let FieldValue::Present(Value::Collection(original)) = &step.slots()[1] else {
         panic!("Results");
     };
-    let original = std::sync::Arc::downgrade(original);
+    let original = original.clone();
     let first = Program::try_new(first).unwrap();
     let mut second_parts = second;
     second_parts.layout.subject = "foreign selected subject".into();
@@ -6584,17 +6586,15 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     let Value::Collection(retained) = first_step.results() else {
         panic!("Results");
     };
-    assert!(std::sync::Arc::ptr_eq(
-        retained,
-        &original.upgrade().unwrap()
-    ));
+    assert!(filament_exact::ValueArc::ptr_eq(retained, &original));
     assert!(Rc::ptr_eq(
         first_step.program(),
         &first_owner.upgrade().unwrap()
     ));
     drop(first_step);
     assert!(first_owner.upgrade().is_none());
-    assert!(original.upgrade().is_none());
+    // The probe is now the sole original owner; the result released its holder.
+    assert_eq!(filament_exact::ValueArc::strong_count(&original), 1);
 }
 
 fn event_position_parts() -> ProgramParts {
@@ -6752,19 +6752,29 @@ fn admitted_position_sources() -> [NodeKey; 4] {
         .iter()
         .find(|node| admitted_key(&node.node_id) == function_key)
         .expect("admitted position_event function");
-    let CheckedTerm::Aggregate { members } = &function.body else {
+    let CheckedTerm::Aggregate {
+        members,
+        temporal_profile: _,
+    } = &function.body
+    else {
         panic!("admitted function has an aggregate body");
     };
     let parameters = members
         .iter()
         .find_map(|member| match member {
-            CheckedTerm::Binding { name, value } if name.as_ref() == "parameters" => {
-                Some(value.as_ref())
-            }
+            CheckedTerm::Binding {
+                name,
+                value,
+                binder: _,
+            } if name.as_ref() == "parameters" => Some(value.as_ref()),
             _ => None,
         })
         .expect("admitted function has parameters");
-    let CheckedTerm::Aggregate { members } = parameters else {
+    let CheckedTerm::Aggregate {
+        members,
+        temporal_profile: _,
+    } = parameters
+    else {
         panic!("admitted parameters are ordered references");
     };
     let [CheckedTerm::Reference { target: state }, CheckedTerm::Reference { target: delta }, ..] =
@@ -7294,6 +7304,7 @@ fn seq_budget() -> StepBudget {
             value_occurrences: 100_000,
             work_units: 100_000,
             result_units: 100_000,
+            projection_bytes: 1_000_000,
         },
         stack_frames: 10_000,
         scratch_elements: 10_000,
