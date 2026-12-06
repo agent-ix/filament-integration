@@ -1508,7 +1508,15 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     };
     assert_eq!(
         *refusal.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven)
+            )),
+            right_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven)
+            )),
+        }
     );
     let mut meter = Meter::new(LIMITS);
     let runtime = compare_ieee(
@@ -1522,7 +1530,7 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     assert!(meter.admitted_charges().is_empty(), "no runtime charge");
 }
 
-fn assert_f20_source_admission_refusal(function: &str) {
+fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{function}\n"
@@ -1564,8 +1572,7 @@ fn assert_f20_source_admission_refusal(function: &str) {
         panic!("S4 must report one F20 refusal: {refusals:?}");
     };
     assert_eq!(
-        *refusal.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        *refusal.cause, expected,
         "F20 typed admission refusal for {function}"
     );
 }
@@ -1578,7 +1585,34 @@ fn tc193_f20_admission_refusals_have_no_charge() {
     assert!(operands.len() >= 2, "F20 names both IEEE widths");
     let left = u32::try_from(operands[0]).expect("F20 first operand is binary32");
     let right = operands[1];
-    for function in [
+    let float32 = filament_exact::ValueType::Float(filament_exact::FloatType::new(
+        IeeeWidth::Binary32,
+        RoundingMode::NearestEven,
+    ));
+    let float64 = filament_exact::ValueType::Float(filament_exact::FloatType::new(
+        IeeeWidth::Binary64,
+        RoundingMode::NearestEven,
+    ));
+    let expected = [
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left_type: Box::new(float32.clone()),
+            right_type: Box::new(float64),
+        },
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::OperandTypeMismatch {
+            operator: fsl_forms::BinaryOperator::Add,
+            left_type: Box::new(float32),
+            right_type: Box::new(filament_exact::ValueType::Int(
+                IntegerInterval::new(Integer::zero(), Integer::one()).expect("authored Int[0,1]"),
+            )),
+        },
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch),
+    ];
+    for (function, expected) in [
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { a = b }",
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::totalOrder(a, b) }",
         "function f using v(a: Float32[nearest-even], b: Float64[nearest-even]): Boolean pure { filament::value::ieee::bitIdentical(a, b) }",
@@ -1586,8 +1620,8 @@ fn tc193_f20_admission_refusals_have_no_charge() {
         "function f using v(a: Float32[nearest-even], b: Int[0,1]): Float32[nearest-even] pure { a + b }",
         "function f using v(a: Float32[nearest-even]): Decimal[0,10;0,0;nearest-even] pure { convert<Decimal[0,10;0,0;nearest-even]>(a) }",
         "function f using v(a: Float32[nearest-even]): Int[0,1] pure { convert<Int[0,1]>(a) }",
-    ] {
-        assert_f20_source_admission_refusal(function);
+    ].into_iter().zip(expected) {
+        assert_f20_source_admission_refusal(function, expected);
     }
     let mut meter = Meter::new(ieee_limits(0, 0, 0, 0));
     for comparison in IeeeComparison::ALL {

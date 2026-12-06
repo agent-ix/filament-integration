@@ -116,11 +116,23 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     .expect("the real FSL producer returns a final PlanRoot emission");
     let emission = root.emission();
     let mut evidence = emission.evidence().clone();
+    let original_document = packages
+        .iter()
+        .find(|(selected, _)| selected.as_str() == identity)
+        .expect("the original selected model input")
+        .1
+        .to_json_bytes();
+    let original_selected_document = packages
+        .iter()
+        .find(|(selected, _)| selected.as_str() == "agent-ix/selected-facts-model")
+        .expect("the original selected record model input")
+        .1
+        .to_json_bytes();
     evidence
-        .insert_domain_package_document(identity, document)
+        .insert_domain_package_document(identity, original_document)
         .expect("selected model evidence");
     evidence
-        .insert_domain_package_document("agent-ix/selected-facts-model", selected_document)
+        .insert_domain_package_document("agent-ix/selected-facts-model", original_selected_document)
         .expect("selected record model evidence");
     let package = match read_checked_package(
         emission.package().bytes(),
