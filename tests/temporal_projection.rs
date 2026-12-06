@@ -683,6 +683,15 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
                 Box::new(|e| matches!(e, TlProjectionError::NativeClock(_))),
             ),
             (
+                "timed clock cannot replace the finite position clock",
+                |r| {
+                    r.binding.parameters = fsl_package::ClockConfiguration::Timed {
+                        unit: "nanoseconds".into(),
+                    }
+                },
+                Box::new(|e| matches!(e, TlProjectionError::NativeClock(_))),
+            ),
+            (
                 "counter cover",
                 |r| r.cover = ClockCover::Counter { uncertainty: 1 },
                 Box::new(premise(TlProjectionPremise::ClockCover)),

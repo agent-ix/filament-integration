@@ -199,7 +199,7 @@ pub(super) fn construct(
                     period: exact(period)?,
                     unit: unit.to_string(),
                 },
-                ClockConfiguration::TimestampedEvent { .. } => {
+                ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
                     return Err(Error::NativePremise(Premise::Clock))
                 }
             };
