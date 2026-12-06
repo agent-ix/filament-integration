@@ -266,7 +266,7 @@ fn composite_equality_ledgers_match_the_generated_oracle() {
             result_selection: ContractDriverResultSelection::NotApplicable,
         })
         .collect::<Vec<_>>();
-    let indices = (0..nodes().len()).collect::<Vec<_>>();
+    let indices = (0..nodes.len()).collect::<Vec<_>>();
     let output = generate_composite_equality_oracles(
         &contract,
         Some(&package),

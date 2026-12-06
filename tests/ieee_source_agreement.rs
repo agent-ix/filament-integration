@@ -1598,7 +1598,7 @@ fn tc193_f20_admission_refusals_have_no_charge() {
             &mut meter,
         )
         .expect_err("mixed-width IEEE comparison refuses before evaluation");
-        assert_eq!(*refusal.cause, IllTypedCause::DistinctIeeeWidths);
+        assert_eq!(refusal.cause, IllTypedCause::DistinctIeeeWidths);
     }
     let runtime = evaluate_ieee(
         IeeeOperation::Add(IeeeValue::binary32(left), IeeeValue::binary64(right)),

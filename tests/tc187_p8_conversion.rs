@@ -347,7 +347,7 @@ fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
             charge(ChargePoint::UnitResultRetain, None, None, Some(1)),
         ]
     );
-    assert_eq!(counters(&meter), [8, 0, 0, 0, 0, 0, 1, 1, 6, 1]);
+    assert_eq!(counters(&meter), [8, 0, 0, 0, 0, 0, 1, 1, 6, 1, 0]);
     assert_eq!(meter.admitted_charges()[2].integer_bits, Some(8));
     let (denied, stopped, _) = conversion(LENGTH, "cm", "m", 100, u10_limits(), true);
     let Outcome::Incomplete(denied) = denied else {
@@ -364,7 +364,7 @@ fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
         }
     );
     assert_eq!(stopped.admitted_charges(), &meter.admitted_charges()[..5]);
-    assert_eq!(counters(&stopped), [8, 0, 0, 0, 0, 0, 1, 1, 5, 0]);
+    assert_eq!(counters(&stopped), [8, 0, 0, 0, 0, 0, 1, 1, 5, 0, 0]);
     let (sibling, sibling_meter, sibling_context) =
         conversion(LENGTH, "cm", "m", 100, u10_limits(), false);
     completed(sibling, &sibling_context, "m", rational(1, 1));

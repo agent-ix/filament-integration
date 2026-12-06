@@ -481,6 +481,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         .expect("original left divide expression");
     let checked = original
         .package
+        .package()
         .graph()
         .check_expression(
             Vec::new(),
@@ -494,6 +495,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         let mut meter = Meter::new(limits(1, 0, 2, work, 0));
         let evaluation = original
             .package
+            .package()
             .evaluate(
                 &checked,
                 Vec::new(),
@@ -670,6 +672,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     let mut isolated_meter = Meter::new(limits(3, 0, 1, 3, 1));
     let isolated = original
         .package
+        .package()
         .evaluate(
             &checked,
             vec![Value::Quantity(area.clone())],
