@@ -988,7 +988,7 @@ dependencies = [
 [[package]]
 name = "filament-driver"
 version = "0.2.0"
-source = "git+https://github.com/agent-ix/filament-driver?branch=main#704d4d34028db7aa4deed446cf53d73fb8c9d295"
+source = "git+https://github.com/agent-ix/filament-driver?branch=main#c243ab778316485e49fe80ac285cb268d4d92e33"
 dependencies = [
  "filament-canonical 0.3.3 (git+https://github.com/agent-ix/filament-canonical?tag=filament-canonical-v0.3.3)",
  "filament-contract-codegen 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=a498426aeabc8289a653a6ce005ee303bb49a46b)",

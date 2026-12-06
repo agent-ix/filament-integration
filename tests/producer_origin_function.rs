@@ -11,7 +11,6 @@ use std::{
     sync::OnceLock,
 };
 
-use filament_contract_ir::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
 use filament_contract_runtime::exact::{
     plan_call, plan_evaluation, Body, BodyStep, CheckMode, CheckedPackage, CheckingLimits,
     EvaluationRefusal, Frame, FunctionDeclaration, InputRefusal, PackageDeclarations,
@@ -29,6 +28,7 @@ use filament_semantic_value::{
     object_closure::ObjectClosure,
 };
 use fsl_foundation::node_wire::node_key_from_json;
+use fsl_package::contract_model::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
 use ix_trace_rs::trace;
 
 const SOURCE_PATH: &str = "program.native";
@@ -45,6 +45,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 1024,
     work_units: 1024,
     result_units: 1024,
+    projection_bytes: 1024,
 };
 
 fn meter() -> Meter {
@@ -88,7 +89,7 @@ fn admitted() -> &'static CheckedPackageV2 {
 
 fn declaration_node(name: &str) -> &'static CheckedSemanticNodeV2 {
     let nodes: Vec<_> = admitted()
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {
@@ -108,7 +109,10 @@ fn declaration_node(name: &str) -> &'static CheckedSemanticNodeV2 {
 
 fn declaration_key(name: &str) -> NodeKey {
     let node = declaration_node(name);
-    node_key_from_json(&serde_json::to_value(&node.node_id).expect("node ID serializes"))
+    let structural = admitted()
+        .structural_key(&node.node_id)
+        .expect("admitted declaration key");
+    node_key_from_json(&serde_json::to_value(structural).expect("structural key serializes"))
         .expect("admitted structural node ID decodes")
 }
 
@@ -117,7 +121,7 @@ fn model_object() -> (EffectiveId, UniverseId) {
     // source declarations and therefore have no `declaration` member.
     let original = format!("ix://{MODEL_IDENTITY}/Widget");
     let nodes: Vec<_> = admitted()
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {
@@ -135,8 +139,12 @@ fn model_object() -> (EffectiveId, UniverseId) {
     else {
         panic!("Widget has model owner");
     };
-    let key = node_key_from_json(&serde_json::to_value(&node.node_id).expect("node ID serializes"))
-        .expect("admitted model node ID decodes");
+    let structural = admitted()
+        .structural_key(&node.node_id)
+        .expect("admitted model key");
+    let key =
+        node_key_from_json(&serde_json::to_value(structural).expect("structural key serializes"))
+            .expect("admitted model node ID decodes");
     (
         EffectiveId::new(
             None,

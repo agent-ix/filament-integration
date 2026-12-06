@@ -7,13 +7,12 @@ mod generated_oracle;
 mod oracle_observation;
 
 use filament_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
-use filament_contract_ir::{
+use fsl_package::contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_package::{emit_checked, CheckedPackage};
-use fsl_semantics::{check::PackageDeclarations, model::intake::SelectedModels};
+use fsl_package::CheckedPackage;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// The actual producer package and its independently read emitted V2 package.
@@ -27,36 +26,46 @@ fn admit(source: &str) -> Admitted {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{source}"
     );
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "oracle-agreement"),
-        "oracle-agreement.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_replay::SourceIdentity::new("agent-ix", "oracle-agreement"),
+            path: "oracle-agreement.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
     .expect("the source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("the source forms");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "agent-ix/oracle-agreement".to_owned(),
-        unit,
-        SelectedModels::default(),
-        Vec::new(),
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("no selected domain packages"),
+        ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("the source assembles")
-    .check(CheckingLimits::default())
+    .expect("original empty model selection");
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
+        "agent-ix/oracle-agreement".to_owned(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
+    )
     .expect("the source checks");
-    let qsl = CheckedPackage::link(graph);
-    let emission = emit_checked(
-        &qsl,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+    let qsl = checked.value().package().clone();
+    let emission = fsl_replay::spine::package(
+        checked.value(),
+        fsl_replay::spine::PackageLimits::default(),
+        &cancel,
     )
     .expect("the real checked source emits");
     assert!(
-        emission.omitted().is_empty(),
+        emission.value().emission().omitted().is_empty(),
         "no selected claim is omitted"
     );
-    let bytes = emission.package().bytes();
+    let bytes = emission.value().package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emission JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
@@ -102,6 +111,7 @@ fn limits() -> filament_exact::ScalarLimits {
         value_occurrences: 1024,
         work_units: 1024,
         result_units: 1024,
+        projection_bytes: 1024,
     }
 }
 

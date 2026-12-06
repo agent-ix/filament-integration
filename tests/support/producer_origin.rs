@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path};
 
-use filament_contract_ir::{
+use fsl_package::contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };

@@ -12,7 +12,7 @@ use filament_contract_codegen::{
     ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
 };
-use filament_contract_ir::{
+use fsl_package::contract_model::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
     ContractPackageWireV1,
@@ -57,7 +57,7 @@ fn actual_generated_function_preserves_the_whole_fsl_call_envelope() {
         panic!("the exact public producer bytes admit");
     };
     let integer = package
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .filter(|node| {

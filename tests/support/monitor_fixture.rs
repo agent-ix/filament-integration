@@ -3,20 +3,22 @@
 
 use std::{path::PathBuf, process::Command};
 
-use filament_contract_ir::{
+use filament_driver::contract_model::{
     read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedRational, CheckedSelectionRole, CheckedTerm,
     NativeJoinBudget, SelectedFactRows,
 };
+use filament_driver::model_intake::package_input;
 use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
-use filament_exact::{Cancel, Integer, Rational};
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
-use fsl_foundation::SourceIdentity;
-use fsl_package::Emission;
-use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use filament_driver::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
+use filament_driver::package::Emission;
+use filament_driver::replay::Cancel;
+use filament_driver::replay::SourceIdentity;
+use filament_driver::replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
+use filament_driver::semantics::library::LibraryName;
+use filament_exact::{Integer, Rational};
 
 /// A second authored claim with the legacy identical clause body.
 pub const SAME_CLAUSE_TWIN: &str = r#"temporal TwinMonitor using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {
@@ -33,7 +35,7 @@ pub struct Fixture {
     /// Strictly admitted native package.
     pub package: Box<CheckedPackageV2>,
     /// Native evidence extended with the selected domain document.
-    pub evidence: filament_contract_ir::CheckedPackageEvidence,
+    pub evidence: filament_driver::contract_model::CheckedPackageEvidence,
     /// Independently supplied hardware counter expectation.
     pub counter: &'static str,
     /// Original paired producer plan and final emission.
@@ -44,7 +46,7 @@ pub struct Fixture {
 
 impl Fixture {
     /// Borrow the original producer subject from its retained plan.
-    pub fn subject(&self) -> &fsl_replay::MonitorSubject {
+    pub fn subject(&self) -> &filament_driver::replay::MonitorSubject {
         self.root.plan().subject()
     }
 
@@ -102,7 +104,7 @@ pub fn try_fixture_for(
     extra_units: &str,
     time_unit: &str,
     target: &MonitorTarget,
-) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
+) -> Result<Fixture, filament_driver::monitor_root::PlanRootRefusal> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--locked", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -114,12 +116,30 @@ pub fn try_fixture_for(
         String::from_utf8_lossy(&output.stderr)
     );
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let manifest = metadata["packages"]
+    let packages_in_graph = metadata["packages"].as_array().unwrap();
+    let drivers = packages_in_graph
+        .iter()
+        .filter(|package| package["name"] == "filament-driver")
+        .collect::<Vec<_>>();
+    let [driver] = drivers.as_slice() else {
+        panic!("one actual Driver consumer in the resolved graph");
+    };
+    let driver_edges = metadata["resolve"]["nodes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|package| package["name"] == "fsl-replay")
-        .unwrap()["manifest_path"]
+        .find(|node| node["id"] == driver["id"])
+        .expect("actual Driver dependency edges");
+    let replay_id = &driver_edges["deps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dependency| dependency["name"] == "fsl_replay")
+        .expect("Driver's selected original replay owner")["pkg"];
+    let manifest = packages_in_graph
+        .iter()
+        .find(|package| package["id"] == *replay_id)
+        .expect("original selected replay package")["manifest_path"]
         .as_str()
         .unwrap();
     let path = PathBuf::from(manifest);
