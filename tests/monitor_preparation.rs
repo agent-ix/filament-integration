@@ -265,7 +265,11 @@ fn initializer_projection_preserves_the_actual_native_source_type_stop() {
     with_request(|request| {
         let admitted = admit_monitor_selection(&request, &Cancel::new()).unwrap();
         let init = admitted.plan().init();
-        let CheckedTerm::Aggregate { members } = init.body() else {
+        let CheckedTerm::Aggregate {
+            members,
+            temporal_profile: _,
+        } = init.body()
+        else {
             panic!("admitted entry aggregate");
         };
         let CheckedTerm::Binding { value, .. } = &members[1] else {
@@ -602,7 +606,11 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
         };
         assert_eq!(*preserved, native);
 
-        let CheckedTerm::Aggregate { members } = plan.init().body() else {
+        let CheckedTerm::Aggregate {
+            members,
+            temporal_profile: _,
+        } = plan.init().body()
+        else {
             panic!("admitted init body");
         };
         let CheckedTerm::Binding { value, .. } = &members[1] else {

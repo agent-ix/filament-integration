@@ -28,13 +28,21 @@ pub fn declared(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
 /// Retain the selected declaration's one actual typed body-reference target.
 pub fn body(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
     let declaration = declared(package, name);
-    let Some(CheckedTerm::Aggregate { members }) = package.term(&declaration) else {
+    let Some(CheckedTerm::Aggregate {
+        members,
+        temporal_profile: _,
+    }) = package.term(&declaration)
+    else {
         panic!("the selected declaration has a typed function header");
     };
     let selected = members
         .iter()
         .filter_map(|member| match member {
-            CheckedTerm::Binding { name, value } if name.as_ref() == "body" => match &**value {
+            CheckedTerm::Binding {
+                name,
+                value,
+                binder: _,
+            } if name.as_ref() == "body" => match &**value {
                 CheckedTerm::Reference { target } => Some(target.clone()),
                 _ => None,
             },
