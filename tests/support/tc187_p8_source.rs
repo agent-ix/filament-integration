@@ -5,9 +5,7 @@ use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use filament_specification::{vectors_of, TestCase};
-use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{emit_checked, CheckedPackage};
-use fsl_semantics::check::CheckedGraph;
+use fsl_replay::spine::{self, CheckedUnit, FrontEndFailure, ParsedUnitSource};
 use serde_json::Value;
 
 /// Complete source language and value profile selections.
@@ -30,30 +28,58 @@ pub fn vector(id: &str, input: &str, expected: &str) {
 }
 
 /// Parse and form an original source document, retaining its source identity.
-pub fn parsed(name: &str, text: &str) -> (RawSourceRef, fsl_forms::ParsedUnit) {
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", name),
-        "tc187-p8.native",
-        text.as_bytes(),
+pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
+    spine::parse(
+        &spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", name),
+            path: "tc187-p8.native",
+            bytes: text.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &fsl_replay::Cancel::new(),
     )
-    .expect("source intake succeeds");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    (
-        parsed.source().reference().clone(),
-        fsl_forms::build_unit(&parsed).expect("source forms"),
+    .expect("source intake succeeds")
+    .into_value()
+}
+
+/// Select the original domain inputs and check the retained original source.
+pub fn checked(
+    parsed: &ParsedUnitSource,
+    package_name: &str,
+    input: &fsl_model_intake::ModelPackageInput,
+) -> Result<CheckedUnit, FrontEndFailure> {
+    let cancel = fsl_replay::Cancel::new();
+    let models = spine::select(
+        parsed,
+        input,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &cancel,
+    )?;
+    spine::check(
+        parsed,
+        package_name.to_owned(),
+        models.value(),
+        &spine::DependencyInput::default(),
+        spine::SpineLimits::default(),
+        &cancel,
     )
+    .map(|checked| checked.into_value())
 }
 
 /// Link and emit the original checked graph, then strictly admit its bytes.
-pub fn emitted(graph: CheckedGraph, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
-    let emission = emit_checked(
-        &CheckedPackage::link(graph),
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+pub fn emitted(checked: &CheckedUnit, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
+    let emission = spine::package(
+        checked,
+        spine::PackageLimits::default(),
+        &fsl_replay::Cancel::new(),
     )
     .expect("checked source emits");
-    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
-    let bytes = emission.package().bytes();
+    assert!(
+        emission.value().emission().omitted().is_empty(),
+        "{:?}",
+        emission.value().emission().omitted()
+    );
+    let bytes = emission.value().package().bytes();
     let wire: Value = serde_json::from_slice(bytes).expect("original emitted JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]

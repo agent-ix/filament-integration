@@ -64,7 +64,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
             path: "function-equality.native",
             bytes,
         },
-        [],
+        &fsl_model_intake::ModelPackageInput::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
