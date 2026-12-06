@@ -188,9 +188,15 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
         &Cancel::new(),
     )?;
     let mut evidence = root.emission().evidence().clone();
+    let original_document = packages
+        .iter()
+        .find(|(selected, _)| selected.as_str() == identity)
+        .expect("the original model input selected under its declared identity")
+        .1
+        .to_json_bytes();
     evidence
-        .insert_domain_package_document(identity, document)
-        .unwrap();
+        .insert_domain_package_document(identity, original_document)
+        .expect("emission retains the same original admitted model document bytes");
     let package =
         match read_checked_package(root.emission().package().bytes(), read_limits(), &evidence) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
