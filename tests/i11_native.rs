@@ -464,6 +464,11 @@ fn references(prefix: &str) -> serde_json::Value {
 }
 
 fn write_inputs(root: &std::path::Path, prefix: &str, attempt: &I11Attempt) {
+    std::fs::write(
+        root.join("original-constructor-facts.json"),
+        include_bytes!("fixtures/i11/native-facade/inputs/original-constructor-facts.json"),
+    )
+    .expect("independent original constructor facts");
     let path = root.join(prefix);
     std::fs::create_dir(&path).expect("input fixture directory");
     for (name, bytes) in [
@@ -505,16 +510,18 @@ fn real_facade_drops_caller_reopens_owned_history_and_retains_same_native_eviden
         include_bytes!("fixtures/i11/native-facade/inputs/producer.json"),
     )
     .expect("independent raw proposal");
-    let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
-        {"operation":"persist_pending_and_drop", "inputs": references("first")},
-        {"operation":"reopen_and_reconcile", "inputs": references("resumed")}
-    ]}));
+    let original = jcs(
+        &serde_json::json!({"producer":"producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
+            {"operation":"persist_pending_and_drop", "inputs": references("first")},
+            {"operation":"reopen_and_reconcile", "inputs": references("resumed")}
+        ]}),
+    );
     let caller = caller();
     let cancel = fsl_replay::Cancel::new();
     let prepared = caller
         .prepare(&original, &cancel)
         .expect("native pure preparation");
-    assert_eq!(caller.references(&prepared).len(), 15);
+    assert_eq!(caller.references(&prepared).len(), 16);
     let response = caller
         .invoke(&prepared, inputs.path(), output.path(), &cancel)
         .expect("actual native execution");
@@ -568,13 +575,13 @@ fn preparation_enumerates_missing_inputs_without_io_and_rejects_duplicate_unknow
     use xtask::qualification::runtime_i11::NativeI11Caller;
     let caller = caller();
     let cancel = fsl_replay::Cancel::new();
-    let descriptor = serde_json::json!({"producer":"not-created/producer.json", "steps":[
+    let descriptor = serde_json::json!({"producer":"not-created/producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
         {"operation":"authorize_reconcile", "inputs":references("not-created")}
     ]});
     let prepared = caller
         .prepare(&jcs(&descriptor), &cancel)
         .expect("preparation does not read missing files");
-    assert_eq!(caller.references(&prepared).len(), 8);
+    assert_eq!(caller.references(&prepared).len(), 9);
     assert!(caller
         .references(&prepared)
         .iter()
@@ -616,9 +623,11 @@ fn facade_operational_fault_retains_native_business_context_pending_bytes_and_ac
         filament_observation::authority::Limits::owner_max(),
         filament_observation::authority::query::Limits::owner_max(),
     );
-    let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
-        {"operation":"authorize_reconcile", "inputs":references("initial")}
-    ]}));
+    let original = jcs(
+        &serde_json::json!({"producer":"producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
+            {"operation":"authorize_reconcile", "inputs":references("initial")}
+        ]}),
+    );
     let cancel = fsl_replay::Cancel::new();
     let prepared = caller
         .prepare(&original, &cancel)
@@ -691,7 +700,9 @@ fn real_facade_preserves_native_retry_changed_amount_and_fresh_subject_refusal_r
         steps.push(
             serde_json::json!({"operation":"authorize_reconcile", "inputs":references("second")}),
         );
-        let original = jcs(&serde_json::json!({"producer":"producer.json", "steps":steps}));
+        let original = jcs(
+            &serde_json::json!({"producer":"producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":steps}),
+        );
         let caller = caller();
         let cancel = fsl_replay::Cancel::new();
         let prepared = caller
@@ -777,9 +788,11 @@ fn actual_native_receipt_ingress_rejects_malformed_duplicate_unknown_and_noncano
         };
         std::fs::write(inputs.path().join("initial/receipt.json"), receipt)
             .expect("selected ingress control");
-        let descriptor = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
-            {"operation":"authorize_reconcile", "inputs":references("initial")}
-        ]}));
+        let descriptor = jcs(
+            &serde_json::json!({"producer":"producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
+                {"operation":"authorize_reconcile", "inputs":references("initial")}
+            ]}),
+        );
         let caller = caller();
         let cancel = fsl_replay::Cancel::new();
         let prepared = caller
@@ -820,9 +833,11 @@ fn actual_native_input_reader_rejects_symlink_producer_without_effects() {
         inputs.path().join("producer.json"),
     )
     .expect("symlink control");
-    let descriptor = jcs(&serde_json::json!({"producer":"producer.json", "steps":[
-        {"operation":"authorize_reconcile", "inputs":references("not-created")}
-    ]}));
+    let descriptor = jcs(
+        &serde_json::json!({"producer":"producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
+            {"operation":"authorize_reconcile", "inputs":references("not-created")}
+        ]}),
+    );
     let caller = caller();
     let cancel = fsl_replay::Cancel::new();
     let prepared = caller

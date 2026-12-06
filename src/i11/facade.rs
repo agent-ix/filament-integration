@@ -7,8 +7,9 @@
 //! and supplies its `inputs`: manifest, decision, authority_grant, idempotency_key,
 //! effect_request, transport_receipt and now_ns file references. Preparation is
 //! bounded to sixteen steps and exposes every read before Runtime staging.
-//! Producer is the raw static-bundle proposal; JSON inputs are canonical shared
-//! owner documents; manifest and nanosecond clock are explicit text. No selected
+//! Producer is the raw static-bundle proposal. Descriptors and constructor facts
+//! are strict JSON source documents; decision, grant, request, key and receipt
+//! inputs are canonical owner documents. Manifest and clock are explicit text. No selected
 //! file contains further filesystem references consumed by this implementation.
 //!
 //! The native serialized observation owns `original_descriptor`, `attempts`, `steps` and
@@ -318,7 +319,7 @@ impl NativeI11Caller for IsolatedI11Facade {
     #[implements("FSL-FR-1061-AC-6")]
     fn prepare(&self, original: &[u8], cancel: &Cancel) -> Result<PreparedI11Input, I11InputError> {
         check_cancel(cancel)?;
-        let descriptor: Descriptor = decode(original, self.limits.effective())?;
+        let descriptor: Descriptor = decode_source(original, self.limits.effective())?;
         if descriptor.steps.is_empty() || descriptor.steps.len() > 16 {
             return Err(I11InputError::Schedule);
         }
@@ -392,7 +393,7 @@ impl NativeI11Caller for IsolatedI11Facade {
             self.limits.effective().max_document_bytes,
         )?;
         let original_constructor_facts: OriginalConstructorFacts =
-            decode(&facts, self.limits.effective())?;
+            decode_source(&facts, self.limits.effective())?;
         let attempts = input
             .descriptor
             .steps
@@ -529,6 +530,14 @@ impl Serialize for I11StepResult {
             }
         }
     }
+}
+
+fn decode_source<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    limits: I11Limits,
+) -> Result<T, I11Fault> {
+    let _document = filament_canonical::read(bytes, limits.effective().max_document_bytes)?;
+    Ok(serde_json::from_slice(bytes)?)
 }
 
 fn check_cancel(cancel: &Cancel) -> Result<(), I11Fault> {
