@@ -99,6 +99,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         max_reading_gap: 100,
         max_activations: 8,
     };
+    let limits = SpineLimits::default();
     let root = emit_plan_root(
         &PlanRootRequest {
             source: &source,
@@ -106,7 +107,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             bytes: text.as_bytes(),
             packages: &packages,
             package_name: &name,
-            limits: SpineLimits::default(),
+            limits,
             clause: "SelectedFacts",
             target: &target,
             settings: &TimingObligationSettings::default(),
@@ -137,7 +138,8 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     let package = match read_checked_package(
         emission.package().bytes(),
         CheckedPackageReadLimits {
-            bytes: 8 * 1024 * 1024,
+            // The handoff reads the same finite envelope the producer may emit.
+            bytes: limits.package.output_bytes,
             nodes: 100_000,
             edges: 1_000_000,
             occurrences: 1_000_000,
