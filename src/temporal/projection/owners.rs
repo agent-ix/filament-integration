@@ -38,20 +38,38 @@ pub(super) fn limits(original: OwnerLimits, max_bytes: u64) -> OwnerLimits {
     }
 }
 
-pub(super) fn error(error: OwnerReadError, original: OwnerLimits, max_bytes: u64) -> Error {
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
+fn bridge_byte_limit(
+    field: &str,
+    resource_incomplete: bool,
+    original: OwnerLimits,
+    max_bytes: u64,
+) -> Option<(Limit, u64, u64)> {
     let original = original.effective();
-    let cap = match error.field() {
+    let cap = match field {
         "outputBytes" => original.max_output_bytes,
         "inputBytes" => original.max_input_bytes,
-        _ => return Error::Owner(Box::new(error)),
+        _ => return None,
     };
-    if error.code() == OwnerReadErrorCode::ResourceIncomplete
-        && u64::try_from(cap).is_ok_and(|cap| max_bytes <= cap)
-    {
+    (resource_incomplete && u64::try_from(cap).is_ok_and(|cap| max_bytes <= cap)).then_some((
+        Limit::Bytes,
+        max_bytes.saturating_add(1),
+        max_bytes,
+    ))
+}
+
+#[implements("IT-022-SC-14", "FR-350-AC-8")]
+pub(super) fn error(error: OwnerReadError, original: OwnerLimits, max_bytes: u64) -> Error {
+    if let Some((limit, value, setting)) = bridge_byte_limit(
+        error.field(),
+        error.code() == OwnerReadErrorCode::ResourceIncomplete,
+        original,
+        max_bytes,
+    ) {
         return Error::LimitReached {
-            limit: Limit::Bytes,
-            value: max_bytes.saturating_add(1),
-            setting: max_bytes,
+            limit,
+            value,
+            setting,
             owner: Some(Box::new(error)),
         };
     }
@@ -64,19 +82,16 @@ pub(super) fn assessment_error(
     original: OwnerLimits,
     max_bytes: u64,
 ) -> Error {
-    let original = original.effective();
-    let cap = match error.field() {
-        "outputBytes" => original.max_output_bytes,
-        "inputBytes" => original.max_input_bytes,
-        _ => return Error::AssessmentOwner(Box::new(error)),
-    };
-    if error.code() == filament_mltl::OwnerReadErrorCode::ResourceIncomplete
-        && u64::try_from(cap).is_ok_and(|cap| max_bytes <= cap)
-    {
+    if let Some((limit, value, setting)) = bridge_byte_limit(
+        error.field(),
+        error.code() == filament_mltl::OwnerReadErrorCode::ResourceIncomplete,
+        original,
+        max_bytes,
+    ) {
         return Error::AssessmentLimitReached {
-            limit: Limit::Bytes,
-            value: max_bytes.saturating_add(1),
-            setting: max_bytes,
+            limit,
+            value,
+            setting,
             owner: Box::new(error),
         };
     }

@@ -545,7 +545,7 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
 #[test]
 fn finite_projection_retains_the_supported_infinite_target_before_reading_native_premises() {
     with_case("holds(true)", false, |case| {
-        let (package, _, clause) = packages(
+        let (package, _, clause, _) = packages(
             "once[0,1] holds(true)",
             "filament.temporal.infinite-trace/v1",
         );
@@ -931,6 +931,49 @@ fn fixed_sample_clock_matches_the_owner_anchor_and_units_are_never_converted() {
             assert_eq!(owner.code(), OwnerReadErrorCode::ExpectedMismatch);
             assert_eq!(owner.field(), "clockBinding");
         });
+    });
+}
+
+#[trace("IT-022-SC-14", "FR-350-AC-8")]
+#[test]
+fn exact_trace_output_ceiling_admits_and_one_less_retains_the_original_wire_refusal() {
+    use filament_mltl::tl::wire;
+
+    with_case("holds(true)", false, |case| {
+        let baseline = case
+            .project(TlLimits::default())
+            .expect("complete projection");
+        let TlInput::Future(trace) = baseline.input() else {
+            panic!("real future trace required");
+        };
+        let mut exact = case.selection;
+        exact.owner_limits.max_output_bytes = trace.bytes().len();
+        let admitted = wire::trace::derive(trace.document(), exact.owner_limits)
+            .expect("real wire owner admits its exact output ceiling");
+        assert_eq!(admitted.bytes(), trace.bytes());
+        let mut below = exact;
+        below.owner_limits.max_output_bytes -= 1;
+        let original = wire::trace::derive(trace.document(), below.owner_limits)
+            .expect_err("real wire owner refuses one missing output byte");
+        assert_eq!(
+            original.code(),
+            wire::OwnerReadErrorCode::ResourceIncomplete
+        );
+        assert_eq!(original.field(), "outputBytes");
+        let error = project_tl(
+            case.package,
+            case.subject,
+            case.classification,
+            case.surrounding,
+            case.native,
+            below,
+            TlLimits::default(),
+        )
+        .expect_err("bridge retains the wire owner's original refusal");
+        let TlProjectionError::Owner(retained) = error else {
+            panic!("wire owner refusal required: {error:?}");
+        };
+        assert_eq!(*retained, original);
     });
 }
 
