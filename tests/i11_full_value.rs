@@ -168,7 +168,8 @@ fn independent_whole_native_values_match_all_five_real_shared_runtime_routes() {
     assert_eq!(
         execution.outputs.len(),
         CASES.len(),
-        "every native whole-value comparison must pass"
+        "every native whole-value comparison must pass: {}",
+        execution.outcome.stdout
     );
     for case in CASES {
         let id = format!("V1-RUN-020-{case}");
@@ -291,7 +292,12 @@ fn nested_expected_mutations_fail_whole_comparison_with_the_same_real_native_res
     let original_bytes = execution
         .outputs
         .get("V1-RUN-020-original")
-        .expect("unchanged independent control passes");
+        .unwrap_or_else(|| {
+            panic!(
+                "unchanged independent control passes: {}",
+                execution.outcome.stdout
+            )
+        });
     assert_eq!(
         serde_json::from_slice::<Value>(original_bytes).expect("actual native value"),
         original

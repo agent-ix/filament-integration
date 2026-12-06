@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub(super) fn declarations(body: &str) -> String {
-    format!("temporal Due using t over (g: M::Gadget) clock \"events\" on origin {{ {body} }}")
+    format!("temporal Due using t over (g: M::Gadget) clock \"model-steps\" on origin {{ {body} }}")
 }
 
 pub(super) fn package(declarations: &str) -> CheckedPackageV2 {

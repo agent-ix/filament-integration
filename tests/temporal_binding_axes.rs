@@ -264,8 +264,8 @@ fn actual_declared_capture_missing_wrong_type_and_anchor_remain_distinct_refusal
 #[test]
 fn later_shared_node_occurrence_retains_its_actual_name_role_ordinal_and_span() {
     let declarations =
-        "temporal Alpha using t over (g: M::Gadget) clock \"events\" on origin { holds(true) }\n\n\
-        temporal Beta using t over (g: M::Gadget) clock \"events\" on origin { holds(true) }";
+        "temporal Alpha using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }\n\n\
+        temporal Beta using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }";
     fixture::with_source(declarations, "Beta", &[], |case| {
         let occurrences = case.subject.occurrences();
         assert_eq!(
@@ -529,7 +529,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
 fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
     use filament_integration::temporal::TlProjectionCode;
     use fsl_eval::temporal::evidence::{FaultKind, FaultSubject, Receipt, TriggerDelivery};
-    let source = "temporal Due using t over (g: M::Gadget) clock \"events\" on each (trigger: M::Gadget) when (true) { holds(true) }";
+    let source = "temporal Due using t over (g: M::Gadget) clock \"model-steps\" on each (trigger: M::Gadget) when (true) { holds(true) }";
     fixture::with_source(source, "Due", &[], |case| {
         for (guard, anchor, kind, subject, code) in [
             (

@@ -22,7 +22,7 @@ fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.event-position.false-extension/v1";
 model M = "acme/orders";
-temporal Due using t over (g: M::Gadget) clock "events" on origin {
+temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     eventually[0,2] holds(true)
 }
 "#;

@@ -57,7 +57,7 @@ temporal Due using t over (e: Int[0, 9]) clock "events" on origin {{
 profile v = "filament.model.complete/v1";
 profile t = "{profile}";
 model M = "acme/orders";
-temporal Due using t over (g: M::Gadget) clock "events" on origin {{
+temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
     {formula}
 }}
 "#
