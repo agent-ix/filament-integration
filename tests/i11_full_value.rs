@@ -39,6 +39,58 @@ fn expected(case: &str) -> Value {
     read_json(&packet().join(format!("{case}-observation.expected.json")))
 }
 
+fn comparison_details(execution: &xtask::qualification::Execution) -> Value {
+    fn differences(actual: &Value, expected: &Value, path: &str, found: &mut Vec<String>) {
+        if found.len() >= 16 || actual == expected {
+            return;
+        }
+        match (actual, expected) {
+            (Value::Object(actual), Value::Object(expected)) => {
+                let keys: std::collections::BTreeSet<_> =
+                    actual.keys().chain(expected.keys()).collect();
+                for key in keys {
+                    differences(
+                        &actual[key],
+                        &expected[key],
+                        &format!("{path}/{key}"),
+                        found,
+                    );
+                }
+            }
+            (Value::Array(actual), Value::Array(expected)) => {
+                if actual.len() != expected.len() {
+                    found.push(format!(
+                        "{path}/length: {} != {}",
+                        actual.len(),
+                        expected.len()
+                    ));
+                }
+                for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                    differences(actual, expected, &format!("{path}/{index}"), found);
+                    if found.len() >= 16 {
+                        break;
+                    }
+                }
+            }
+            _ => found.push(format!(
+                "{path}: actual={} expected={}",
+                actual.to_string().chars().take(100).collect::<String>(),
+                expected.to_string().chars().take(100).collect::<String>()
+            )),
+        }
+    }
+    let report: Value =
+        serde_json::from_str(&execution.outcome.stdout).expect("original qualification report");
+    let vectors = report["capabilities"][0]["vectors"]
+        .as_array()
+        .expect("native vector report");
+    Value::Array(vectors.iter().map(|vector| {
+        let mut found = Vec::new();
+        differences(&vector["actual"], &vector["expected"]["value"], "", &mut found);
+        json!({"id":vector["id"],"outcome":vector["outcome"],"differences":found,"error":vector["error"]})
+    }).collect())
+}
+
 fn caller() -> IsolatedI11Facade {
     let configuration = read_json(&packet().join("limits-configuration.json"));
     let limits: I11Limits = serde_json::from_value(configuration["i11"].clone())
@@ -169,7 +221,7 @@ fn independent_whole_native_values_match_all_five_real_shared_runtime_routes() {
         execution.outputs.len(),
         CASES.len(),
         "every native whole-value comparison must pass: {}",
-        execution.outcome.stdout
+        comparison_details(&execution)
     );
     for case in CASES {
         let id = format!("V1-RUN-020-{case}");
@@ -295,7 +347,7 @@ fn nested_expected_mutations_fail_whole_comparison_with_the_same_real_native_res
         .unwrap_or_else(|| {
             panic!(
                 "unchanged independent control passes: {}",
-                execution.outcome.stdout
+                comparison_details(&execution)
             )
         });
     assert_eq!(
