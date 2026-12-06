@@ -7,14 +7,15 @@ mod owners;
 mod projection_support;
 mod support;
 
-use filament_eval::CallFailure;
-use filament_exact::Meter;
 use filament_integration::temporal::{
     join_tl, project_tl, read_tl_join, ExpectedTlJoin, NativeProjectionInput, TlJoinCause,
     TlJoinDecision, TlJoinError, TlLimits, TlProjectionLimit, ValidatedTlProjection,
 };
+use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
-use filament_observation::authority::OpenClosed;
+use filament_mltl::tl::wire::OwnerLimits;
+use fsl_eval::temporal::evidence::CallFailure;
+use fsl_eval::temporal::evidence::Meter;
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
 use fsl_package::checked_views::Closure;
@@ -23,7 +24,6 @@ use ix_trace_rs::trace;
 use owners::*;
 use projection_support::{with_case, with_case_scopes};
 use serde_json::{json, Value};
-use tl_mltl::wire::OwnerLimits;
 
 #[trace("IT-022-SC-12", "IT-022-SC-15", "FR-350-AC-5", "FR-350-AC-6")]
 #[test]
@@ -1053,7 +1053,7 @@ fn actual_correction_request(
     advanced: projection_support::Case<'_>,
 ) -> fsl_eval::temporal::evidence::EvidenceRequest {
     let input = projection.native();
-    let selected = filament_contract_ir::CheckedOccurrence {
+    let selected = fsl_package::contract_model::CheckedOccurrence {
         role: input.occurrence.role.clone(),
         ordinal: input.occurrence.ordinal,
     };
@@ -1237,7 +1237,10 @@ fn with_progress_correction(
             let refusal = package
                 .evaluate_temporal_evidence(&input.occurrence.node, &unchanged, &mut meter)
                 .expect_err("ledger/relation alone must refuse unchanged input");
-            assert!(matches!(refusal, filament_eval::CallFailure::Admission(_)));
+            assert!(matches!(
+                refusal,
+                fsl_eval::temporal::evidence::CallFailure::Admission(_)
+            ));
             let subject = fsl_package::checked_views::temporal_subject(
                 original.package(),
                 &input.occurrence.node,
@@ -1631,7 +1634,10 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
             .as_ref()
             .expect_err("the actual owner refuses a different clock binding");
         assert!(matches!(original, CallFailure::Admission(_)));
-        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
+        assert_eq!(
+            meter.consumed(fsl_eval::temporal::evidence::LimitKind::WorkUnits),
+            0
+        );
         let joined = join_tl(
             &projection,
             Some(&outcome),
@@ -1653,14 +1659,16 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         assert_eq!(joined.causes().first(), Some(&TlJoinCause::ResultRefused));
         let record: Value = serde_json::from_slice(joined.bytes()).unwrap();
         assert_eq!(record["native"]["failure"], "admission");
-        let filament_eval::CallFailure::Admission(admission) = original else {
+        let fsl_eval::temporal::evidence::CallFailure::Admission(admission) = original else {
             unreachable!()
         };
         let diagnostic = match admission.as_ref() {
-            filament_eval::CallAdmissionFailure::Refused(record)
-            | filament_eval::CallAdmissionFailure::Incomplete(record) => record,
+            fsl_eval::temporal::evidence::CallAdmissionFailure::Refused(record)
+            | fsl_eval::temporal::evidence::CallAdmissionFailure::Incomplete(record) => record,
         };
-        let filament_eval::CallAdmissionLocus::Member { name, index } = &diagnostic.locus else {
+        let fsl_eval::temporal::evidence::CallAdmissionLocus::Member { name, index } =
+            &diagnostic.locus
+        else {
             panic!("the original clock refusal names its request member");
         };
         assert!(diagnostic.record.path.is_empty());
@@ -1752,7 +1760,10 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         .unwrap();
         assert_eq!(reread.bytes(), joined.bytes());
         assert_eq!(reread.native_call_failure(), Some(original));
-        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
+        assert_eq!(
+            meter.consumed(fsl_eval::temporal::evidence::LimitKind::WorkUnits),
+            0
+        );
         let absent = join_tl(
             &projection,
             None,

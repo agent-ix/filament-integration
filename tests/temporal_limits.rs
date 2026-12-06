@@ -203,6 +203,21 @@ fn assert_projection_limit(error: TlProjectionError, limit: TlProjectionLimit, n
             assert_eq!(value, n);
             assert_eq!(setting, n - 1);
         }
+        TlProjectionError::AssessmentLimitReached {
+            limit: reached,
+            value,
+            setting,
+            owner,
+        } => {
+            assert_eq!(limit, TlProjectionLimit::Bytes);
+            assert_eq!(reached, limit);
+            assert_eq!(value, n);
+            assert_eq!(setting, n - 1);
+            assert_eq!(
+                owner.code(),
+                filament_mltl::OwnerReadErrorCode::ResourceIncomplete
+            );
+        }
         other => panic!("limit-reached required, got {other:?}"),
     }
 }

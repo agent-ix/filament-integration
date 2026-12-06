@@ -3,14 +3,14 @@
 
 mod support;
 
-use filament_contract_ir::{
+use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
+use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
+use fsl_package::contract_model::{
     read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
     TemporalForm,
 };
-use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
+use fsl_replay::spine::CheckingLimits;
 use fsl_semantics::{
     check::PackageDeclarations,
     model::{

@@ -5,17 +5,17 @@
 
 #![allow(dead_code)] // Each target uses a different subset of these helpers.
 
-use filament_eval::CallFailure;
-use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::ValidatedTlProjection;
+use filament_mltl::tl::wire::OwnerLimits;
 use filament_mltl::{
     contract_ir::{self, MappingSelection, ValidatedMappedResult},
     report::{self, ResultRelationInput, ValidatedTemporalResult},
 };
+use fsl_eval::temporal::evidence::CallFailure;
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
+use fsl_eval::temporal::evidence::{Meter, ScalarLimits};
 use fsl_package::BarePackage;
 use fsl_package::NativeJoinBudget;
-use tl_mltl::wire::OwnerLimits;
 
 /// Lowercase hexadecimal spelling of owner bytes, as the records write them.
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -38,6 +38,7 @@ pub(crate) fn scalar_limits() -> ScalarLimits {
         value_occurrences: 1 << 20,
         work_units: 1 << 24,
         result_units: 1 << 20,
+        projection_bytes: 1 << 20,
     }
 }
 

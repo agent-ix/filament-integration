@@ -5,18 +5,13 @@
 mod observation;
 use crate::support;
 
-use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
 use filament_integration::temporal::{
     project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
     TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
 };
+use filament_mltl::observation::authority::{self as a, bundle, Limits, OpenClosed};
 use filament_mltl::request::ObservationInputs;
-use filament_observation::authority::{self as a, bundle, Limits, OpenClosed};
-use filament_semantic_value::checking::CheckingLimits;
+use filament_mltl::tl::wire::OwnerLimits;
 use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
 use fsl_eval::temporal::{
     evidence::{
@@ -29,6 +24,12 @@ use fsl_eval::temporal::{
 use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
 };
+use fsl_package::contract_model::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
+use fsl_replay::spine::CheckingLimits;
 use fsl_semantics::{
     check::{CheckRefusal, CheckedGraph, PackageDeclarations},
     model::{
@@ -36,7 +37,6 @@ use fsl_semantics::{
         intake::{admit_unit, package_input},
     },
 };
-use tl_mltl::wire::OwnerLimits;
 
 /// Parse and check original source without bypassing native temporal admission.
 pub(crate) fn checked_formula(
@@ -575,7 +575,7 @@ pub(crate) fn with_case_watermark(
             clock_name: binding.clock_name.clone(),
             parameters: binding.clock.clone(),
         },
-        occurrence: Some(filament_contract_ir::CheckedOccurrence {
+        occurrence: Some(fsl_package::contract_model::CheckedOccurrence {
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
         }),

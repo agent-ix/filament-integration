@@ -3,13 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
+use filament_mltl::observation::authority::{availability, completeness, OpenClosed};
 use filament_mltl::{
     contract_ir::{MappedOutcome, MappingSelection, NonValueKind, ValidatedMappedResult},
     report::{AssessmentExecution, ResultRelationKind, SettlementBasis, TemporalTruth},
 };
-use filament_observation::authority::{availability, completeness, OpenClosed};
 use fsl_eval::temporal::evidence::PackageMismatch;
+use fsl_eval::temporal::evidence::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
 use fsl_eval::temporal::{
     evidence::{
         matches_result_identity, ActivationState, EvaluatedEvidence, EvidencePackage,
@@ -212,7 +212,7 @@ pub enum TlNativeMismatch {
 #[derive(Debug)]
 pub struct TlJoinOwnerRefusals {
     native: Option<TlNativeMismatch>,
-    mapped: Option<tl_mltl::wire::OwnerReadError>,
+    mapped: Option<filament_mltl::OwnerReadError>,
 }
 
 impl TlJoinOwnerRefusals {
@@ -221,7 +221,7 @@ impl TlJoinOwnerRefusals {
         self.native.as_ref()
     }
     /// Original non-evaluating TL mapped-result owner refusal.
-    pub fn mapped(&self) -> Option<&tl_mltl::wire::OwnerReadError> {
+    pub fn mapped(&self) -> Option<&filament_mltl::OwnerReadError> {
         self.mapped.as_ref()
     }
 }
@@ -667,11 +667,11 @@ fn native_outcome_record<'a>(
                 .path
                 .iter()
                 .fold(size, |sum, step| match step {
-                    filament_semantic_value::admission::PathStep::Field(name) => {
+                    fsl_semantics::model::observation::PathStep::Field(name) => {
                         sum.saturating_add(name.len())
                     }
-                    filament_semantic_value::admission::PathStep::OptionValue
-                    | filament_semantic_value::admission::PathStep::Index(_) => sum,
+                    fsl_semantics::model::observation::PathStep::OptionValue
+                    | fsl_semantics::model::observation::PathStep::Index(_) => sum,
                 });
             budget.bytes(size)?;
             let path = diagnostic
@@ -679,13 +679,13 @@ fn native_outcome_record<'a>(
                 .path
                 .iter()
                 .map(|step| match step {
-                    filament_semantic_value::admission::PathStep::Field(name) => {
+                    fsl_semantics::model::observation::PathStep::Field(name) => {
                         NativeAdmissionPath::Field { field: name }
                     }
-                    filament_semantic_value::admission::PathStep::OptionValue => {
+                    fsl_semantics::model::observation::PathStep::OptionValue => {
                         NativeAdmissionPath::Option { option: true }
                     }
-                    filament_semantic_value::admission::PathStep::Index(index) => {
+                    fsl_semantics::model::observation::PathStep::Index(index) => {
                         NativeAdmissionPath::Index {
                             index: index.to_string(),
                         }

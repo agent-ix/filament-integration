@@ -10,13 +10,13 @@ mod fixture;
 mod projection_support;
 mod support;
 
-use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::{
     project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
     TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
     ValidatedTlProjection,
 };
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
+use fsl_eval::temporal::evidence::{Meter, ScalarLimits};
 use fsl_eval::temporal::{
     evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
@@ -31,7 +31,7 @@ fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
 }
 
 fn evaluate_input(
-    package: &filament_contract_ir::CheckedPackageV2,
+    package: &fsl_package::contract_model::CheckedPackageV2,
     native: NativeProjectionInput<'_>,
 ) -> EvaluatedEvidence {
     let limits = ScalarLimits {
@@ -45,6 +45,7 @@ fn evaluate_input(
         value_occurrences: 1 << 20,
         work_units: 1 << 24,
         result_units: 1 << 20,
+        projection_bytes: 1 << 20,
     };
     let bare = BarePackage::new(package);
     let owner =
@@ -60,7 +61,7 @@ fn evaluate_input(
 
 fn obligation(projection: &ValidatedTlProjection<'_>) -> ObligationKey {
     let occurrence = projection.native().occurrence;
-    let key = filament_contract_ir::CheckedOccurrence {
+    let key = fsl_package::contract_model::CheckedOccurrence {
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
     };
@@ -405,7 +406,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 case.native.occurrence.node.package.clone(),
                 serde_json::to_vec(&(
                     &case.native.occurrence.node,
-                    filament_contract_ir::CheckedOccurrence {
+                    fsl_package::contract_model::CheckedOccurrence {
                         role: case.native.occurrence.role.clone(),
                         ordinal: case.native.occurrence.ordinal,
                     },
@@ -816,7 +817,7 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn package_and_view_inputs_change_their_members() {
-    use filament_observation::authority::OpenClosed;
+    use filament_mltl::observation::authority::OpenClosed;
     use fsl_package::checked_views::Closure;
     let members = |formula: &str,
                    sample: bool,
@@ -874,7 +875,7 @@ fn package_and_view_inputs_change_their_members() {
 #[trace("IT-022-SC-10", "FR-350-AC-3", "FR-350-AC-11")]
 #[test]
 fn valuation_rows_progress_views_and_captures_change_their_members() {
-    use filament_observation::authority::OpenClosed;
+    use filament_mltl::observation::authority::OpenClosed;
     use fsl_package::checked_views::Closure;
     projection_support::with_case("holds(true) and holds(false)", false, |case| {
         let base = case.project(TlLimits::default()).expect("projection");
@@ -1027,7 +1028,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
             let projection = case.project(TlLimits::default()).unwrap();
             let issued = Ok(evaluate(&projection));
             let initializer = &case.subject.captures()[0];
-            let identities = filament_contract_ir::SelectedExactIdentities::empty();
+            let identities = fsl_package::contract_model::SelectedExactIdentities::empty();
             let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
             case.package
                 .project_exact_type(initializer, &identities, &mut baseline)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-021: exact observation selection in a historical QObs bundle.
 
-use filament_observation::authority::{bundle, observation, Context, Error, Limits};
+use filament_mltl::observation::authority::{bundle, observation, Context, Error, Limits};
 
 /// Ceilings for component input bytes and record/component scan visits.
 /// Owner-internal work remains subject to the separately supplied native limits.

@@ -3,17 +3,21 @@
 
 mod support;
 
-use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
 use filament_integration::temporal::{
     construct_tl_formula, MappingBindingRefusal, TlFormulaCode, TlFormulaComponent, TlFormulaError,
     TlFormulaLimit, TlFormulaLimits,
 };
-use filament_semantic_value::checking::CheckingLimits;
+use filament_mltl::syntax::{
+    FormulaDocument, FormulaSchemaVersion, Interval, NodeId, NodeKind, PropositionId,
+    SemanticProfile, SyntaxArtifactLimits,
+};
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
+use fsl_package::contract_model::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
+use fsl_replay::spine::CheckingLimits;
 use fsl_semantics::{
     check::{CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations, TemporalCause},
     model::{
@@ -22,10 +26,6 @@ use fsl_semantics::{
     },
 };
 use ix_trace_rs::trace;
-use tl_syntax::{
-    FormulaDocument, FormulaSchemaVersion, Interval, NodeId, NodeKind, PropositionId,
-    SemanticProfile, SyntaxArtifactLimits,
-};
 
 /// Parse and check original source without bypassing native temporal admission.
 fn checked_formula(
@@ -585,6 +585,38 @@ fn unbounded_source_retains_original_infinite_trace_classification_and_codes_rou
         assert_eq!(TlFormulaCode::from_code(code.as_str()), Some(code));
     }
     assert_eq!(TlFormulaCode::from_code("foreign-code"), None);
+}
+
+#[trace("IT-020-SC-02")]
+#[test]
+fn finite_formula_bridge_retains_the_supported_infinite_target_without_emitting_a_formula() {
+    let (package, _, clause) = packages(
+        "once[0,1] holds(true)",
+        "filament.temporal.infinite-trace/v1",
+    );
+    let subject = temporal_subject(&package, &clause).expect("original infinite subject");
+    let classification =
+        mapping_support(&subject, Closure::Complete).expect("owner classification");
+    assert!(matches!(
+        classification.support,
+        Support::Supported {
+            target: fsl_package::checked_views::Target::InfiniteTrace,
+            ..
+        }
+    ));
+    let error = construct_tl_formula(
+        &package,
+        &subject,
+        &classification,
+        Closure::Complete,
+        TlFormulaLimits::default(),
+    )
+    .expect_err("the finite bridge does not construct an infinite formula");
+    let TlFormulaError::Unsupported(retained) = &error else {
+        panic!("finite scope refusal: {error:?}");
+    };
+    assert_eq!(retained.as_ref(), &classification);
+    assert_eq!(error.code(), TlFormulaCode::Unsupported);
 }
 
 #[trace("IT-020-SC-02")]

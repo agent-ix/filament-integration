@@ -3,15 +3,15 @@
 
 use std::{collections::BTreeMap, io};
 
+use filament_mltl::syntax::{
+    FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
+    SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,
+};
 use fsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
-use tl_syntax::{
-    FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
-    SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,
-};
 
 use super::{validate_mapping_binding, MappingBindingRefusal};
 
@@ -110,8 +110,8 @@ pub enum TlFormulaError {
     /// Binding failed before component traversal.
     #[error("formula input binding refused: {0:?}")]
     Binding(MappingBindingRefusal),
-    /// Exact original unsupported classification.
-    #[error("the owner classification has unsupported dimensions")]
+    /// Exact original classification outside this finite bridge's support.
+    #[error("the classification is outside finite bridge support")]
     Unsupported(Box<Classification>),
     /// Original checked node cannot be represented by the TL owner.
     #[error("checked node cannot be represented by the bounded TL owner")]
@@ -239,6 +239,11 @@ pub fn construct_tl_formula(
             Target::ClosedTrace => SemanticProfile::ClosedTraceV1,
             Target::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
             Target::OriginCompleteHistory => SemanticProfile::OriginCompleteHistoryV1,
+            Target::InfiniteTrace => {
+                return Err(TlFormulaError::Unsupported(Box::new(
+                    classification.clone(),
+                )))
+            }
         },
     };
     let graph = subject.formula_graph();
