@@ -25,8 +25,8 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use fsl_replay::Cancel;
 use filament_observation::authority::{self, query};
+use fsl_replay::Cancel;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use xtask::qualification::runtime_i11::NativeI11Caller;

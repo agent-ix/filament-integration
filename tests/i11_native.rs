@@ -373,7 +373,10 @@ fn torn_temporary_event_file_is_removed_on_reopen_and_never_counts_as_history() 
     let mut reopened = I11HistoryStore::open_existing(root.path(), limits())
         .expect("reopen ignores the unacknowledged torn file");
     assert!(!stray.exists());
-    assert_eq!(reopened.snapshot().expect("snapshot").usage.history_events, 1);
+    assert_eq!(
+        reopened.snapshot().expect("snapshot").usage.history_events,
+        1
+    );
     let authorized = reopened
         .authorize_pending(&initial())
         .expect("storage")
@@ -444,7 +447,8 @@ fn caller() -> filament_integration::i11::IsolatedI11Facade {
 
 fn jcs(value: &impl serde::Serialize) -> Vec<u8> {
     let value = serde_json::to_value(value).expect("authored input");
-    filament_canonical::to_vec(&value, filament_canonical::Limits::new(65_536)).expect("canonical input")
+    filament_canonical::to_vec(&value, filament_canonical::Limits::new(65_536))
+        .expect("canonical input")
 }
 
 fn references(prefix: &str) -> serde_json::Value {

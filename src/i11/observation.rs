@@ -416,7 +416,7 @@ pub fn qualify_query_control(
             &request.producer,
             SubjectKind::new("ix://agent-ix/commerce/type/Shipment")?,
             SubjectIdentity::new(*effect_identity)?,
-        )?;
+        );
         request.relationships.push(Relationship::new(
             &request.producer,
             "ix://agent-ix/commerce/relationship/Order-shipment",
@@ -526,15 +526,15 @@ fn refund_request(
     let producer = StaticProducerBundle::admit_json(producer_bytes)?;
     let order = QualifiedSubject::new(
         &producer,
-        SubjectKind::new(&facts.order.kind)?,
-        SubjectIdentity::new(&facts.order.identity)?,
-    )?;
+        SubjectKind::new(facts.order.kind.as_str())?,
+        SubjectIdentity::new(facts.order.identity.as_str())?,
+    );
     let shipment = QualifiedSubject::new(
         &producer,
-        SubjectKind::new(&facts.shipment.kind)?,
-        SubjectIdentity::new(&facts.shipment.identity)?,
-    )?;
-    let relationship_id = RelationshipIdentity::new(&facts.relationship.identity)?;
+        SubjectKind::new(facts.shipment.kind.as_str())?,
+        SubjectIdentity::new(facts.shipment.identity.as_str())?,
+    );
+    let relationship_id = RelationshipIdentity::new(facts.relationship.identity.as_str())?;
     let declaration = &facts.relationship.declaration;
     let relationship = Relationship::new(
         &producer,
@@ -559,9 +559,9 @@ fn refund_request(
             canonical_value: facts.record.canonical_value.clone(),
         },
         visibility: Visibility::External,
-        anchor: Anchor::TimestampNanos(facts.record.anchor_nanos),
-        event_time_nanos: facts.record.event_time_nanos,
-        ingestion_time_nanos: Some(facts.record.ingestion_time_nanos),
+        anchor: Anchor::TimestampNanos(i128::from(facts.record.anchor_nanos)),
+        event_time_nanos: i128::from(facts.record.event_time_nanos),
+        ingestion_time_nanos: Some(i128::from(facts.record.ingestion_time_nanos)),
         causal_relationship_identity: Some(relationship_id),
         clock_identity: id(&facts.record.clock_identity),
         clock_revision: id(&facts.record.clock_revision),
@@ -608,13 +608,13 @@ fn refund_request(
                 window_identity: id(&facts.scope.window_identity),
             },
             range: ClockRange::Timestamp {
-                start_nanos: facts.scope.range_start_nanos,
-                end_nanos: facts.scope.range_end_nanos,
+                start_nanos: i128::from(facts.scope.range_start_nanos),
+                end_nanos: i128::from(facts.scope.range_end_nanos),
             },
             members: vec![Member {
                 object_identity: id(&facts.scope.member_identity),
                 record_identity: record_identity.clone(),
-                anchor: Anchor::TimestampNanos(facts.record.anchor_nanos),
+                anchor: Anchor::TimestampNanos(i128::from(facts.record.anchor_nanos)),
             }],
         },
         records: vec![AdmittedRecord {

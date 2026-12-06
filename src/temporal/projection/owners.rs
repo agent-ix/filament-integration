@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mechanical construction and strict admission through original TL owners.
 
-use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
 use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
+use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
 use tl_mltl::{
     fixed_sample_instant,
     past::history,

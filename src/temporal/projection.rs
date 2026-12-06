@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-022: atomic projection through the original native and TL owner APIs.
 
-use fsl_package::{CheckedNodeId, CheckedPackageV2};
 use filament_mltl::request::{
     self, ObservationInputs, RequestInput, TemporalInput, ValidatedTemporalRequest,
 };
 use filament_observation::authority::clock;
 use fsl_eval::temporal::evidence::{AuthenticatedBinding, BindingMismatch, EvidenceRequest};
 use fsl_package::checked_views::{Classification, ClauseOccurrence, Closure, TemporalSubjectView};
+use fsl_package::{CheckedNodeId, CheckedPackageV2};
 use tl_mltl::{
     past::history::ValidatedPositionHistory,
     wire::{OwnerLimits, OwnerReadError, ValidatedTrace},
@@ -553,8 +553,8 @@ fn check_intervals(
     subject: &TemporalSubjectView<'_>,
     budget: &mut Budget,
 ) -> Result<(), TlProjectionError> {
-    use fsl_package::CheckedOperationInterval as Interval;
     use fsl_package::checked_views::FormulaOperation as Op;
+    use fsl_package::CheckedOperationInterval as Interval;
     budget.charge(subject.formula_graph().len(), None)?;
     for node in subject.formula_graph() {
         if !matches!(

@@ -5,9 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use fsl_package::{
-    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
-};
 use filament_observation::authority::{
     bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
     OpenClosed,
@@ -26,6 +23,9 @@ use fsl_eval::temporal::{
 use fsl_package::checked_views::instance_bound_atoms;
 use fsl_package::checked_views::{
     Activation, Classification, Closure, Support, Target, TemporalSubjectView,
+};
+use fsl_package::{
+    CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
 };
 
 use super::{

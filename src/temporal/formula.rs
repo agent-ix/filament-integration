@@ -3,11 +3,11 @@
 
 use std::{collections::BTreeMap, io};
 
-use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
 use fsl_package::checked_views::{
     checked_predicate, Classification, Closure, FormulaNodeUse, FormulaOperation,
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
+use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
 use tl_syntax::{
     FormulaDocument, FormulaError, Interval, Node, NodeId, NodeKind, PropositionId,
     SemanticProfile, StrictDocumentReadError, SyntaxArtifactLimits,
