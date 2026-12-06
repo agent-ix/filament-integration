@@ -25,7 +25,7 @@ pub(super) fn declarations(body: &str) -> String {
     format!("temporal Due using t over (g: M::Gadget) clock \"model-steps\" on origin {{ {body} }}")
 }
 
-pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
+pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -96,7 +96,7 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
         .insert_domain_package_document("acme/orders", model.as_slice())
         .expect("reader model evidence");
     match read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+        CheckedPackageDispatchResult::AdmittedV2(package) => (*package, bytes.to_vec()),
         other => panic!("strict IR admission: {other:?}"),
     }
 }
@@ -108,7 +108,7 @@ pub(super) fn with_source(
     test: impl FnOnce(Case<'_>),
 ) {
     projection_support::with_case("holds(true)", false, |base| {
-        let package = package(declarations);
+        let (package, package_bytes) = package(declarations);
         let mut selected: Option<ClauseOccurrence> = None;
         for (node, kind) in package
             .resolved_graph()
@@ -179,6 +179,7 @@ pub(super) fn with_source(
         }
         test(Case {
             package: &package,
+            package_bytes: &package_bytes,
             subject: &subject,
             classification: &classification,
             surrounding: Closure::Complete,

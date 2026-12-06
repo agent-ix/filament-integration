@@ -56,7 +56,7 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
             };
             assert_eq!(trace.document().instants, vec![vec![PropositionId(0)]]);
             assert!(trace.document().closed);
-            let native = evaluate_native(&read);
+            let native = evaluate_native(&read, case.package_bytes);
             let mapped = evaluate_mapped(&read);
             assert!(native
                 .as_ref()
@@ -128,13 +128,13 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
 fn equal_true_results_from_another_formula_do_not_authorize_the_join() {
     with_case("holds(true) or holds(false)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection);
+        let native = evaluate_native(&projection, case.package_bytes);
         let mapped = evaluate_mapped(&projection);
         with_case("not (holds(true) and holds(false))", false, |other| {
             let foreign = other
                 .project(TlLimits::default())
                 .expect("foreign projection");
-            let foreign_native = evaluate_native(&foreign);
+            let foreign_native = evaluate_native(&foreign, other.package_bytes);
             let foreign_mapped = evaluate_mapped(&foreign);
             assert_eq!(
                 native

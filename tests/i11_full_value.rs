@@ -50,14 +50,26 @@ fn comparison_details(execution: &xtask::qualification::Execution) -> Value {
                     actual.keys().chain(expected.keys()).collect();
                 for key in keys {
                     differences(
-                        &actual[key],
-                        &expected[key],
+                        actual.get(key).unwrap_or(&Value::Null),
+                        expected.get(key).unwrap_or(&Value::Null),
                         &format!("{path}/{key}"),
                         found,
                     );
                 }
             }
             (Value::Array(actual), Value::Array(expected)) => {
+                if actual.iter().all(Value::is_number) && expected.iter().all(Value::is_number) {
+                    let first = actual
+                        .iter()
+                        .zip(expected)
+                        .position(|(actual, expected)| actual != expected);
+                    found.push(format!(
+                        "{path}: array lengths {} != {}, first differing index {first:?}",
+                        actual.len(),
+                        expected.len()
+                    ));
+                    return;
+                }
                 if actual.len() != expected.len() {
                     found.push(format!(
                         "{path}/length: {} != {}",

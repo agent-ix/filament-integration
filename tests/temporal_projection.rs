@@ -90,7 +90,7 @@ fn genuine_origin_complete_past_history_retains_values_and_clock() {
 #[test]
 fn local_subject_cannot_use_an_independently_admitted_equal_classification() {
     with_case("holds(true)", false, |case| {
-        let (_, foreign, clause) = packages("holds(true)", EVENT);
+        let (_, foreign, clause, _) = packages("holds(true)", EVENT);
         let foreign_subject = temporal_subject(&foreign, &clause).expect("foreign checked subject");
         let classification =
             mapping_support(&foreign_subject, Closure::Complete).expect("foreign classification");
@@ -521,7 +521,7 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
                 "filament.temporal.timestamped-event.finite-window/v1",
             ),
         ] {
-            let (package, _, clause) = packages(formula, profile);
+            let (package, _, clause, _) = packages(formula, profile);
             let subject = temporal_subject(&package, &clause).unwrap();
             let classification = mapping_support(&subject, Closure::Complete).unwrap();
             let result = project_tl(

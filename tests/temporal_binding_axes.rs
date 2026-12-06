@@ -26,12 +26,13 @@ use fsl_package::NativeJoinBudget;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn evaluate(projection: &ValidatedTlProjection<'_>) -> EvaluatedEvidence {
-    evaluate_input(projection.package(), projection.native())
+fn evaluate(projection: &ValidatedTlProjection<'_>, package_bytes: &[u8]) -> EvaluatedEvidence {
+    evaluate_input(projection.package(), package_bytes, projection.native())
 }
 
 fn evaluate_input(
     package: &fsl_package::contract_model::CheckedPackageV2,
+    package_bytes: &[u8],
     native: NativeProjectionInput<'_>,
 ) -> EvaluatedEvidence {
     let limits = ScalarLimits {
@@ -47,7 +48,7 @@ fn evaluate_input(
         result_units: 1 << 20,
         projection_bytes: 1 << 20,
     };
-    let bare = BarePackage::new(package);
+    let bare = BarePackage::new(package).with_canonical_bytes(package_bytes);
     let owner =
         EvidencePackage::from_package(&bare, &mut NativeJoinBudget::new(1 << 30, 1 << 30)).unwrap();
     owner
@@ -92,7 +93,7 @@ fn declared_capture_and_retained_immutable_environment_are_original_owner_values
             let first_record: Value =
                 serde_json::from_slice(first.bytes()).expect("canonical correspondence");
             assert_eq!(first_record["captures"], json!([expected::hex(b"true")]));
-            let report = evaluate(&first);
+            let report = evaluate(&first, case.package_bytes);
             let ledger = &report.result().ledger;
             let key = obligation(&first);
             let trigger = case
@@ -168,7 +169,7 @@ fn retained_instance_payload_contradiction_refuses_before_projection() {
             let first = case
                 .project(TlLimits::default())
                 .expect("initial capture projection");
-            let report = evaluate(&first);
+            let report = evaluate(&first, case.package_bytes);
             let ledger = &report.result().ledger;
             let saved = ledger.clone();
             let mut changed = case.native.request.clone();
@@ -338,7 +339,7 @@ fn predicate_and_declared_type_mutations_preserve_their_actual_owner_bindings() 
                 record["bindings"][0]["proposition"],
                 json!(leaf.proposition.0.to_string())
             );
-            let report = evaluate(&projected);
+            let report = evaluate(&projected, case.package_bytes);
             let key = obligation(&projected);
             let retained = report
                 .result()
@@ -404,7 +405,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 request: &request,
                 ..case.native
             };
-            let prior = evaluate_input(case.package, prior_input);
+            let prior = evaluate_input(case.package, case.package_bytes, prior_input);
             let ledger = &prior.result().ledger;
             let key = ObligationKey::new(
                 case.native.occurrence.node.package.as_ref(),
@@ -484,6 +485,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
                 faulty.origins[0].captures[0] = fact;
                 let prior = evaluate_input(
                     case.package,
+                    case.package_bytes,
                     NativeProjectionInput {
                         request: &faulty,
                         ..case.native
@@ -559,6 +561,7 @@ fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
             }];
             let prior = evaluate_input(
                 case.package,
+                case.package_bytes,
                 NativeProjectionInput {
                     request: &request,
                     ..case.native
@@ -1030,7 +1033,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
         &[b"true"],
         |case| {
             let projection = case.project(TlLimits::default()).unwrap();
-            let issued = Ok(evaluate(&projection));
+            let issued = Ok(evaluate(&projection, case.package_bytes));
             let initializer = &case.subject.captures()[0];
             let identities = fsl_package::contract_model::SelectedExactIdentities::empty();
             let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
@@ -1038,7 +1041,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
                 .project_exact_type(initializer, &identities, &mut baseline)
                 .unwrap();
             let earlier = baseline.consumed();
-            let bare = BarePackage::new(case.package);
+            let bare = BarePackage::new(case.package).with_canonical_bytes(case.package_bytes);
             let mut owner_budget = NativeJoinBudget::new(1 << 30, 1 << 30);
             EvidencePackage::from_package(&bare, &mut owner_budget).unwrap();
             let owner = owner_budget.consumed();

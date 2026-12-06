@@ -45,16 +45,18 @@ pub(crate) fn scalar_limits() -> ScalarLimits {
 /// Evaluation is explicit fixture preparation, never hidden inside join or read.
 pub(crate) fn evaluate_native(
     projection: &ValidatedTlProjection<'_>,
+    package_bytes: &[u8],
 ) -> Result<EvaluatedEvidence, CallFailure> {
-    evaluate_native_with_prior(projection, None)
+    evaluate_native_with_prior(projection, None, package_bytes)
 }
 
 pub(crate) fn evaluate_native_with_prior(
     projection: &ValidatedTlProjection<'_>,
     prior: Option<&Result<EvaluatedEvidence, CallFailure>>,
+    package_bytes: &[u8],
 ) -> Result<EvaluatedEvidence, CallFailure> {
     let input = projection.native();
-    let bare = BarePackage::new(projection.package());
+    let bare = BarePackage::new(projection.package()).with_canonical_bytes(package_bytes);
     let package = EvidencePackage::from_package(&bare, &mut native_budget())
         .expect("actual native package rows and capture projections");
     if let Some(prior) = prior {
