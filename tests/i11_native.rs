@@ -131,7 +131,7 @@ fn pending_is_durable_before_actual_transport_and_receipt_attribution() {
             .documents
             .iter()
             .map(|document| u64::try_from(document.bytes.len()).expect("size"))
-            .sum()
+            .sum::<u64>()
     );
 }
 
