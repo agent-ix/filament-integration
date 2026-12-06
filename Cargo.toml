@@ -41,6 +41,7 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
+fsl-model-intake = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
 xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", branch = "main", features = ["test-support"] }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }

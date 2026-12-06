@@ -986,6 +986,10 @@ fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
                     request.limits.lineage = ceiling;
                     let issued = package
                         .evaluate_temporal_evidence(
+                            &fsl_eval::temporal::evidence::producer_bundle()
+                                .expect("original evaluator producer selection")
+                                .admit()
+                                .expect("real evaluator producer admission"),
                             &original.native().occurrence.node,
                             &request,
                             &mut Meter::new(scalar_limits()),
@@ -1058,7 +1062,7 @@ fn actual_correction_request(
         ordinal: input.occurrence.ordinal,
     };
     let key = ObligationKey::new(
-        input.occurrence.node.package.clone(),
+        input.occurrence.node.package.as_ref(),
         serde_json::to_vec(&(&input.occurrence.node, selected)).unwrap(),
         input.occurrence.ordinal,
     );
@@ -1235,7 +1239,15 @@ fn with_progress_correction(
             let package = EvidencePackage::from_package(&bare, &mut native_budget()).unwrap();
             let mut meter = Meter::new(scalar_limits());
             let refusal = package
-                .evaluate_temporal_evidence(&input.occurrence.node, &unchanged, &mut meter)
+                .evaluate_temporal_evidence(
+                    &fsl_eval::temporal::evidence::producer_bundle()
+                        .expect("original evaluator producer selection")
+                        .admit()
+                        .expect("real evaluator producer admission"),
+                    &input.occurrence.node,
+                    &unchanged,
+                    &mut meter,
+                )
                 .expect_err("ledger/relation alone must refuse unchanged input");
             assert!(matches!(
                 refusal,
@@ -1628,8 +1640,15 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         let mut request = case.native.request.clone();
         request.binding.clock_name = "another-clock".into();
         let mut meter = Meter::new(scalar_limits());
-        let outcome =
-            owner.evaluate_temporal_evidence(&case.native.occurrence.node, &request, &mut meter);
+        let outcome = owner.evaluate_temporal_evidence(
+            &fsl_eval::temporal::evidence::producer_bundle()
+                .expect("original evaluator producer selection")
+                .admit()
+                .expect("real evaluator producer admission"),
+            &case.native.occurrence.node,
+            &request,
+            &mut meter,
+        );
         let original = outcome
             .as_ref()
             .expect_err("the actual owner refuses a different clock binding");
@@ -1776,8 +1795,15 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         assert_eq!(absent.decision(), TlJoinDecision::Unavailable);
         assert_ne!(absent.bytes(), joined.bytes());
         request.binding.clock_name = "third-clock".into();
-        let different =
-            owner.evaluate_temporal_evidence(&case.native.occurrence.node, &request, &mut meter);
+        let different = owner.evaluate_temporal_evidence(
+            &fsl_eval::temporal::evidence::producer_bundle()
+                .expect("original evaluator producer selection")
+                .admit()
+                .expect("real evaluator producer admission"),
+            &case.native.occurrence.node,
+            &request,
+            &mut meter,
+        );
         assert!(different.is_err());
         assert!(matches!(
             read_tl_join(

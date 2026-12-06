@@ -52,6 +52,10 @@ fn evaluate_input(
         EvidencePackage::from_package(&bare, &mut NativeJoinBudget::new(1 << 30, 1 << 30)).unwrap();
     owner
         .evaluate_temporal_evidence(
+            &fsl_eval::temporal::evidence::producer_bundle()
+                .expect("original evaluator producer selection")
+                .admit()
+                .expect("real evaluator producer admission"),
             &native.occurrence.node,
             native.request,
             &mut Meter::new(limits),

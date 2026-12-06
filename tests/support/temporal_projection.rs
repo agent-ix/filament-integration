@@ -29,13 +29,8 @@ use fsl_package::contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
     ClockExactNumber, TemporalForm,
 };
-use fsl_replay::spine::CheckingLimits;
 use fsl_semantics::{
-    check::{CheckRefusal, CheckedGraph, PackageDeclarations},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+    check::SemanticCheckRefusal, model::accounting::ModelNormalizationLimits, CheckedGraph,
 };
 
 /// Parse and check original source without bypassing native temporal admission.
@@ -43,7 +38,7 @@ pub(crate) fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -68,31 +63,41 @@ temporal Due using t over (g: M::Gadget) clock "events" on origin {{
 "#
         )
     };
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
-        "temporal-binding.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
+            path: "temporal-binding.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
-    .expect("the temporal source parses");
-    assert!(parsed.diagnostics().is_empty());
-    let raw = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("the temporal unit forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([document]).expect("the domain document reads"),
+    .expect("the real source stages admit the temporal unit");
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([document]).expect("the original domain document reads"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("the selected model admits");
-    PackageDeclarations::assemble(
-        raw,
+    .expect("the selected original model admits");
+    match fsl_replay::spine::check(
+        parsed.value(),
         "agent-ix/temporal-binding".to_owned(),
-        unit,
-        models,
-        Vec::new(),
-    )
-    .expect("the package assembles")
-    .check(CheckingLimits::default())
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
+    ) {
+        Ok(checked) => Ok(checked.value().package().graph().clone()),
+        Err(error) => match *error
+            .into_refused()
+            .expect("a native semantic check refusal")
+        {
+            fsl_replay::spine::CompileRefusal::Check { refusals } => Err(refusals.into_refusals()),
+            other => panic!("original semantic check refusal required: {other:?}"),
+        },
+    }
 }
 
 thread_local! {
@@ -451,6 +456,7 @@ pub(crate) fn with_case_watermark(
     let surrounding_closure = read_closure(surrounding_state);
     let completeness_selection = a::completeness::Selection::new(
         observation::id("boundary"),
+        boundary(),
         f.qualified
             .records()
             .iter()

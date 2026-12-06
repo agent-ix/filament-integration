@@ -71,6 +71,10 @@ pub(crate) fn evaluate_native_with_prior(
         );
     }
     package.evaluate_temporal_evidence(
+        &fsl_eval::temporal::evidence::producer_bundle()
+            .expect("original evaluator producer selection")
+            .admit()
+            .expect("real evaluator producer admission"),
         &input.occurrence.node,
         input.request,
         &mut Meter::new(scalar_limits()),

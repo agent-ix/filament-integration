@@ -1101,6 +1101,7 @@ dependencies = [
  "fsl-eval 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "fsl-forms 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
+ "fsl-model-intake 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "fsl-package 0.3.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "fsl-replay 0.3.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "fsl-route 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
