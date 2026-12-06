@@ -70,7 +70,7 @@ fn obligation(projection: &ValidatedTlProjection<'_>) -> ObligationKey {
         ordinal: occurrence.ordinal,
     };
     ObligationKey::new(
-        occurrence.node.package.clone(),
+        occurrence.node.package.as_ref(),
         serde_json::to_vec(&(&occurrence.node, key)).expect("actual native obligation key"),
         occurrence.ordinal,
     )
@@ -407,7 +407,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
             let prior = evaluate_input(case.package, prior_input);
             let ledger = &prior.result().ledger;
             let key = ObligationKey::new(
-                case.native.occurrence.node.package.clone(),
+                case.native.occurrence.node.package.as_ref(),
                 serde_json::to_vec(&(
                     &case.native.occurrence.node,
                     fsl_package::contract_model::CheckedOccurrence {

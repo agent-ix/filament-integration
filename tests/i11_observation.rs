@@ -217,6 +217,7 @@ fn closed_snapshot_uses_explicit_members_and_native_exposure_order_outside_windo
 fn original_native_bytes_refuse_foreign_subject_cutoff_or_closure_selections() {
     let evidence = qualify_refund(
         PRODUCER,
+        facts(),
         authority::Limits::owner_max(),
         query::Limits::owner_max(),
     )

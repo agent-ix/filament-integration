@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-source packages for capture and shared-declaration correspondence.
 
-use filament_contract_ir::{
-    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
-};
 use filament_integration::temporal::NativeProjectionInput;
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
 use fsl_eval::temporal::{
     evidence::{bound_atom_indices, native_atom_operands},
@@ -15,13 +9,12 @@ use fsl_eval::temporal::{
 };
 use fsl_package::checked_views::instance_bound_atoms;
 use fsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
-use fsl_semantics::{
-    check::PackageDeclarations,
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input},
-    },
+use fsl_package::contract_model::{
+    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    TemporalForm,
 };
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 use crate::{
     projection_support::{self, Case, EVENT},
@@ -42,32 +35,34 @@ pub(super) fn package(declarations: &str) -> CheckedPackageV2 {
     let model =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("original model evidence");
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
-        "temporal-binding-axes.native",
-        source.as_bytes(),
+    let cancel = fsl_replay::Cancel::new();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
+            path: "temporal-binding-axes.native",
+            bytes: source.as_bytes(),
+        },
         fsl_cst::Limits::default(),
+        &cancel,
     )
-    .expect("original temporal source parses");
-    assert!(parsed.diagnostics().is_empty());
-    let reference = parsed.source().reference().clone();
-    let unit = fsl_forms::build_unit(&parsed).expect("native forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &package_input([model.as_slice()]).expect("model input"),
+    .expect("real temporal source stages");
+    let models = fsl_replay::spine::select(
+        parsed.value(),
+        &fsl_model_intake::package_input([model.as_slice()]).expect("original model input"),
         ModelNormalizationLimits::default(),
+        &cancel,
     )
-    .expect("model admission");
-    let graph = PackageDeclarations::assemble(
-        reference,
-        "agent-ix/temporal-binding-axes".into(),
-        unit,
-        models,
-        Vec::new(),
+    .expect("real selected model admission");
+    let checked = fsl_replay::spine::check(
+        parsed.value(),
+        "agent-ix/temporal-binding-axes".to_owned(),
+        models.value(),
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &cancel,
     )
-    .expect("package assembly")
-    .check(CheckingLimits::default())
-    .expect("native checker");
+    .expect("real semantic checking");
+    let graph = checked.value().package().graph().clone();
     let clocks = graph
         .temporal_clauses()
         .iter()
