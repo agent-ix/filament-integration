@@ -1673,10 +1673,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
             .as_ref()
             .expect_err("the actual owner refuses a different clock binding");
         assert!(matches!(original, CallFailure::Admission(_)));
-        assert_eq!(
-            meter.consumed(fsl_eval::temporal::evidence::LimitKind::WorkUnits),
-            0
-        );
+        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let joined = join_tl(
             &projection,
             Some(&outcome),
@@ -1702,12 +1699,10 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
             unreachable!()
         };
         let diagnostic = match admission.as_ref() {
-            fsl_eval::temporal::evidence::CallAdmissionFailure::Refused(record)
-            | fsl_eval::temporal::evidence::CallAdmissionFailure::Incomplete(record) => record,
+            filament_eval::CallAdmissionFailure::Refused(record)
+            | filament_eval::CallAdmissionFailure::Incomplete(record) => record,
         };
-        let fsl_eval::temporal::evidence::CallAdmissionLocus::Member { name, index } =
-            &diagnostic.locus
-        else {
+        let filament_eval::CallAdmissionLocus::Member { name, index } = &diagnostic.locus else {
             panic!("the original clock refusal names its request member");
         };
         assert!(diagnostic.record.path.is_empty());
@@ -1799,10 +1794,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         .unwrap();
         assert_eq!(reread.bytes(), joined.bytes());
         assert_eq!(reread.native_call_failure(), Some(original));
-        assert_eq!(
-            meter.consumed(fsl_eval::temporal::evidence::LimitKind::WorkUnits),
-            0
-        );
+        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let absent = join_tl(
             &projection,
             None,
