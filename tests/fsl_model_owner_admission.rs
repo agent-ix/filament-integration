@@ -11,12 +11,12 @@ mod support;
 
 use std::{collections::BTreeMap, fs};
 
-use fsl_foundation::SourceIdentity;
-use fsl_package::contract_model::{
+use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedNodeOwner, CheckedPackageDispatchResult,
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedTerm,
 };
+use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;

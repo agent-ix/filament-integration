@@ -3,6 +3,11 @@
 
 mod support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
 use filament_integration::temporal::{
     construct_tl_formula, MappingBindingRefusal, TlFormulaCode, TlFormulaComponent, TlFormulaError,
     TlFormulaLimit, TlFormulaLimits,
@@ -12,11 +17,6 @@ use filament_mltl::syntax::{
     SemanticProfile, SyntaxArtifactLimits,
 };
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
-use fsl_package::contract_model::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
-};
 use fsl_semantics::{
     check::{CheckCause, SemanticCheckRefusal, TemporalCause},
     model::accounting::ModelNormalizationLimits,

@@ -12,7 +12,7 @@ use filament_contract_codegen::{
     ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
 };
-use fsl_package::contract_model::{
+use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
     ContractPackageWireV1,

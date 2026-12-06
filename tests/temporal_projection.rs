@@ -153,7 +153,7 @@ fn absent_cell_establishes_no_false_value_or_partial_projection() {
             Some(Valuation::Missing),
             Some(Valuation::Undefined(
                 fsl_eval::temporal::UndefinedCause::Kernel(
-                    fsl_eval::temporal::evidence::Undefined::DivisionByZero,
+                    filament_exact::Undefined::DivisionByZero,
                 ),
             )),
         ] {

@@ -5,6 +5,11 @@
 mod observation;
 use crate::support;
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber, TemporalForm,
+};
 use filament_integration::temporal::{
     project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
     TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
@@ -23,11 +28,6 @@ use fsl_eval::temporal::{
 };
 use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
-};
-use fsl_package::contract_model::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
 };
 use fsl_semantics::{
     check::SemanticCheckRefusal, model::accounting::ModelNormalizationLimits, CheckedGraph,
@@ -582,7 +582,7 @@ pub(crate) fn with_case_watermark(
             clock_name: binding.clock_name.clone(),
             parameters: binding.clock.clone(),
         },
-        occurrence: Some(fsl_package::contract_model::CheckedOccurrence {
+        occurrence: Some(filament_contract_ir::CheckedOccurrence {
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
         }),

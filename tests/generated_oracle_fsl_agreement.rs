@@ -7,7 +7,7 @@ mod generated_oracle;
 mod oracle_observation;
 
 use filament_contract_codegen::{derive_exact_scalar_items, generate_exact_scalar_oracles};
-use fsl_package::contract_model::{
+use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
 };

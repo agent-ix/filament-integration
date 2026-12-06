@@ -11,6 +11,7 @@ use std::{
     sync::OnceLock,
 };
 
+use filament_contract_ir::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
 use filament_contract_runtime::exact::{
     plan_call, plan_evaluation, Body, BodyStep, CheckMode, CheckedPackage, CheckingLimits,
     EvaluationRefusal, Frame, FunctionDeclaration, InputRefusal, PackageDeclarations,
@@ -28,7 +29,6 @@ use filament_semantic_value::{
     object_closure::ObjectClosure,
 };
 use fsl_foundation::node_wire::node_key_from_json;
-use fsl_package::contract_model::{CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2};
 use ix_trace_rs::trace;
 
 const SOURCE_PATH: &str = "program.native";

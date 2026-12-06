@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-source packages for capture and shared-declaration correspondence.
 
+use filament_contract_ir::{
+    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
+    TemporalForm,
+};
 use filament_integration::temporal::NativeProjectionInput;
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
 use fsl_eval::temporal::{
@@ -9,11 +14,6 @@ use fsl_eval::temporal::{
 };
 use fsl_package::checked_views::instance_bound_atoms;
 use fsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
-use fsl_package::contract_model::{
-    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
-};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 use crate::{

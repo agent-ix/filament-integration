@@ -30,7 +30,7 @@ use std::{collections::BTreeMap, rc::Rc};
 #[global_allocator]
 static ALLOCATOR: FailingAllocator = FailingAllocator;
 
-fn admitted_key(id: &fsl_package::contract_model::CheckedNodeId) -> NodeKey {
+fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
     let structural = admitted()
         .structural_key(id)
         .expect("node ID belongs to the admitted package");
@@ -39,13 +39,13 @@ fn admitted_key(id: &fsl_package::contract_model::CheckedNodeId) -> NodeKey {
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
-    let id: fsl_package::contract_model::CheckedNodeId =
+    let id: filament_contract_ir::CheckedNodeId =
         serde_json::from_value(value.clone()).expect("admitted node ID decodes");
     admitted_key(&id)
 }
 
-fn admitted() -> &'static fsl_package::contract_model::CheckedPackageV2 {
-    static PACKAGE: std::sync::OnceLock<fsl_package::contract_model::CheckedPackageV2> =
+fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
+    static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
         let emitted = fsl_replay::compile_package(
@@ -66,20 +66,19 @@ fn admitted() -> &'static fsl_package::contract_model::CheckedPackageV2 {
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
         let wire: serde_json::Value =
             serde_json::from_slice(emitted.bytes()).expect("FSL emits checked-package JSON");
-        let mut evidence = fsl_package::contract_model::CheckedPackageEvidence::new();
+        let mut evidence = filament_contract_ir::CheckedPackageEvidence::new();
         for feature in wire["lock"]["required_features"]
             .as_array()
             .expect("producer lock feature list")
         {
             evidence.support_feature(feature.as_str().expect("producer feature name"));
         }
-        let read = fsl_package::contract_model::read_checked_package(
+        let read = filament_contract_ir::read_checked_package(
             emitted.bytes(),
-            fsl_package::contract_model::CheckedPackageReadLimits::bounded(),
+            filament_contract_ir::CheckedPackageReadLimits::bounded(),
             &evidence,
         );
-        let fsl_package::contract_model::CheckedPackageDispatchResult::AdmittedV2(package) = read
-        else {
+        let filament_contract_ir::CheckedPackageDispatchResult::AdmittedV2(package) = read else {
             panic!("IR refused the emitted monitor source: {read:?}");
         };
         *package
@@ -92,7 +91,7 @@ fn key(name: &str) -> NodeKey {
         let package = admitted();
         let mut keys: BTreeMap<String, NodeKey> = IDENTITIES.iter().map(|(label, declaration)| {
             let nodes: Vec<_> = package.resolved_graph().nodes.iter().filter(|node| {
-                matches!(&node.owner, Some(fsl_package::contract_model::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
+                matches!(&node.owner, Some(filament_contract_ir::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
                     && node.declaration.as_ref().is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == *declaration))
             }).collect();
             let [node] = nodes.as_slice() else { panic!("one admitted declaration {declaration}, found {}", nodes.len()); };
@@ -6744,7 +6743,7 @@ fn event_position_parts() -> ProgramParts {
 /// argument, and the addition in the authored `position_event` source.
 #[string_edge]
 fn admitted_position_sources() -> [NodeKey; 4] {
-    use fsl_package::contract_model::CheckedTerm;
+    use filament_contract_ir::CheckedTerm;
 
     let package = admitted();
     let function_key = key("position-event");

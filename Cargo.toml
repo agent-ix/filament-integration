@@ -17,45 +17,45 @@ name = "filament_integration"
 path = "src/lib.rs"
 
 [dependencies]
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
-filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", branch = "main", features = ["serde_json"] }
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main" }
-filament-driver = { git = "https://github.com/agent-ix/filament-driver", branch = "main" }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "main", features = ["test-support"] }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
+filament-driver = { git = "https://github.com/agent-ix/filament-driver", rev = "c243ab778316485e49fe80ac285cb268d4d92e33" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6", features = ["test-support"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 # Native I11 integration is implemented by the official FSL qualification owner.
-xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
-filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-filament-contract-ir = { package = "filament-contract-model", git = "https://github.com/agent-ix/filament-contract-ir", branch = "main" }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", branch = "main" }
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", branch = "main" }
+xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
+filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+filament-contract-ir = { package = "filament-contract-model", git = "https://github.com/agent-ix/filament-contract-ir", rev = "f2aae42341a987dacda1200e538a2659df3dc0aa" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2ed01ae6234e353e8daa93cbd1040aea34cc5fc1" }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a" }
 
-tl-syntax = { git = "https://github.com/agent-ix/tl-syntax", branch = "main", features = ["serde"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-fsl-model-intake = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", branch = "main", features = ["test-support"] }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
-fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", branch = "main" }
+fsl-model-intake = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+xtask = { package = "xtask", git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109", features = ["test-support"] }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "976a9b02296e0d70ee90b0193c7198674a93916c" }
 # The composed FSL -> IR -> codegen tests live here, because nothing depends on
-# this crate. Every first-party crate is `branch = "main"`, so each resolves to one copy.
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "main", default-features = false }
-filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", branch = "main", features = ["exact"] }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "main" }
+# this crate. Shared owner types use their selected official cohort sources.
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
+filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", rev = "bb83fe6e82f952bc5008b82e6ed7b852d1d5bc5d", features = ["exact"] }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "a498426aeabc8289a653a6ce005ee303bb49a46b" }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"

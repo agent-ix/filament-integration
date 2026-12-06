@@ -7,6 +7,8 @@ mod owners;
 mod projection_support;
 mod support;
 
+use filament_eval::CallFailure;
+use filament_exact::Meter;
 use filament_integration::temporal::{
     join_tl, project_tl, read_tl_join, ExpectedTlJoin, NativeProjectionInput, TlJoinCause,
     TlJoinDecision, TlJoinError, TlLimits, TlProjectionLimit, ValidatedTlProjection,
@@ -14,8 +16,6 @@ use filament_integration::temporal::{
 use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
 use filament_mltl::tl::wire::OwnerLimits;
-use fsl_eval::temporal::evidence::CallFailure;
-use fsl_eval::temporal::evidence::Meter;
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
 use fsl_package::checked_views::Closure;
@@ -1063,7 +1063,7 @@ fn actual_correction_request(
     advanced: projection_support::Case<'_>,
 ) -> fsl_eval::temporal::evidence::EvidenceRequest {
     let input = projection.native();
-    let selected = fsl_package::contract_model::CheckedOccurrence {
+    let selected = filament_contract_ir::CheckedOccurrence {
         role: input.occurrence.role.clone(),
         ordinal: input.occurrence.ordinal,
     };
@@ -1262,10 +1262,7 @@ fn with_progress_correction(
                     &mut meter,
                 )
                 .expect_err("ledger/relation alone must refuse unchanged input");
-            assert!(matches!(
-                refusal,
-                fsl_eval::temporal::evidence::CallFailure::Admission(_)
-            ));
+            assert!(matches!(refusal, filament_eval::CallFailure::Admission(_)));
             let subject = fsl_package::checked_views::temporal_subject(
                 original.package(),
                 &input.occurrence.node,
@@ -1701,7 +1698,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         assert_eq!(joined.causes().first(), Some(&TlJoinCause::ResultRefused));
         let record: Value = serde_json::from_slice(joined.bytes()).unwrap();
         assert_eq!(record["native"]["failure"], "admission");
-        let fsl_eval::temporal::evidence::CallFailure::Admission(admission) = original else {
+        let filament_eval::CallFailure::Admission(admission) = original else {
             unreachable!()
         };
         let diagnostic = match admission.as_ref() {

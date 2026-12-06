@@ -160,7 +160,7 @@ pub(crate) fn expected_members(
         })).collect::<Vec<_>>(),
         "intervals": case.subject.formula_graph().iter().map(|node| {
             let (lower, upper) = match &node.interval {
-                Some(fsl_package::contract_model::CheckedOperationInterval::Integer { lower, upper }) =>
+                Some(filament_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
                     (dec(lower), upper.as_ref().map_or(Value::Null, dec)),
                 _ => (Value::Null, Value::Null),
             };

@@ -10,13 +10,13 @@ mod fixture;
 mod projection_support;
 mod support;
 
+use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::{
     project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
     TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
     ValidatedTlProjection,
 };
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
-use fsl_eval::temporal::evidence::{Meter, ScalarLimits};
 use fsl_eval::temporal::{
     evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
@@ -31,7 +31,7 @@ fn evaluate(projection: &ValidatedTlProjection<'_>, package_bytes: &[u8]) -> Eva
 }
 
 fn evaluate_input(
-    package: &fsl_package::contract_model::CheckedPackageV2,
+    package: &filament_contract_ir::CheckedPackageV2,
     package_bytes: &[u8],
     native: NativeProjectionInput<'_>,
 ) -> EvaluatedEvidence {
@@ -66,7 +66,7 @@ fn evaluate_input(
 
 fn obligation(projection: &ValidatedTlProjection<'_>) -> ObligationKey {
     let occurrence = projection.native().occurrence;
-    let key = fsl_package::contract_model::CheckedOccurrence {
+    let key = filament_contract_ir::CheckedOccurrence {
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
     };
@@ -411,7 +411,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 case.native.occurrence.node.package.as_ref(),
                 serde_json::to_vec(&(
                     &case.native.occurrence.node,
-                    fsl_package::contract_model::CheckedOccurrence {
+                    filament_contract_ir::CheckedOccurrence {
                         role: case.native.occurrence.role.clone(),
                         ordinal: case.native.occurrence.ordinal,
                     },
@@ -1035,7 +1035,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
             let projection = case.project(TlLimits::default()).unwrap();
             let issued = Ok(evaluate(&projection, case.package_bytes));
             let initializer = &case.subject.captures()[0];
-            let identities = fsl_package::contract_model::SelectedExactIdentities::empty();
+            let identities = filament_contract_ir::SelectedExactIdentities::empty();
             let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
             case.package
                 .project_exact_type(initializer, &identities, &mut baseline)
