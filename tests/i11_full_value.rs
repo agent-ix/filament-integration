@@ -201,16 +201,13 @@ impl Corpus {
         )
         .expect("corpus document");
         fsl_qualification::qualify::execute_with_i11(
-            &fsl_qualification::qualify::QualifyInputs {
-                fspec: self.fspec.path().to_owned(),
-                operands: vec![
+            &fsl_qualification::qualify::QualifyInputs::new(
+                self.fspec.path().to_owned(),
+                vec![
                     OsString::from("--corpus"),
                     self.root.path().as_os_str().to_owned(),
                 ],
-                matrix: Some(Vec::new()),
-                parity: None,
-                parity_count: Some(0),
-            },
+            ),
             None,
             &caller(),
         )
