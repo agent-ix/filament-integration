@@ -17,7 +17,7 @@ name = "filament_integration"
 path = "src/lib.rs"
 
 [dependencies]
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
 filament-driver = { git = "https://github.com/agent-ix/filament-driver", rev = "c243ab778316485e49fe80ac285cb268d4d92e33" }
@@ -29,7 +29,7 @@ fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev =
 fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4", default-features = false }
 filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 filament-contract-ir = { package = "filament-contract-model", git = "https://github.com/agent-ix/filament-contract-ir", rev = "f2aae42341a987dacda1200e538a2659df3dc0aa" }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2ed01ae6234e353e8daa93cbd1040aea34cc5fc1" }
@@ -42,7 +42,7 @@ thiserror = "2"
 
 [dev-dependencies]
 fsl-model-intake = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "976a9b02296e0d70ee90b0193c7198674a93916c" }
 # The composed FSL -> IR -> codegen tests live here, because nothing depends on
@@ -51,8 +51,8 @@ fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", r
 fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38", default-features = false }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4", default-features = false }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4", default-features = false }
 filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", rev = "bb83fe6e82f952bc5008b82e6ed7b852d1d5bc5d", features = ["exact"] }
 filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "a498426aeabc8289a653a6ce005ee303bb49a46b" }
 serde_json = "1"
