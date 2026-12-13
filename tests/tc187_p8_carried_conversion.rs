@@ -170,10 +170,10 @@ fn compare(
     let mut source_meter = Meter::new(limits);
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut source_meter,
     )
     .expect("original closed conversion evaluates");
@@ -223,12 +223,15 @@ fn compare(
         losses
     );
     for loss in &evaluation.losses {
-        assert_eq!(&loss.location, function.body.location());
+        assert_eq!(&loss.location, function.body().location());
     }
     if matches!(native, Outcome::Completed(_)) {
         assert!(evaluation.location.is_none());
     } else {
-        assert_eq!(evaluation.location.as_ref(), Some(function.body.location()));
+        assert_eq!(
+            evaluation.location.as_ref(),
+            Some(function.body().location())
+        );
     }
     assert_eq!(
         source_meter.admitted_charges(),

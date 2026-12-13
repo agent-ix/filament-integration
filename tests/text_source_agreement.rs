@@ -174,16 +174,21 @@ fn assert_checked_text_literal_refusal(
     let literal = source_literal(value);
     let refusal = checked_text_literal(bounds, profile, &literal)
         .expect_err("S4 refuses a Text literal outside its retained bounds");
-    assert_eq!(
-        refusal,
-        CheckCause::TextLiteralOutsideBounds {
-            argument: value.to_owned(),
-            min: bounds.0,
-            max: bounds.1,
-            profile,
-            retained_length,
-        }
-    );
+    let CheckCause::TextLiteralOutsideBounds {
+        argument,
+        min,
+        max,
+        profile: actual_profile,
+        retained_length: actual_retained_length,
+    } = refusal
+    else {
+        panic!("expected exact Text literal bounds refusal: {refusal:?}");
+    };
+    assert_eq!(argument, value);
+    assert_eq!(min, bounds.0);
+    assert_eq!(max, bounds.1);
+    assert_eq!(actual_profile, profile);
+    assert_eq!(actual_retained_length, retained_length);
 }
 
 fn checked_compare_with_limits(
