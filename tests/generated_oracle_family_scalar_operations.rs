@@ -131,7 +131,7 @@ fn selected_scalar_operations_match_independently_checked_fsl_bodies() {
     let producer = checked(&source);
     let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .expect("original checked source emits");
@@ -211,23 +211,23 @@ fn observe() {
         };
         for (left, right, value) in &row.cases {
             let name = row.name.clone();
-            let function = authority
-                .graph()
-                .function_by_identity(
-                    authority
-                        .graph()
-                        .function_identity(&name)
-                        .expect("authored function identity"),
-                )
+            let graph = authority.checker_record();
+            let identity = graph
+                .function_identity(&name)
+                .expect("authored function identity");
+            let function = graph
+                .checked()
+                .functions()
+                .function_by_identity(&identity)
                 .expect("actual checked function body");
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(limits(work));
                 let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
-                    function.body,
-                    function.slots,
+                    function.body(),
+                    function.slots(),
                     Vec::new(),
-                    function.formed_units,
+                    function.formed_units(),
                     &mut meter,
                 )
                 .expect("public checked body evaluation");

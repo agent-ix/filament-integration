@@ -55,7 +55,7 @@ fn admit(source: &str) -> Admitted {
     .expect("the source checks");
     let emission = fsl_replay::spine::package(
         checked.value(),
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .expect("the real checked source emits");

@@ -90,7 +90,7 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
     .expect("the package checks");
     let emission = fsl_replay::spine::package(
         checked.value(),
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .expect("the package emits");

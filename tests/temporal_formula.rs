@@ -99,13 +99,13 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             .expect("the selected FSL owner fixture exists");
     let graph = checked_formula(formula, profile, &document).expect("the temporal package checks");
     let selections: Vec<_> = graph
-        .temporal_clauses()
+        .temporal_clause_facts()
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
-        .map(|clause| {
+        .map(|facts| {
             fsl_package::UseEmissionBudget::selection(
                 graph.source().clone(),
-                clause.clause().span(),
+                facts.span(),
                 if profile.contains("fixed-sample") {
                     ClockConfiguration::FixedSample {
                         epoch: ClockExactNumber::Integer {

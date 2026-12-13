@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-source packages for capture and shared-declaration correspondence.
 
+use std::collections::BTreeMap;
+
 use filament_contract_ir::{
     read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
@@ -55,27 +57,28 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
     .expect("real selected model admission");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/temporal-binding-axes".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/temporal-binding-axes".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("real semantic checking");
-    let graph = checked.value().package().graph().clone();
-    let clocks = graph
-        .temporal_clauses()
-        .iter()
-        .map(|declaration| {
-            fsl_package::TemporalClockSelection::new(
-                graph.source().clone(),
-                declaration.clause().span(),
-                ClockConfiguration::EventPosition {
-                    sequence_authority: "events".into(),
-                },
-            )
-        })
-        .collect::<Vec<_>>();
+    let graph = checked.value().package().checker_record().clone();
+    let clocks = fsl_replay::spine::request_package_selections(
+        &fsl_replay::spine::RequestClocks::new(BTreeMap::from([(
+            "model-steps".to_owned(),
+            ClockConfiguration::EventPosition {
+                sequence_authority: "events".into(),
+            },
+        )]))
+        .expect("the selected event clock is valid"),
+        checked.value(),
+        &[parsed.value()],
+    )
+    .expect("the checked model supplies its temporal clock selection");
     let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(

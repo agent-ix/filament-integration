@@ -70,7 +70,7 @@ pub fn checked(
 pub fn emitted(checked: &CheckedUnit, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
     let emission = spine::package(
         checked,
-        spine::PackageLimits::default(),
+        spine::PackageEmissionLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("checked source emits");

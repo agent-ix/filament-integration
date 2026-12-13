@@ -119,16 +119,16 @@ fn compare(
     limits: ScalarLimits,
     expected: Option<(i64, u32, bool)>,
 ) -> (Outcome<Conversion>, Meter) {
-    let function = package
-        .graph()
-        .function_by_identity(
-            package
-                .graph()
-                .function_identity("observe")
-                .expect("original function identity"),
-        )
+    let graph = package.checker_record();
+    let identity = graph
+        .function_identity("observe")
+        .expect("original function identity");
+    let function = graph
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function body");
-    let filament_exact::ValueType::CarriedQuantity(source_target) = function.body.value_type()
+    let filament_exact::ValueType::CarriedQuantity(source_target) = function.body().value_type()
     else {
         panic!("original checked conversion retains its carried target");
     };
@@ -137,7 +137,7 @@ fn compare(
         source_target.carrier(),
         &QuantityCarrier::Decimal(target.clone())
     );
-    let units = package.graph().scope().types().units();
+    let units = package.checker_record().scope().types().units();
     let mut native_meter = Meter::new(limits);
     let native = convert_quantity(
         units.resolve(input).expect("original source unit context"),

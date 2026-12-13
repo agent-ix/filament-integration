@@ -451,7 +451,7 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
     let producer = family_checked_source::checked(&source);
     let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .expect("actual equality source emits");
