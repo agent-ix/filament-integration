@@ -80,17 +80,19 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     .expect("the FSpec colors model admits");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/enum-comparison".to_owned(),
-        models.value(),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/enum-comparison".to_owned(),
+            models.value(),
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("the unit checks");
     let package = checked.value().package();
     let emitted = fsl_replay::spine::package(
         checked.value(),
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .expect("the package emits");
@@ -191,8 +193,13 @@ let red = &members["Red"];
             panic!("{name} generates: {:?}", claim.result);
         };
         let function = package
-            .graph()
-            .function_by_identity(package.graph().function_identity(name).expect("identity"))
+            .checker_record()
+            .function_by_identity(
+                package
+                    .checker_record()
+                    .function_identity(name)
+                    .expect("identity"),
+            )
             .expect("original comparison body");
         for work in WORK {
             let mut meter = Meter::new(family_scalar_limits::limits(work));

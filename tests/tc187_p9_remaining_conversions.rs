@@ -60,7 +60,7 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
     let FamilyOutcome::Evaluated(outcome) = &evaluation.outcome else {
         panic!("original value family");
     };
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
     let function = graph
         .function_by_identity(graph.function_identity(name).expect("original identity"))
         .expect("original function");

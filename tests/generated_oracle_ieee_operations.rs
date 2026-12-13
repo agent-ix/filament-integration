@@ -215,7 +215,7 @@ fn observe() {
                       arguments: &[(String, IeeeValue)],
                       work: u64,
                       symbol: &str| {
-        let graph = authority.graph();
+        let graph = authority.checker_record();
         let function = graph
             .function_by_identity(graph.function_identity(name).expect("source identity"))
             .expect("checked body");

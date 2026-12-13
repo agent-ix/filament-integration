@@ -100,11 +100,13 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
     );
     let package = spine::check(
         parsed.value(),
-        "agent-ix/quantity-operations".to_owned(),
-        models.expect("original selections admit").value(),
-        &spine::DependencyInput::default(),
-        spine::SpineLimits::default(),
-        &cancel,
+        spine::UnitCheckOptions::new(
+            "agent-ix/quantity-operations".to_owned(),
+            models.expect("original selections admit").value(),
+            &spine::DependencyInput::default(),
+            spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("original quantity source checks")
     .into_value();
@@ -163,7 +165,7 @@ pub fn evaluate_denied(
     limits: ScalarLimits,
     denial: Option<filament_exact::InjectedDenial>,
 ) -> (filament_eval::Evaluation, Meter) {
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
     let function = graph
         .function_by_identity(
             graph
@@ -240,7 +242,7 @@ fn generation_core(
     use filament_contract_codegen::{ClaimDisposition, ExactScalarRefusal, OperationProvenance};
     let emission = spine::package(
         &original.package,
-        spine::PackageLimits::default(),
+        spine::PackageEmissionLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("original quantity source emits");
@@ -376,7 +378,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             panic!("{name}: {:?}", claim.result);
         };
         assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
-        let graph = authority.package.package().graph();
+        let graph = authority.package.package().checker_record();
         let function = graph
             .function_by_identity(graph.function_identity(name).expect("original identity"))
             .expect("original function");
@@ -520,7 +522,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         if conversion {
             let unit_id = match operation.value_type() {
                 filament_exact::ValueType::Quantity(unit_id) => unit_id,
-                filament_exact::ValueType::CarriedQuantity(target) => target.unit(),
+                filament_exact::ValueType::CarriedQuantity(target) => target.unit().clone(),
                 other => panic!("conversion result type: {other:?}"),
             };
             let key = unit_id
@@ -783,8 +785,8 @@ fn computed_operations(package: &CheckedPackageV2, root: &CheckedNodeId) -> Vec<
 fn prepare_operand(
     package: &CheckedPackageV2,
     ir: &CheckedNodeId,
-    node: fsl_semantics::check::CheckedNode<'_>,
-    leaf: &dyn Fn(fsl_semantics::check::CheckedNode<'_>) -> filament_exact::Value,
+    node: filament_checked::node::CheckedNode<'_>,
+    leaf: &dyn Fn(filament_checked::node::CheckedNode<'_>) -> filament_exact::Value,
     symbol: &dyn Fn(&CheckedNodeId) -> String,
     out: &mut String,
     count: &mut usize,
