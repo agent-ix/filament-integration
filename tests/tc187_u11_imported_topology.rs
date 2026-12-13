@@ -101,7 +101,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
 }
 
 fn first<'a>(id: &str, refusal: &'a AssemblyRefusal) -> &'a fsl_semantics::check::AssemblyError {
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: one first assembly refusal: {refusal:?}");
     };
     error

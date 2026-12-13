@@ -82,7 +82,7 @@ fn assert_refusal(
 ) {
     let (source, result) = assemble(declarations);
     let refusal = result.expect_err("the U11 topology must refuse before checking");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one typed assembly error: {refusal:?}");
     };
     assert_eq!(

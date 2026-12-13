@@ -166,29 +166,30 @@ pub fn evaluate_denied(
     denial: Option<filament_exact::InjectedDenial>,
 ) -> (filament_eval::Evaluation, Meter) {
     let graph = original.package.package().checker_record();
+    let identity = graph
+        .function_identity(name)
+        .expect("original function identity");
     let function = graph
-        .function_by_identity(
-            graph
-                .function_identity(name)
-                .expect("original function identity"),
-        )
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function");
     let node = if equality_child {
-        let children = function.body.children();
+        let children = function.body().children();
         let [left, _] = children.as_slice() else {
             panic!("original equality has two children");
         };
         *left
     } else {
-        function.body
+        function.body()
     };
     let mut meter = denied_meter(limits, denial);
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         original.package.package(),
         node,
-        function.slots,
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut meter,
     )
     .expect("original closed body evaluates");
@@ -379,15 +380,18 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         };
         assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
         let graph = authority.package.package().checker_record();
+        let identity = graph.function_identity(name).expect("original identity");
         let function = graph
-            .function_by_identity(graph.function_identity(name).expect("original identity"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("original function");
         let operation = if *child {
-            let children = function.body.children();
+            let children = function.body().children();
             assert_eq!(children.len(), 2);
             children[0]
         } else {
-            function.body
+            function.body()
         };
         let operands = operation.children();
         let item = items

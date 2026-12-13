@@ -133,14 +133,17 @@ fn check_operation(
         panic!("quantity operation family");
     };
     assert!(evaluation.losses.is_empty());
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
+    let identity = graph.function_identity(name).expect("original identity");
     let function = graph
-        .function_by_identity(graph.function_identity(name).expect("original identity"))
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function");
     let node = if child {
-        function.body.children()[0]
+        function.body().children()[0]
     } else {
-        function.body
+        function.body()
     };
     if name == "offsetCancelled" {
         let Outcome::Completed(Value::Quantity(q)) = outcome else {
@@ -612,15 +615,16 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
     }
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
+    let identity = graph
+        .function_identity("areaMetres")
+        .expect("original let identity");
     let function = graph
-        .function_by_identity(
-            graph
-                .function_identity("areaMetres")
-                .expect("original let identity"),
-        )
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original let function");
-    let children = function.body.children();
+    let children = function.body().children();
     let [power, _conversion] = children.as_slice() else {
         panic!("original let operands");
     };
@@ -628,9 +632,9 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         original.package.package(),
         *power,
-        function.slots,
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut preparation,
     )
     .expect("original power preparation");

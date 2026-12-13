@@ -9,7 +9,8 @@ use filament_exact::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
@@ -1049,7 +1050,8 @@ mod enum_rows {
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::enumeration::{compare_enum, EnumValue};
     use filament_specification::{vectors_of, TestCase};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{EnumBinding, PackageDeclarations};
     use fsl_semantics::model::intake::SelectedModels;

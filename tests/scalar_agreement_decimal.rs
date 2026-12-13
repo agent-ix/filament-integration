@@ -12,7 +12,8 @@ use filament_exact::{
 };
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{vectors_of, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},

@@ -34,7 +34,8 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+use fsl_foundation::QualifiedName;
 use fsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,

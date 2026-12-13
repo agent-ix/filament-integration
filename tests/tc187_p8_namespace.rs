@@ -136,7 +136,7 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
         &Cancel::new(),
     )
     .expect_err("duplicate units refuse the linked package");
-    let [error, unresolved] = refusal.errors.as_slice() else {
+    let [error, unresolved] = refusal.errors() else {
         panic!("duplicate declaration and unresolved use: {refusal:?}");
     };
     assert_eq!(

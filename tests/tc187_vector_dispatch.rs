@@ -255,7 +255,7 @@ fn assert_admission(vector: &QualificationVector, case: AdmissionCase) {
         vector.id
     );
     let (source, refusal) = assemble_refusal(declarations);
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{} must have one typed FSL refusal: {refusal:?}", vector.id);
     };
     assert_eq!(

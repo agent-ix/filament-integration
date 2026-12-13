@@ -74,7 +74,7 @@ fn assert_first(
     code: &str,
     selected: &str,
 ) {
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one first assembly refusal: {refusal:?}");
     };
     assert_eq!(error.cause, cause, "{id} retained first defect");

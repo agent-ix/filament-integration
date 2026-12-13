@@ -291,7 +291,7 @@ fn model_node<'a>(wire: &'a Value, identity: &str) -> &'a Value {
 fn refusal(body: &str, documents: &[Vec<u8>], name: &str) {
     let (source, result) = assemble(body, documents);
     let refused = result.expect_err("missing dimension refuses");
-    let [error] = refused.errors.as_slice() else {
+    let [error] = refused.errors() else {
         panic!("one first refusal: {refused:?}")
     };
     assert_eq!(
@@ -363,7 +363,7 @@ fn unitless_imported_length_retains_original_first_refusal() {
         &docs,
     );
     let refused = result.expect_err("unitless model Length refuses");
-    let [error] = refused.errors.as_slice() else {
+    let [error] = refused.errors() else {
         panic!("one first refusal: {refused:?}")
     };
     assert_eq!(
@@ -476,7 +476,7 @@ fn three_time_owners_compose_and_missing_names_remain_missing() {
     }
     let (source, result) = assemble(&format!("{RF} {LOCAL} dimension Time;"), &docs);
     let refused = result.expect_err("duplicate source Time refuses");
-    let [error] = refused.errors.as_slice() else {
+    let [error] = refused.errors() else {
         panic!("one ambiguity: {refused:?}")
     };
     let AssemblyCause::DuplicateQuantityName { name, spans } = &error.cause else {

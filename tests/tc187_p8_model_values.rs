@@ -624,7 +624,7 @@ fn u40_conflicting_cycle_retains_every_original_declaration_in_order() {
     let bad = "dimension F::Time ~ G::Time by 1 F::s = 1001 G::ms;";
     let source = model::source(&format!("{} {} {bad}", model::RG, model::RF), true);
     let refusal = model::assemble(&source, false).expect_err("original closing ratio conflicts");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one cycle refusal: {refusal:?}");
     };
     assert_eq!(
@@ -668,7 +668,7 @@ fn u38_missing_mass_unit_and_unanchored_force_keep_original_named_causes() {
     ] {
         let source = model::source(body, false);
         let refusal = model::assemble(&source, true).expect_err("original mass use refuses");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("one first mass refusal: {refusal:?}");
         };
         assert_eq!(
@@ -732,7 +732,7 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
     let bad = "dimension Torque ~ Energy by 1 N_m = 2 J;";
     let source = model::source(&format!("{TORQUE} {bad}"), false);
     let refusal = model::assemble(&source, false).expect_err("incompatible derived root ratio");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one derived ratio refusal: {refusal:?}");
     };
     assert_eq!(error.span, span(&source, bad));

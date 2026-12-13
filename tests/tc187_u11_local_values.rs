@@ -59,7 +59,7 @@ fn assert_non_identity_root(public_input: &str, declarations: &str, scale: i64, 
     vector("U11e", public_input, "invalid-value");
     let (source, result) = assemble(declarations);
     let refusal = result.expect_err("a targetless nonidentity root must refuse");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one first root error: {refusal:?}");
     };
     assert_eq!(
@@ -100,7 +100,7 @@ fn assert_derived_dimension(
 ) {
     let (source, result) = assemble(declarations);
     let refusal = result.expect_err("the unanchored base dimension must refuse");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: one first base-dimension error: {refusal:?}");
     };
     assert_eq!(

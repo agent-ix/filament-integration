@@ -236,7 +236,8 @@ fn unbounded_fsl_integer_source_retains_the_codegen_bound_refusal() {
 #[test]
 fn bounded_integer_source_executes_its_generated_oracle_and_observed_fsl_operation() {
     use filament_exact::{Integer, Meter, Outcome, Value};
-    use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     let admitted = admit("function step using v(x: Int[0, 9]): Int[0,10] pure { x + 1 }");
     let nodes = operation_nodes(&admitted.ir, "filament.op.integer.add");

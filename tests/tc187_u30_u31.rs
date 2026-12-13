@@ -78,7 +78,7 @@ enum MissingNamespace {
 fn assert_assembly_missing(declarations: &str, name: &str, namespace: MissingNamespace) {
     let text = source(declarations);
     let refusal = assemble(&text).expect_err("the unit namespace miss refuses assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one typed missing-name refusal for {name}: {refusal:?}");
     };
     match (namespace, &error.cause) {

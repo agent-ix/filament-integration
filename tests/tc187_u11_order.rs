@@ -79,7 +79,7 @@ fn edge(from: &str, to: &str) -> TopologyRetained {
 
 fn assert_first(id: &str, declarations: &str, cause: AssemblyCause, code: &str, selected: &str) {
     let (source, refusal) = refusal(declarations);
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one first assembly refusal: {refusal:?}");
     };
     assert_eq!(error.cause, cause, "{id} retained first defect");

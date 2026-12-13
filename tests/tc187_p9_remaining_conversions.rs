@@ -61,8 +61,11 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
         panic!("original value family");
     };
     let graph = original.package.package().checker_record();
+    let identity = graph.function_identity(name).expect("original identity");
     let function = graph
-        .function_by_identity(graph.function_identity(name).expect("original identity"))
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function");
     let c = source::charge;
     let mut events = vec![c(

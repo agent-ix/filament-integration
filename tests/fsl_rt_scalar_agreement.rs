@@ -7,7 +7,8 @@ use filament_exact::{
     ScalarLimits, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::expression::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
@@ -141,7 +142,7 @@ fn tc192_dispatches_every_lock_selected_row() {
 fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
     let mut declarations = assembled_source(source, "filament.value.complete/v1");
     if let Some(profile) = profile {
-        use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+        use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
         let role = match profile {
             DivisionProfile::Truncating => DefinitionRole::IntegerDivisionTruncating,
             DivisionProfile::Floor => DefinitionRole::IntegerDivisionFloor,
@@ -669,7 +670,7 @@ fn integer_division_definition_admission_precedes_evaluation() {
     assert_fspec_row("DIV-03");
     assert_fspec_row("DIV-09");
     use filament_semantic_value::definition::{PackageCause, PackageRefusal};
-    use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+    use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
 
     let truncating = DefinitionRole::IntegerDivisionTruncating.reference();
     let floor = DefinitionRole::IntegerDivisionFloor.reference();
