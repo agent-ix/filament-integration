@@ -279,7 +279,7 @@ let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
 evidence.support_feature("filament.protocol.finite-global/v1");
 evidence.insert_domain_package_document("acme/orders",model).unwrap();
-let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
+let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
 let declarations=package.resolved_graph().nodes.iter().filter(|node|node.declaration.as_ref().is_some_and(|decl|decl.qualified_name.iter().map(AsRef::as_ref).eq(["makePair"]))).collect::<Vec<_>>();
 let [declaration]=declarations.as_slice() else {panic!("original constructor declaration");};
 let key=acquired.context().wire_graph().key(&declaration.node_id).expect("actual source constructor key");

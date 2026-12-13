@@ -244,13 +244,16 @@ fn observe(name: &str, allowance: ScalarLimits, original: &source::Original) {
         );
         assert!(evaluation.location.is_none());
     } else {
-        assert_eq!(evaluation.location.as_ref(), Some(function.body.location()));
+        assert_eq!(
+            evaluation.location.as_ref(),
+            Some(function.body().location())
+        );
     }
     if name == "decimalRounded" && allowance.work_units == 6 {
         let [loss] = evaluation.losses.as_slice() else {
             panic!("one rounded carrier loss");
         };
-        assert_eq!(&loss.location, function.body.location());
+        assert_eq!(&loss.location, function.body().location());
         let filament_semantic_value::loss::ValueLoss::Decimal(decimal) = &loss.loss else {
             panic!("decimal rounding loss");
         };

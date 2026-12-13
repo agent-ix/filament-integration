@@ -78,7 +78,7 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquisition.package().bytes(),
+        acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {

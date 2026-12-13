@@ -220,8 +220,8 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
     let (foreign_acquisition, foreign_package) = acquire(foreign.as_bytes());
     assert_eq!(foreign_package.name(), package.name());
     assert_ne!(
-        foreign_acquisition.package().bytes(),
-        acquisition.package().bytes()
+        foreign_acquisition.package().package().bytes(),
+        acquisition.package().package().bytes()
     );
     let mut envelopes = 0;
     let mut input_refusals = 0;
