@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::temporal::Activation;
 use filament_mltl::observation::authority::{
     bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
     OpenClosed,
@@ -23,7 +22,9 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::instance_bound_atoms;
-use fsl_package::checked_views::{Classification, Closure, Support, Target, TemporalSubjectView};
+use fsl_package::checked_views::{
+    ActivationArgument, Classification, Closure, Support, Target, TemporalSubjectView,
+};
 use fsl_package::{
     CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
 };
@@ -535,7 +536,7 @@ fn check_captures<'a>(
         let mut captures = None;
         let mut payload = None;
         match subject.activation() {
-            Activation::Origin => {
+            ActivationArgument::Origin => {
                 if let Some(origin) = native
                     .request
                     .origins
@@ -546,7 +547,7 @@ fn check_captures<'a>(
                     captures = Some(origin.captures.as_slice());
                 }
             }
-            Activation::Each { guard, .. } => {
+            ActivationArgument::Each { guard, .. } => {
                 if let Some(delivery) = native.request.deliveries.iter().find(|delivery| {
                     &delivery.identity == selected
                         && (guard.is_none() || delivery.guard == Some(true))
