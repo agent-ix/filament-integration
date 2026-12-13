@@ -5,10 +5,10 @@ type: IT
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-032
     type: verifies
-  - target: ix://agent-ix/filament-spec-language/FR-033
-    type: verifies
-  - target: ix://agent-ix/filament-spec-language/FR-034
-    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-027
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-307
+    type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-001
     type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-003

@@ -3,8 +3,8 @@ id: TC-094
 title: "Compare generated Boolean truth and source activation"
 type: TC
 relationships:
-  - target: ix://agent-ix/filament-spec-language/FR-009
-    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-027
+    type: references
   - target: ix://agent-ix/filament-integration/IT-008
     type: references
 ---

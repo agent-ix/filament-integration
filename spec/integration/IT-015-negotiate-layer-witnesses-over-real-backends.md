@@ -24,22 +24,23 @@ function, because FSL takes no dependency on filament-contract-codegen
 
 ## Target Integration
 
-FSL `xtask::refinement::layering::compare` over `REAL_CORPUS` with the FR-278
+FSL `xtask::refinement::layering::compare` over the layering corpus with the FR-278
 composition and the real backend registry → one `WitnessRequest` per layer and
 candidate → filament-contract-codegen `negotiate_*` (FSpec FR-331-AC-4) → the
-`fsl_route::Disposition` returned to `compare`.
+`fsl_route::routing::RouteDisposition` returned to `compare`.
 
 ## Preconditions
 
 `xtask` is a dev dependency of filament-integration, taken from the same FSL
-source as its other FSL dependencies, so `REAL_CORPUS` is the corpus of the FSL
+source as its other FSL dependencies, so the layering corpus that
+`xtask::refinement::layering_corpus::generate` writes is the corpus of the FSL
 revision under test. A local build is enough. A missing registry, a missing
 corpus entry or an unresolvable dependency fails the test; none counts as a
 skipped case.
 
 ## Inputs
 
-The corpus at `REAL_CORPUS`, the FR-278 composition, the real backend registry,
+The corpus `xtask::refinement::layering_corpus::generate` writes, the FR-278 composition, the real backend registry,
 and a negotiation function that forwards each `WitnessRequest` (candidate,
 `witness_request` kind and extent, compiled clause) to filament-contract-codegen's
 `negotiate_*` and returns its disposition.
