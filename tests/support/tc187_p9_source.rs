@@ -421,9 +421,9 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
             let input = fsl_eval::value::evaluate_closed_with_frame(
                 authority.package.package(),
                 operand,
-                function.slots,
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut input_meter,
             )
             .expect("authentic literal operand");
@@ -455,9 +455,9 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
                         let leaf = fsl_eval::value::evaluate_closed_with_frame(
                             authority.package.package(),
                             node,
-                            function.slots,
+                            function.slots(),
                             Vec::new(),
-                            function.formed_units,
+                            function.formed_units(),
                             &mut leaf_meter,
                         )
                         .expect("authentic leaf operand");
@@ -525,7 +525,7 @@ fn observe() {{ let graph={}; let table=UnitTable::declared(&graph);
         ));
         if conversion {
             let unit_id = match operation.value_type() {
-                filament_exact::ValueType::Quantity(unit_id) => unit_id,
+                filament_exact::ValueType::Quantity(unit_id) => unit_id.clone(),
                 filament_exact::ValueType::CarriedQuantity(target) => target.unit().clone(),
                 other => panic!("conversion result type: {other:?}"),
             };

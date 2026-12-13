@@ -187,10 +187,13 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
         let [refusal] = refusals.as_slice() else {
             panic!("{operation}: one static refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::IllTyped(IllTypedCause::TypeMismatch),
-            "{operation}"
+        assert!(
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+            ),
+            "{operation}: {:?}",
+            refusal.cause
         );
         assert_eq!(refusal.cause.code().as_str(), "ill_typed", "{operation}");
         assert_eq!(

@@ -9,9 +9,9 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
-use fsl_package::{emit, CheckedPackage, EmitRequest};
+use fsl_package::{emit, wire_id::structural_id, CheckedPackage, EmitRequest};
 use fsl_semantics::{
-    check::{wire_id::structural_id, AssemblyCause, AssemblyRefusal, PackageDeclarations},
+    check::{AssemblyCause, AssemblyRefusal, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, UnitIntakeCause},
@@ -378,7 +378,7 @@ fn unitless_imported_length_retains_original_first_refusal() {
         "missing_declaration/missing-name"
     );
     assert_eq!(&source[error.span.start..error.span.end], M);
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "tc110-model-names"),
             package_name: "agent-ix/tc110-model-names".to_owned(),
@@ -389,7 +389,7 @@ fn unitless_imported_length_retains_original_first_refusal() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect_err("public compiler also refuses unitless Length");
     let fsl_replay::ReplayRefusal::Recompile {
         refusal: native, ..
@@ -399,16 +399,21 @@ fn unitless_imported_length_retains_original_first_refusal() {
     };
     let fsl_replay::CompileRefusal::Assembly {
         refusal: native_refusal,
-        regions,
     } = *native
     else {
         panic!("first assembly refusal: {native:?}")
     };
-    assert_eq!(native_refusal, refused);
-    let [region] = regions.as_slice() else {
-        panic!("one original model-selection source region: {regions:?}");
+    let pairs = native_refusal.iter().collect::<Vec<_>>();
+    let [pair] = pairs.as_slice() else {
+        panic!("one original model-selection source region: {native_refusal:?}");
     };
-    let region = region
+    assert_eq!(
+        pair.first(),
+        error,
+        "compiler retains the exact first error"
+    );
+    let region = pair
+        .second()
         .as_ref()
         .expect("original model-selection source region");
     assert_eq!(
