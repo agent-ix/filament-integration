@@ -278,10 +278,17 @@ pub fn with_request(
     // its charges precede the independent driver preparation request.
     let mut equality_budget = NativeJoinBudget::new(100_000_000, 8 * 1024 * 1024)
         .with_read_storage_limit(8 * 1024 * 1024);
-    let equality = fixture
-        .emission()
-        .equality_witness(package, &mut equality_budget)
+    let equality = fsl_package::equality_witness(fixture.emission(), package, &mut equality_budget)
         .expect("native equality witness materialization within the fixture allowance");
+    assert_eq!(
+        equality.facts().len(),
+        fixture
+            .emission()
+            .equality_fact_witness_rows()
+            .iter()
+            .filter(|row| row.selected_for_emission())
+            .count()
+    );
     let rate = CheckedRational {
         numerator: "2".into(),
         denominator: "1".into(),
