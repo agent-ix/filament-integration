@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_codegen::{
-    execute_kani_obligation, execute_kani_scalar_native, BackendDescriptor, BackendKind,
-    BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
-    ContractRequestPosition, GenerationContexts, KaniExecutionRequest, KaniInstallation,
-    KaniRunOutcome, KaniScalarNativeRequest, KindOutput, ObligationDisposition, RoutedGeneration,
-    RoutedGenerationError, RoutedGenerationItem, ScalarLimits,
+    execute_kani_obligation, execute_kani_scalar_native, BackendKind, BackendProviderEnvelope,
+    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
+    KaniExecutionRequest, KaniInstallation, KaniRunOutcome, KaniScalarNativeRequest, KindOutput,
+    NegotiationDescriptor, ObligationDisposition, RoutedGeneration, RoutedGenerationError,
+    RoutedGenerationItem, ScalarLimits,
 };
 use filament_contract_ir::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
@@ -30,12 +30,12 @@ use filament_driver::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use fsl_foundation::SourceIdentity;
+use fsl_eval::value::expression::CheckedPackageEvaluation;
+use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_model_intake::{package_input, ModelPackageInput};
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
 use fsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::Candidate;
 use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::value::DefinitionRole;
@@ -164,7 +164,7 @@ impl Upstream for ExportVector {
         FslCg.read_package(emitted, limits, evidence)
     }
 
-    fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
+    fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
         FslCg.backend_kind(descriptor)
     }
 
@@ -180,7 +180,7 @@ impl Upstream for ExportVector {
         FslCg.negotiate(source, package, positions, envelope)
     }
 
-    fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>> {
+    fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
         FslCg.route(dispositions)
     }
 

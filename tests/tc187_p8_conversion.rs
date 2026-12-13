@@ -11,7 +11,8 @@ use filament_exact::{
 use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
 use filament_specification::{vectors_of, TestCase};
 use fsl_replay::{
-    AdmittedContext, AdmittedUnit, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
+    AdmittedContext, AdmittedUnit, CompileRequest, CompileUnit, DependencyInput, ReplayLimits,
+    StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -39,7 +40,7 @@ fn rational(n: i64, d: i64) -> Rational {
 }
 
 fn admitted(source: &str) -> AdmittedContext {
-    fsl_replay::compile_admitted(
+    fsl_replay::compile_admitted(CompileRequest::new(
         CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
             package_name: "agent-ix/scalar-operations".to_owned(),
@@ -50,7 +51,7 @@ fn admitted(source: &str) -> AdmittedContext {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("identical original source admits")
     .into_parts()
     .1
@@ -126,10 +127,10 @@ fn conversion(
     let context = admitted(&source);
     let name = "observe";
     let function = package
-        .graph()
+        .checker_record()
         .function_by_identity(
             package
-                .graph()
+                .checker_record()
                 .function_identity(name)
                 .expect("authored observe identity"),
         )
@@ -410,10 +411,10 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
         let context = admitted(&source);
         let name = "observe";
         let function = package
-            .graph()
+            .checker_record()
             .function_by_identity(
                 package
-                    .graph()
+                    .checker_record()
                     .function_identity(name)
                     .expect("authored identity"),
             )
@@ -513,7 +514,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 assert_eq!(quantity.magnitude(), &rational(1, 1));
                 assert_eq!(
                     quantity.unit(),
-                    original_unit,
+                    &original_unit,
                     "genuine original static compound identity"
                 );
                 assert_eq!(quantity.unit(), &identified.id());
