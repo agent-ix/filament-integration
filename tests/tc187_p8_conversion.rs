@@ -128,8 +128,10 @@ fn conversion(
     let name = "observe";
     let function = package
         .checker_record()
+        .checked()
+        .functions()
         .function_by_identity(
-            package
+            &package
                 .checker_record()
                 .function_identity(name)
                 .expect("authored observe identity"),
@@ -149,10 +151,10 @@ fn conversion(
     let mut source_meter = new_meter();
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         package,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut source_meter,
     )
     .expect("actual closed conversion evaluates");
@@ -167,7 +169,7 @@ fn conversion(
     match &source_outcome {
         Outcome::Completed(_) => assert!(evaluated.location.is_none()),
         Outcome::Incomplete(_) => {
-            assert_eq!(evaluated.location, Some(function.body.location().clone()))
+            assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
         other => panic!("conversion completion or metered stop: {other:?}"),
     }
@@ -412,17 +414,19 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
         let name = "observe";
         let function = package
             .checker_record()
+            .checked()
+            .functions()
             .function_by_identity(
-                package
+                &package
                     .checker_record()
                     .function_identity(name)
                     .expect("authored identity"),
             )
             .expect("original checked equality body");
-        let NodeKind::Equality(_, _, left, _) = function.body.kind() else {
-            panic!("authored quantity equality: {:?}", function.body.kind());
+        let NodeKind::Equality(_, _, left, _) = function.body().kind() else {
+            panic!("authored quantity equality: {:?}", function.body().kind());
         };
-        let selected = function.body.at(*left);
+        let selected = function.body().at(*left);
         let ValueType::Quantity(original_unit) = selected.value_type() else {
             panic!("original operand has a quantity type");
         };
@@ -448,9 +452,9 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
                 selected,
-                function.slots,
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut source_meter,
             )
             .expect("original selected quantity subtree evaluates");
