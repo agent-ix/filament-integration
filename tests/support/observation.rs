@@ -180,15 +180,19 @@ pub fn admitted_with_progress_limits(
     Ok((view, subject))
 }
 
+use filament_checked::model::temporal::TimeSourceKind;
 use fsl_analyze::monitor_root::PlanRoot;
-use fsl_semantics::check::TimeSourceKind;
 
 fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
     progress::NodeIdentity::from_key(key, authority::Limits::owner_max()).unwrap()
 }
 
 pub fn row(root: &PlanRoot) -> progress::AssociationRow {
-    let source = &root.checked_unit().package().graph().time_sources()[0];
+    let source = &root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .time_sources()[0];
     let claim = root.plan().subject();
     progress::AssociationRow {
         model: source.model.clone(),

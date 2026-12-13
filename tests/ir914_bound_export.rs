@@ -30,7 +30,7 @@ use filament_driver::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::value::expression::CheckedPackageEvaluation;
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_model_intake::{package_input, ModelPackageInput};
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
@@ -410,7 +410,7 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
     // FR-075 orders requests by occurrence key, not function source position.
     // Identify the model-reading item from the admitted fixture, independently
     // of the export result and the driver's refusal partition.
-    let graph = driven.package().package().graph();
+    let graph = driven.package().package().checker_record();
     let ordered_keys = graph.requirements().keys().cloned().collect::<Vec<_>>();
     assert_eq!(
         driven
