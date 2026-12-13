@@ -5,10 +5,10 @@ type: IT
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-032
     type: verifies
-  - target: ix://agent-ix/filament-spec-language/FR-033
-    type: verifies
-  - target: ix://agent-ix/filament-spec-language/FR-034
-    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-027
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-307
+    type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-001
     type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-003
@@ -121,7 +121,7 @@ through native execution with the same verdict.
 
 ## Dependencies
 
-**Upstream:** FSL FR-032, FR-033 and FR-034; filament-contract-codegen's numeric oracle, strategy and
+**Upstream:** FSL FR-032, FR-027 and FR-307; filament-contract-codegen's numeric oracle, strategy and
 Kani generation.
 
 ## Notes

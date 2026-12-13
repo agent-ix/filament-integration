@@ -17,7 +17,8 @@ against the real backend registry and filament-contract-codegen's `negotiate_*`.
 
 ## Test Procedure
 
-Call `xtask::refinement::layering::compare` over `REAL_CORPUS` with the real
+Call `xtask::refinement::layering::compare` over the corpus
+`xtask::refinement::layering_corpus::generate` writes, with the real
 negotiation function and require each of the five layers' witness item to settle
 `supported` under at least one candidate. Call it again with no negotiation
 function and require identical case and edge results. Seed an unsupported

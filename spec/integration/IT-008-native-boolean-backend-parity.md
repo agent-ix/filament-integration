@@ -3,10 +3,10 @@ id: IT-008
 title: "Execute native Boolean projections through the existing backend"
 type: IT
 relationships:
-  - target: ix://agent-ix/filament-spec-language/FR-009
-    type: verifies
-  - target: ix://agent-ix/filament-spec-language/FR-029
-    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-027
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-307
+    type: references
 ---
 # IT-008: Execute native Boolean projections through the existing backend
 

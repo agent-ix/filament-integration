@@ -43,11 +43,15 @@ All checks are local. This repository intentionally has no hosted workflow, and
 
 ```
 src/lib.rs             # crate root
+src/i11/               # caller-owned I11 execution for the refund fixture policy
+src/temporal/          # subject and classification boundary of the temporal bridge
+definitions/           # native temporal correspondence definition
+tests/*.rs             # one composition test binary per scenario family
 tests/integration.rs   # end-to-end tests
 tests/ir914_bound_export.rs       # FSL -> driver -> CG, with one export refusal (IR-914)
 tests/fsl_model_owner_admission.rs # FSL checked-package/v2 -> IR -> CG (IT-012, IT-008, IT-010)
-tests/support/         # FSL fixture lookup through Cargo metadata
-benches/               # criterion benchmarks (opt-in; add criterion to dev-deps)
+tests/dependency_cohort.rs         # one locked revision per first-party repository (IT-014)
+tests/support/         # shared fixtures, FSL fixture lookup through Cargo metadata
+tests/fixtures/        # I11 fixture inputs
 spec/                  # requirements artifacts (from /spec-create-spec)
-scripts/               # local tooling
 ```
