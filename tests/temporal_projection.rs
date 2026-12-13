@@ -11,8 +11,8 @@ use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::request::TemporalLane;
 use filament_mltl::syntax::PropositionId;
 use filament_mltl::OwnerReadErrorCode;
-use fsl_eval::temporal::ProgressClosure;
 use fsl_eval::temporal::Valuation;
+use fsl_foundation::progress::ProgressClosure;
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
 use ix_trace_rs::trace;
 
@@ -775,7 +775,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
                 "incomplete completeness",
                 |r| {
                     r.completeness.as_mut().unwrap().state =
-                        fsl_eval::temporal::ProgressCompleteness::Incomplete
+                        fsl_foundation::progress::ProgressCompleteness::Incomplete
                 },
                 Box::new(missing(TlMissingPremise::CompleteInput)),
             ),
@@ -1094,7 +1094,7 @@ fn position_set_defects_return_their_assigned_premises() {
         with_case("holds(true)", false, |case| {
             let above = run(&case, |r| {
                 r.completeness.as_mut().unwrap().state =
-                    fsl_eval::temporal::ProgressCompleteness::Complete { through: 0 };
+                    fsl_foundation::progress::ProgressCompleteness::Complete { through: 0 };
             })
             .expect_err("stamp above through");
             assert!(premise(TlProjectionPremise::Position)(&above), "{above:?}");

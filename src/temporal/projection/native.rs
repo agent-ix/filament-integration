@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::Activation;
 use filament_mltl::observation::authority::{
     bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
     OpenClosed,
@@ -18,12 +19,11 @@ use fsl_eval::temporal::{
         ActivationInput, AuthenticatedBinding, CaptureFact, ClauseSelection, Evicted, FaultKind,
         ObligationKey, TriggerEvidence, TriggerRecord, TriggerScope,
     },
-    ClockCover, ProgressClosure, ProgressCompleteness,
+    ClockCover,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::instance_bound_atoms;
-use fsl_package::checked_views::{
-    Activation, Classification, Closure, Support, Target, TemporalSubjectView,
-};
+use fsl_package::checked_views::{Classification, Closure, Support, Target, TemporalSubjectView};
 use fsl_package::{
     CheckedNodeId, CheckedOccurrence, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
 };

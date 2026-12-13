@@ -21,6 +21,7 @@ use fsl_eval::temporal::{
     evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
 };
+use fsl_foundation::progress::ProgressClosure;
 use fsl_package::BarePackage;
 use fsl_package::NativeJoinBudget;
 use ix_trace_rs::trace;
@@ -705,7 +706,7 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
         let mutations: Vec<(&str, Mutation, &[&str])> = vec![
             (
                 "trigger scope",
-                |r| r.trigger_scope = fsl_eval::temporal::ProgressClosure::Open,
+                |r| r.trigger_scope = ProgressClosure::Open,
                 &["native"],
             ),
             (

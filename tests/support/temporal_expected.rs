@@ -6,10 +6,8 @@
 #![allow(dead_code)] // Each target uses a different subset of these helpers.
 
 use filament_integration::temporal::{TlInput, ValidatedTlProjection};
-use fsl_eval::temporal::{
-    evidence::{EvidenceRef, ExecutionDisposition},
-    ProgressClosure, ProgressCompleteness,
-};
+use fsl_eval::temporal::evidence::{EvidenceRef, ExecutionDisposition};
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::Closure;
 use serde::Serialize;
 use serde_json::{json, Map, Value};

@@ -24,8 +24,9 @@ use fsl_eval::temporal::{
         ExecutionOrigin, Payload, Relation, SemanticTriggerIdentity, TemporalEvidenceLimits,
         TraceBinding, TriggerEvidence,
     },
-    ClockCover, ProgressClosure, ProgressCompleteness,
+    ClockCover,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
 };
