@@ -7,10 +7,11 @@ use filament_exact::{NodeKey, Rational};
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_model_intake::package_input;
+use fsl_package::wire_id::structural_id;
 use fsl_semantics::{
     check::{
-        wire_id::structural_id, AssemblyCause, AssemblyError, AssemblyRefusal, EquivalenceClasses,
-        EquivalenceFault, EquivalenceRetained, PackageDeclarations,
+        AssemblyCause, AssemblyError, AssemblyRefusal, EquivalenceClasses, EquivalenceFault,
+        EquivalenceRetained, PackageDeclarations,
     },
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
@@ -213,8 +214,7 @@ fn refused(body: &str, primary: &str, expected: impl FnOnce(&str) -> AssemblyCau
     let (source, result) = assemble(body);
     let refusal = result.expect_err("authored equivalence refuses");
     let [error]: &[AssemblyError; 1] = refusal
-        .errors
-        .as_slice()
+        .errors()
         .try_into()
         .expect("exactly one native first refusal");
     assert_eq!(error.cause, expected(&source), "{body}");
@@ -356,7 +356,7 @@ fn basic_pairs_names_and_self_pair_keep_native_identity_and_locus() {
     ] {
         let (source, result) = assemble(text);
         let refusal = result.expect_err("missing name");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("one unresolved name: {refusal:?}")
         };
         assert_eq!(

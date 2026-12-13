@@ -55,7 +55,7 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquisition.package().bytes(),
+        acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {

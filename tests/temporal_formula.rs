@@ -18,9 +18,8 @@ use filament_mltl::syntax::{
 };
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
 use fsl_semantics::{
-    check::{CheckCause, SemanticCheckRefusal, TemporalCause},
+    check::{CheckCause, RetainedCheckRefusal, SourceCheckedGraph, TemporalCause},
     model::accounting::ModelNormalizationLimits,
-    CheckedGraph,
 };
 use ix_trace_rs::trace;
 
@@ -29,7 +28,7 @@ fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<RetainedCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -74,13 +73,15 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
     .expect("the selected original model admits");
     match fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/temporal-binding".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/temporal-binding".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     ) {
-        Ok(checked) => Ok(checked.value().package().graph().clone()),
+        Ok(checked) => Ok(checked.value().package().checker_record().clone()),
         Err(error) => match *error
             .into_refused()
             .expect("a native semantic check refusal")
@@ -102,7 +103,7 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|clause| {
-            fsl_package::TemporalClockSelection::new(
+            fsl_package::UseEmissionBudget::selection(
                 graph.source().clone(),
                 clause.clause().span(),
                 if profile.contains("fixed-sample") {
