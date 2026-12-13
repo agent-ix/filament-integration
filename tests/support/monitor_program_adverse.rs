@@ -167,11 +167,13 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
             .into_value();
         let checked = check(
             &parsed,
-            self.library.as_str().to_owned(),
-            &selected,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                self.library.as_str().to_owned(),
+                &selected,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();

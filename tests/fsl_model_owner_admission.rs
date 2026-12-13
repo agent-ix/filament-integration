@@ -81,11 +81,13 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
     .expect("the domain package admits");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/it-012".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/it-012".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("the package checks");
     let emission = fsl_replay::spine::package(
