@@ -67,7 +67,7 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
             path: "enum-comparison.native",
             bytes: ACME_COLORS_COMPARISON_SOURCE.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("the FSpec native source parses");

@@ -69,7 +69,7 @@ fn parsed_unit(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u13-u21"),
         "tc187-u13-u21.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("power source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -11,7 +11,7 @@ use fsl_analyze::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
-use fsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire};
+use fsl_package::{emit, emit_monitor_plan_over, Emission, EmitRequest, MonitorPlanWire};
 use fsl_replay::{
     spine::{check, parse, select, ParseRequest, SpineLimits},
     DependencyInput, MonitorTarget, TimingObligationSettings,
@@ -175,9 +175,11 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
         )
         .unwrap()
         .into_value();
-        let emitted = emit_checked(
+        let emitted = emit(
             checked.package(),
-            fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            &EmitRequest::new(fsl_package::EmitLimits::new(
+                fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+            )),
         )
         .unwrap();
         let mut evidence = emitted.evidence().clone();

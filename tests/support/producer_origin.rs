@@ -42,7 +42,7 @@ pub fn emit_and_read_checked_v2(request: CheckedProducerRequest<'_>) -> CheckedP
         )
         .args(["run", "--locked", "--quiet", "--manifest-path"])
         .arg(fsl_root().join("Cargo.toml"))
-        .args(["--example", "emit_checked_v2", "--"]);
+        .args(["--example", "package_inputs", "--"]);
     for model in request.models {
         command.arg("--model").arg(model.path);
     }
@@ -81,7 +81,7 @@ pub fn emit_and_read_checked_v2(request: CheckedProducerRequest<'_>) -> CheckedP
         other => panic!("IR refused FSL's checked package: {other:?}"),
     };
     eprintln!(
-        "producer=cargo run --locked --example emit_checked_v2; application={}; \
+        "producer=cargo run --locked --example package_inputs; application={}; \
          source-revision=Cargo.lock; outcome=AdmittedV2({})",
         env!("CARGO_PKG_VERSION"),
         package.name()

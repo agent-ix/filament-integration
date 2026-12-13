@@ -64,7 +64,7 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

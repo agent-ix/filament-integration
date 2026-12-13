@@ -38,7 +38,7 @@ fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
         SourceIdentity::new("agent-ix", "tc187-u30-u31"),
         "tc187-u30-u31.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the selected public case parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

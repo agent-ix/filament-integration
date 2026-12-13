@@ -23,7 +23,7 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
 use filament_semantic_value::loss::ValueLoss;
-use fsl_package::emit_checked;
+use fsl_package::{emit, EmitRequest};
 use ix_trace_rs::trace;
 
 #[derive(Clone, Copy)]
@@ -154,9 +154,11 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
         }
     }
     let producer = family_checked_ieee_source::checked(&source);
-    let emission = emit_checked(
+    let emission = emit(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("original IEEE source emits");
     assert!(emission.omitted().is_empty());

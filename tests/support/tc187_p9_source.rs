@@ -63,7 +63,7 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
             path: "quantity-operations.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("original quantity source parses");

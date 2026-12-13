@@ -61,7 +61,7 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             path: "temporal-binding.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("the real source stages admit the temporal unit");
@@ -127,10 +127,12 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             )
         })
         .collect();
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &selections,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        ))
+        .selections(&selections),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());

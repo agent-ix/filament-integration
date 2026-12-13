@@ -493,7 +493,7 @@ fn write_inputs(root: &std::path::Path, prefix: &str, attempt: &I11Attempt) {
 )]
 fn real_facade_drops_caller_reopens_owned_history_and_retains_same_native_evidence() {
     use filament_integration::i11::I11StepResult;
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     let inputs = tempfile::tempdir().expect("immutable provision root");
     let output = tempfile::tempdir().expect("separate owned output root");
     write_inputs(inputs.path(), "first", &initial());
@@ -572,7 +572,7 @@ fn real_facade_drops_caller_reopens_owned_history_and_retains_same_native_eviden
 #[trace("FSL-FR-1061-AC-6")]
 fn preparation_enumerates_missing_inputs_without_io_and_rejects_duplicate_unknown_or_escaping_descriptor_fields(
 ) {
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     let caller = caller();
     let cancel = fsl_replay::Cancel::new();
     let descriptor = serde_json::json!({"producer":"not-created/producer.json", "original_constructor_facts":"original-constructor-facts.json", "steps":[
@@ -606,7 +606,7 @@ fn preparation_enumerates_missing_inputs_without_io_and_rejects_duplicate_unknow
 #[test]
 #[trace("FSpec-FR-182-AC-1", "FSpec-FR-182-AC-5")]
 fn facade_operational_fault_retains_native_business_context_pending_bytes_and_actual_usage() {
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     let inputs = tempfile::tempdir().expect("immutable inputs");
     let output = tempfile::tempdir().expect("owned output");
     write_inputs(inputs.path(), "initial", &initial());
@@ -664,7 +664,7 @@ fn facade_operational_fault_retains_native_business_context_pending_bytes_and_ac
 )]
 fn real_facade_preserves_native_retry_changed_amount_and_fresh_subject_refusal_routes() {
     use filament_integration::i11::I11StepResult;
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     for case in 0..3 {
         let inputs = tempfile::tempdir().expect("immutable inputs");
         let output = tempfile::tempdir().expect("fresh per-vector owned history");
@@ -759,7 +759,7 @@ fn real_facade_preserves_native_retry_changed_amount_and_fresh_subject_refusal_r
 #[trace("FSL-FR-1061-AC-6")]
 fn actual_native_receipt_ingress_rejects_malformed_duplicate_unknown_and_noncanonical_bytes_without_pending(
 ) {
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     for control in 0..4 {
         let inputs = tempfile::tempdir().expect("immutable inputs");
         let output = tempfile::tempdir().expect("fresh owned output");
@@ -819,7 +819,7 @@ fn actual_native_receipt_ingress_rejects_malformed_duplicate_unknown_and_noncano
 #[test]
 #[trace("FSL-FR-1061-AC-6")]
 fn actual_native_input_reader_rejects_symlink_producer_without_effects() {
-    use xtask::qualification::runtime_i11::NativeI11Caller;
+    use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
     let inputs = tempfile::tempdir().expect("admitted input root");
     let outside = tempfile::tempdir().expect("unlisted external input");
     let output = tempfile::tempdir().expect("owned output");

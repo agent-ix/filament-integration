@@ -13,7 +13,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use fsl_package::{emit_checked, CheckedPackage};
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -161,7 +161,7 @@ fn observed_binary(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -239,7 +239,7 @@ fn observed_sqrt(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-root.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE square-root source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -325,7 +325,7 @@ fn checked_float_source(function: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-callable.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -355,9 +355,11 @@ fn checked_float_source(function: &str) -> CheckedPackage {
 
 fn assert_ieee_carrier(function: &str, identity: &str, expected_count: usize) {
     let package = checked_float_source(function);
-    let emission = emit_checked(
+    let emission = emit(
         &package,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("admitted IEEE source emits a checked package");
     let wire: serde_json::Value =
@@ -1200,7 +1202,7 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-equal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE comparison source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1479,7 +1481,7 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-mixed.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1540,7 +1542,7 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-f20.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the F20 admission source");
     assert!(

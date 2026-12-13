@@ -567,7 +567,7 @@ fn family_checked(source: &str) -> fsl_package::CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
         "fr018-ledger.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

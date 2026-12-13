@@ -283,7 +283,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("refused original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -890,7 +890,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("compound target parse returns diagnostics");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

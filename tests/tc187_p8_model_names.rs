@@ -9,7 +9,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
-use fsl_package::{emit_checked, CheckedPackage};
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::{
     check::{wire_id::structural_id, AssemblyCause, AssemblyRefusal, PackageDeclarations},
     model::{
@@ -151,7 +151,7 @@ fn assemble(
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -189,9 +189,11 @@ fn emitted(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect("namespace checking");
-    let emission = emit_checked(
+    let emission = emit(
         &CheckedPackage::link(graph),
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("native checked emission");
     assert!(emission.omitted().is_empty());
@@ -514,7 +516,7 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
         SourceIdentity::new("agent-ix", "tc110-model-names"),
         "model-names.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parse");
     let unit = fsl_forms::build_unit(&parsed).expect("source forms");

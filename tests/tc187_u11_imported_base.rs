@@ -101,7 +101,7 @@ fn assemble_refusal(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-base"),
         "tc187-u11-imported-base.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

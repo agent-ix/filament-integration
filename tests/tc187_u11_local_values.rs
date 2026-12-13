@@ -21,7 +21,7 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-local-values"),
         "tc187-u11-local-values.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

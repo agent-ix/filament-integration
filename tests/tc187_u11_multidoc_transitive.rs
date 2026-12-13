@@ -43,7 +43,7 @@ fn parsed_unit(identity: &str, source: &str) -> (RawSourceRef, fsl_forms::Parsed
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "tc187-u11.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -35,7 +35,7 @@ pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
             path: "tc187-p8.native",
             bytes: text.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("source intake succeeds")

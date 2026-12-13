@@ -107,7 +107,7 @@ fn qsl_binary(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the decimal function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -163,7 +163,7 @@ fn qsl_convert(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-convert"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses decimal conversion");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -227,7 +227,7 @@ fn qsl_decimal_literal_with_denial(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-literals"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses Decimal literal source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -786,7 +786,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d10"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses D10 type declaration");
     assert!(
@@ -849,7 +849,7 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLim
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-membership"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses membership function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1459,7 +1459,7 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>>
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d25"),
         "decimal.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses D25 source");
     assert!(
@@ -1733,7 +1733,7 @@ fn d29() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the original D29 source");
         assert!(
@@ -1753,7 +1753,7 @@ fn d29() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             exact_source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the explicit exact counterpart");
         assert!(

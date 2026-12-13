@@ -52,9 +52,11 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("lock-selected model input");
     let producer = checked(&source, &model);
-    let emitted = fsl_package::emit_checked(
+    let emitted = fsl_package::emit(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("original protocol equality emits");
     assert!(emitted.omitted().is_empty());
@@ -347,7 +349,7 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
         "protocol-equality.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original protocol source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

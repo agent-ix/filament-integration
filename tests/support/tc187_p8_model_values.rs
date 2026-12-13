@@ -70,7 +70,7 @@ pub fn assemble(
             path: "model-values.native",
             bytes: text.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("original source parses");

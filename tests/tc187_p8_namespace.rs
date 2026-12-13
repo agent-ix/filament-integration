@@ -183,7 +183,7 @@ fn quantity_is_reserved_at_the_record_name() {
         fsl_foundation::SourceIdentity::new("agent-ix", "reserved"),
         "reserved.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("parser returns located diagnostics");
     assert!(!parsed.is_admissible());

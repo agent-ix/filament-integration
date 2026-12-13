@@ -41,7 +41,7 @@ fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
         fsl_foundation::SourceIdentity::new("agent-ix", "carried-conversion"),
         "carried.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original conversion parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

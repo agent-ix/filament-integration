@@ -32,7 +32,7 @@ fn admit(source: &str) -> Admitted {
             path: "oracle-agreement.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("the source parses");

@@ -42,7 +42,7 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
             path: "temporal-binding-axes.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("real temporal source stages");
@@ -76,10 +76,12 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
             )
         })
         .collect::<Vec<_>>();
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &clocks,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        ))
+        .selections(&clocks),
     )
     .expect("actual native emitter");
     assert!(emitted.omitted().is_empty());

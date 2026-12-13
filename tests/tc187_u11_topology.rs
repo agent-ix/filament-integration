@@ -21,7 +21,7 @@ fn assemble(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-topology"),
         "tc187-u11.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

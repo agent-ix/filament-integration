@@ -173,7 +173,7 @@ fn assembled_source(source: &str, facet: &str) -> PackageDeclarations {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "scalar.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("FSL parses the scalar source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -756,7 +756,7 @@ fn integer_operator_source_spans_survive_form_building() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669-spans"),
             "scalar.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("operator source parses");
         assert!(parsed.is_admissible());

@@ -190,7 +190,7 @@ fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-admission"),
         "tc187-admission.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the authored source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

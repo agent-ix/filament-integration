@@ -119,7 +119,7 @@ fn checked_text_literal(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text-type.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses bounded Text");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -213,7 +213,7 @@ fn checked_compare_with_limits(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the text source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -375,7 +375,7 @@ fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "bare-text.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 recognizes the source envelope");
     assert!(!parsed.is_admissible(), "bare Text has no required bounds");
@@ -411,7 +411,7 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "invalid-text.native",
         &bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect_err("S1 rejects invalid UTF-8 before source parsing");
     assert_eq!(source_refusal.code, fsl_foundation::Code::InvalidUtf8);
@@ -565,7 +565,7 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "mixed-profiles.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses mixed profiles");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1109,7 +1109,7 @@ mod enum_rows {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
             "enum.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 parses enum source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

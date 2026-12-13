@@ -67,7 +67,7 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
             path: "program.native",
             bytes: unit.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("S1 admits the unit");

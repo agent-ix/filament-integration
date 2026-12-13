@@ -11,7 +11,7 @@ pub fn checked(source: &str) -> CheckedUnit {
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("original source parses and forms");

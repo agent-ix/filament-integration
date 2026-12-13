@@ -16,7 +16,7 @@ pub fn checked(source: &str) -> CheckedPackage {
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("original source parses");

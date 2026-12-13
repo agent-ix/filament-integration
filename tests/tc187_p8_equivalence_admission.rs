@@ -79,7 +79,7 @@ fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>
         SourceIdentity::new("agent-ix", "tc111-equivalence"),
         "equivalence.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
