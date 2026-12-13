@@ -121,7 +121,7 @@ through native execution with the same verdict.
 
 ## Dependencies
 
-**Upstream:** FSL FR-032, FR-033 and FR-034; filament-contract-codegen's numeric oracle, strategy and
+**Upstream:** FSL FR-032, FR-027 and FR-307; filament-contract-codegen's numeric oracle, strategy and
 Kani generation.
 
 ## Notes
