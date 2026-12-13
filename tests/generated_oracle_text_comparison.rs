@@ -231,12 +231,14 @@ fn observe() {
             panic!("{} generates: {:?}", case.name, claim.result);
         };
         let identity = authority
-            .graph()
+            .checker_record()
             .function_identity(&case.name)
             .expect("authored function identity");
         let function = authority
-            .graph()
-            .function_by_identity(identity)
+            .checker_record()
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("actual checked body");
         for (left_input, right_input, expected_input) in input_cases(row) {
             let left = text(left_input, case.profile);
@@ -245,10 +247,10 @@ fn observe() {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
                 let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
-                    function.body,
-                    function.slots,
+                    function.body(),
+                    function.slots(),
                     vec![Value::Text(left.clone()), Value::Text(right.clone())],
-                    function.formed_units,
+                    function.formed_units(),
                     &mut meter,
                 )
                 .expect("public checked body evaluation");
