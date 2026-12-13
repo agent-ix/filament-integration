@@ -55,13 +55,12 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     )
     .expect("real semantic checking");
     let graph = checked.value().package().checker_record().clone();
-    let selections =
-        fsl_replay::spine::request_package_selections::<fsl_package::UseEmissionBudget>(
-            &fsl_replay::spine::RequestClocks::default(),
-            checked.value(),
-            &[parsed.value()],
-        )
-        .expect("the checked model supplies its temporal clock selection");
+    let selections = fsl_replay::spine::request_package_selections(
+        &fsl_replay::spine::RequestClocks::default(),
+        checked.value(),
+        &[parsed.value()],
+    )
+    .expect("the checked model supplies its temporal clock selection");
     let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
