@@ -120,3 +120,81 @@ fn hex_of(octets: &[u8]) -> String {
         text
     })
 }
+
+/// Why an FR-331 `assessed_root` could not be written for a receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("receiver reference has no FSL object reference")]
+pub struct UnreadableReceiver;
+
+/// The FR-331 `assessed_root` `{observation, subject}` that names the object
+/// `receiver` refers to, as observed by `observation`.
+///
+/// `receiver` is the typed reference an FR-822 record carries, with its
+/// lowercase hexadecimal identity. FSL's own reference reader
+/// ([`fsl_eval::simulation::model::parse_reference`]) admits it and FSL's
+/// runtime value-path writer writes the root; nothing is spelled here.
+///
+/// # Errors
+/// [`UnreadableReceiver`] when the reference is not one FSL reads, with no
+/// fallback.
+#[implements("FSpec-FR-182-AC-12")]
+pub fn assessed_root(
+    receiver: &Value,
+    observation: &super::DocumentReference,
+) -> Result<Value, UnreadableReceiver> {
+    let identity = receiver
+        .get("identity")
+        .and_then(Value::as_str)
+        .and_then(octets_of_hex)
+        .and_then(|octets| String::from_utf8(octets).ok())
+        .ok_or(UnreadableReceiver)?;
+    let native = serde_json::json!({
+        "identity": identity,
+        "object_type": receiver.get("object_type").ok_or(UnreadableReceiver)?,
+        "type": receiver.get("type").ok_or(UnreadableReceiver)?,
+        "universe": receiver.get("universe").ok_or(UnreadableReceiver)?,
+    });
+    let text = filament_canonical::to_vec(&native, filament_canonical::Limits::new(ROOT_BYTES))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or(UnreadableReceiver)?;
+    let object = fsl_eval::simulation::model::parse_reference(&text).ok_or(UnreadableReceiver)?;
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: ROOT_BYTES,
+            output_bytes: ROOT_BYTES,
+        },
+    );
+    let mut path = fsl_replay::runtime_value_path_json(
+        &fsl_replay::RuntimeValuePath {
+            observation: fsl_replay::ObservationIdentity {
+                authority: observation.authority.clone(),
+                identity: observation.identity.clone(),
+            },
+            subject: fsl_replay::ValuePathSubject::Object(object),
+            steps: Vec::new(),
+        },
+        Some(&mut owner),
+    )
+    .map_err(|_| UnreadableReceiver)?;
+    path.as_object_mut()
+        .and_then(|members| members.remove("root"))
+        .ok_or(UnreadableReceiver)
+}
+
+/// Byte and work ceiling for writing one object root.
+const ROOT_BYTES: u64 = 1024 * 1024;
+
+fn octets_of_hex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0
+        || !hex
+            .bytes()
+            .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|start| u8::from_str_radix(hex.get(start..start + 2)?, 16).ok())
+        .collect()
+}

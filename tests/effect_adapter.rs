@@ -1154,6 +1154,16 @@ mod fsl {
             Self { directory, request }
         }
 
+        /// Write `document` and select it by its own identity.
+        pub fn select_document(&mut self, file: &str, document: &Value) {
+            std::fs::write(self.directory.path().join(file), document.to_string())
+                .expect("document file");
+            self.request["request"]["documents"]
+                .as_array_mut()
+                .expect("documents")
+                .push(json!({"file": file}));
+        }
+
         /// Select one effect-decision receipt for item 0.
         pub fn select_receipt(&mut self, identity: &str, bytes: &[u8]) {
             let file = format!("{identity}.json");
@@ -1427,4 +1437,82 @@ fn malformed_or_ambiguous_post_state_projection_is_refused() {
             "{locus}"
         );
     }
+}
+
+/// The Review re-entry item for one observer recording, in recording mode
+/// (no `temporal`), with an empty lifecycle so FSL reaches root admission and
+/// stops before any lifecycle matching can establish an effect.
+fn review_recording_case(root: Value) -> fsl::Case {
+    let instance =
+        json!({"authority": "workflow-host", "kind": "workflow-instance", "identity": [1, 2]});
+    let identity = json!({"authority": "counter-observer", "identity": "review-recording"});
+    let mut case = fsl::Case::example();
+    case.select_document(
+        "review-recording.json",
+        &json!({
+            "format": "filament.protocol-recording/1",
+            "identity": identity,
+            "protocol": "Review",
+            "execution_instance": instance,
+            "observations": [],
+            "local_order": {},
+            "correlations": [],
+            "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
+                "horizon": {"observations": 0, "checkpoint": 0}},
+            "closure": {"state": "open", "premises": []}
+        }),
+    );
+    case.request["request"]["items"] = json!([{
+        "claim": "Review",
+        "kind": "global-conformance",
+        "recording": identity,
+        "execution_instance": instance,
+        "assessed_root": root
+    }]);
+    case
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+fn assessed_root_is_admitted_before_lifecycle_matching() {
+    use filament_integration::effect::observation::assessed_root;
+    use filament_integration::effect::DocumentReference;
+
+    let record = fsl::recommendation(&fsl::Case::example().analyze());
+    let observation = DocumentReference {
+        authority: "example".to_owned(),
+        identity: "recommendation-source-post".to_owned(),
+    };
+    let root = assessed_root(&record["receiver"], &observation).expect("FSL writes the root");
+    let mut other = record["receiver"].clone();
+    other["identity"] = json!("6f74686572");
+    let other_root = assessed_root(&other, &observation).expect("FSL writes another root");
+
+    let admitted = review_recording_case(root.clone()).analyze();
+    let item = &admitted.document["items"][0];
+    assert_eq!(item["request"]["assessed_root"], root, "{item}");
+    assert_ne!(item["record"]["result"], "declined", "{item}");
+    assert_eq!(item["category"], "inconclusive", "{item}");
+    assert_eq!(item["global"]["cause"], "open-history", "{item}");
+    assert!(
+        item["obligations"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "{item}"
+    );
+    assert_eq!(admitted.exit, 22, "{}", admitted.document);
+
+    // A root naming another object of the same type is declined at root
+    // admission, before any obligation is assessed.
+    let refused = review_recording_case(other_root.clone()).analyze();
+    let item = &refused.document["items"][0];
+    assert_eq!(item["request"]["assessed_root"], other_root, "{item}");
+    assert_eq!(item["category"], "refusal", "{item}");
+    assert_eq!(item["record"]["result"], "declined", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["code"], "invalid_runtime_input",
+        "{item}"
+    );
+    assert!(item.get("obligations").is_none(), "{item}");
+    assert_eq!(refused.exit, 20, "{}", refused.document);
 }
