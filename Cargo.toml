@@ -54,7 +54,7 @@ fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = 
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4", default-features = false }
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4", default-features = false }
 filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", rev = "68dfad5d87ec70ac223eb5d72f41e26f8292c2de", features = ["exact"] }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "290ec29d8860e7bf272f3050b69e1d8b1f4ffa2c" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "ab00916e76a34b2293698cfc0a7b727f4f6a52dd" }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
