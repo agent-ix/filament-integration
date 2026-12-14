@@ -334,6 +334,11 @@ impl EffectAdapter {
             limits.max_document_bytes,
             |name, bytes| -> Result<(), EffectFault> {
                 let event: EffectEvent = adapter.decode(&bytes)?;
+                // Serde accepts positional arrays for structs such as Pending.entry.
+                // Admit only the typed bytes commit could have written and charged.
+                if adapter.canonical(&event)? != bytes {
+                    return Err(EffectFault::InvalidHistory);
+                }
                 adapter.check_append(bytes.len())?;
                 adapter.validate(&event)?;
                 adapter.index(&event);

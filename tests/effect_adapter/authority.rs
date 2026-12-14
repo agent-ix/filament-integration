@@ -110,6 +110,42 @@ fn matching_approval_does_not_admit_an_incomplete_recommendation() {
 }
 
 #[test]
+#[trace("FSpec-FR-835-AC-1", "FSpec-FR-182-AC-9")]
+fn reopen_requires_the_committed_object_spelling_of_a_pending_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let mut adapter = fresh(root.path());
+    admitted(
+        adapter
+            .authorize(&recommendation(), &approval(), &grant(), Instant(3))
+            .unwrap(),
+    );
+    let path = root.path().join("000000.json");
+    let original = std::fs::read(&path).unwrap();
+    drop(adapter);
+    assert_eq!(reopen(root.path()).history()[0].bytes, original);
+
+    let mut pending: Value = serde_json::from_slice(&original).unwrap();
+    let entry = &pending["entry"];
+    assert!(entry.is_object());
+    pending["entry"] = json!([
+        entry["operation"],
+        entry["effect"],
+        entry["scope"],
+        entry["rights"],
+        entry["approvers"],
+        entry["observer"]
+    ]);
+    let positional = canonical(&pending);
+    assert!(positional.len() < original.len());
+    std::fs::write(&path, &positional).unwrap();
+    assert!(matches!(
+        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        Err(EffectFault::InvalidHistory)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), positional);
+}
+
+#[test]
 #[trace("FSpec-FR-182-AC-3", "FSpec-FR-182-AC-12", "FSpec-FR-182-AC-13")]
 fn reopen_cannot_reassign_the_observer_of_a_delivered_or_compensating_request() {
     for compensating in [false, true] {
