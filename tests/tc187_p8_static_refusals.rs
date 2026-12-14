@@ -226,7 +226,7 @@ fn native(
             meter.admitted_charges().is_empty(),
             "{operator:?}: ordered charges"
         );
-        assert_eq!(LimitKind::ALL.len(), 10);
+        assert_eq!(LimitKind::ALL.len(), 11);
         for kind in LimitKind::ALL {
             assert_eq!(meter.consumed(kind), 0, "{operator:?}: {kind:?}");
         }

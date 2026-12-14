@@ -12,11 +12,7 @@ use fsl_model_intake::package_input;
 use fsl_package::{emit, wire_id::structural_id, CheckedPackage, EmitRequest};
 use fsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations},
-    model::{
-        accounting::ModelNormalizationLimits,
-        intake::{admit_unit, UnitIntakeCause},
-        refusal::ModelRefusalCause,
-    },
+    model::{accounting::ModelNormalizationLimits, intake::admit_unit, refusal::ModelRefusalCause},
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -504,7 +500,7 @@ fn three_time_owners_compose_and_missing_names_remain_missing() {
 
 #[trace("TC-110", "FSpec-TC-187")]
 #[test]
-fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
+fn duplicate_model_dimension_identity_refuses_conflicting_binding_at_intake() {
     public_row("U35");
     let mut native: Value =
         serde_json::from_slice(&document("acme/rpc", "Time", "s", false, false))
@@ -515,55 +511,30 @@ fn duplicate_model_dimension_identity_characterizes_current_malformed_intake() {
         .expect("dimensions")
         .push(duplicate);
     let bytes = serde_json::to_vec(&native).expect("duplicate input JSON");
-    let text = source(&format!("{M} {LOCAL}"));
-    let parsed = fsl_cst::parse(
-        &fsl_cst::ParserContext::new(),
-        SourceIdentity::new("agent-ix", "tc110-model-names"),
-        "model-names.native",
-        text.as_bytes(),
-        fsl_cst::SyntaxLimits::default(),
-    )
-    .expect("source parse");
-    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
-    let input = package_input([bytes.as_slice()]).expect("package input");
-    let refused = admit_unit(
-        &unit.selections().models,
-        &input,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("duplicate model identity refuses before assembly");
-    assert_eq!(refused.alias, "M");
-    assert_eq!(refused.identity, "acme/rpc");
-    assert_eq!(&text[refused.span.start..refused.span.end], M);
-    let UnitIntakeCause::Refused(refusals) = &refused.cause else {
-        panic!("native model refusal: {refused:?}")
-    };
-    let refusal_rows: Vec<_> = refusals.iter().collect();
-    let [first] = refusal_rows.as_slice() else {
-        panic!("one duplicate identity refusal: {refusals:?}")
-    };
+    // FSpec TC-187 U35 (FR-142-AC-20): the duplicate identity refuses
+    // `invalid_model_binding`/`conflicting-binding` at intake, at the later
+    // `Dimension.identity`, before any unit is assembled.
+    let refused = package_input([bytes.as_slice()])
+        .expect_err("duplicate model identity refuses at package intake");
     assert_eq!(
-        first.cause,
-        ModelRefusalCause::IntakeMalformedDeclaration {
-            node: "ix://acme/rpc/dimension/Time".to_owned(),
-            artifact: None,
-            span: None,
-            member: "$.dimensions[1].identity"
-                .parse()
-                .expect("native member path")
-        }
-    );
-    assert_eq!(
-        first.code,
+        refused.code,
         fsl_foundation::diagnostic::Code::InvalidModelBinding
     );
-    assert_eq!(first.detail, "agent-ix-semantic-ir refused this document at $.dimensions[1].identity (/ir/dimensions/1/identity) on ix://acme/rpc/dimension/Time (agent-ix.semantic-ir.DUPLICATE_IDENTITY): the identity ix://acme/rpc/dimension/Time is already declared");
+    let ModelRefusalCause::ConflictingBinding { key, member } = &refused.cause else {
+        panic!("native model refusal: {refused:?}")
+    };
+    assert_eq!(key.package, "acme/rpc");
+    assert_eq!(key.node, "ix://acme/rpc/dimension/Time");
+    assert!(member.is_some(), "the refusal names the repeated member");
     assert_eq!(
+        refused.cause.catalog_code().to_string(),
+        "invalid_model_binding/conflicting-binding"
+    );
+    assert!(
         refused
-            .cause
-            .catalog_code()
-            .expect("catalog cause")
-            .to_string(),
-        "invalid_model_binding/malformed-declaration"
+            .detail
+            .contains("agent-ix.semantic-ir.DUPLICATE_IDENTITY at /ir/dimensions/1/identity"),
+        "{}",
+        refused.detail
     );
 }

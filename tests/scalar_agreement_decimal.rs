@@ -178,7 +178,11 @@ fn qsl_convert(
     )
     .expect("S3 assembles decimal conversion")
     .check(
-        filament_semantic_value::checking::CheckMode::Linked,
+        // These vectors compare runtime decimal conversion, including results
+        // outside the target range. Kernel mode leaves range obligations to
+        // evaluation; Linked mode rejects the unproved range before the
+        // runtime path is exercised.
+        filament_semantic_value::checking::CheckMode::Kernel,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
@@ -1447,12 +1451,14 @@ fn d24() {
     }
 }
 
-fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
+const D25_WIDE_R: &str = "Decimal[0,1000;1,1;exact]";
+
+fn d25_source(body: &str, result: &str, r_type: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          type P = Decimal[0,1000;2,2;exact];\n\
-         type R = Decimal[0,1000;1,1;exact];\n\
+         type R = {r_type};\n\
          function f using v(p: P, r: R): {result} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
@@ -1486,8 +1492,16 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>>
 }
 
 fn d25() {
-    d25_source("p + convert<P>(r)", "P").expect("S4 admits explicit conversion");
-    let refusals = d25_source("p + r", "P").expect_err("S4 refuses mixed Decimal profiles");
+    let refusals = d25_source("p + convert<P>(r)", "P", D25_WIDE_R)
+        .expect_err("S4 refuses an unproved conversion range");
+    let [refusal] = refusals.as_slice() else {
+        panic!("S4 must report one unproved-range refusal: {refusals:?}");
+    };
+    assert!(matches!(refusal.cause.as_ref(), CheckCause::Unproved(_)));
+    d25_source("p + convert<P>(r)", "P", "Decimal[0,100;1,1;exact]")
+        .expect("S4 admits the conversion proved from the declared domain");
+    let refusals =
+        d25_source("p + r", "P", D25_WIDE_R).expect_err("S4 refuses mixed Decimal profiles");
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-profile refusal: {refusals:?}");
     };
@@ -1499,7 +1513,7 @@ fn d25() {
         ("let v = decimal(15,1) + decimal(225,2) in v", "P"),
         ("decimal(15,1) = decimal(150,2)", "Boolean"),
     ] {
-        let refusals = d25_source(body, result_type)
+        let refusals = d25_source(body, result_type, D25_WIDE_R)
             .expect_err("S4 refuses literals with no unique Decimal type");
         let [refusal] = refusals.as_slice() else {
             panic!("D25 {body} must have one ambiguous-literal refusal: {refusals:?}");
@@ -1509,8 +1523,8 @@ fn d25() {
             CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)
         ));
     }
-    d25_source("p + decimal(15,1)", "P").expect("S4 types literal from P operand");
-    d25_source("decimal(15,1) + decimal(225,2)", "P")
+    d25_source("p + decimal(15,1)", "P", D25_WIDE_R).expect("S4 types literal from P operand");
+    d25_source("decimal(15,1) + decimal(225,2)", "P", D25_WIDE_R)
         .expect("S4 types literals from declared result");
 }
 
