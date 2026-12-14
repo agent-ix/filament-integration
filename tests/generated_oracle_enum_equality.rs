@@ -192,24 +192,22 @@ let red = &members["Red"];
         let ClaimDisposition::Generated(generated) = &claim.result else {
             panic!("{name} generates: {:?}", claim.result);
         };
-        let function = package
-            .checker_record()
-            .function_by_identity(
-                package
-                    .checker_record()
-                    .function_identity(name)
-                    .expect("identity"),
-            )
+        let checker = package.checker_record();
+        let identity = checker.function_identity(name).expect("identity");
+        let function = checker
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("original comparison body");
         for work in WORK {
             let mut meter = Meter::new(family_scalar_limits::limits(work));
             meter.enable_charge_capture(64, 256);
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
-                function.body,
-                function.slots,
+                function.body(),
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut meter,
             )
             .expect("checked-body evaluation");
