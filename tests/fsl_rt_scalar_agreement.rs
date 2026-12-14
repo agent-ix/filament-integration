@@ -97,7 +97,7 @@ fn tc192_dispatches_every_lock_selected_row() {
                 pending_fsl_case(vector, "QSL-1389", "bounded result rejected at FSL S4")
             }
             "DIV-07" => {
-                div07_backend::inferred_modulus_domains_retain_renderer_refusal_without_execution();
+                div07_backend::inferred_modulus_domains_settle_supported_with_one_harness_without_execution();
                 pending_fsl_case(
                     vector,
                     "QSL-1389",
