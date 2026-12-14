@@ -387,6 +387,71 @@ fn torn_temporary_event_file_is_removed_on_reopen_and_never_counts_as_history() 
 
 #[test]
 #[trace("FSpec-FR-182-AC-4")]
+fn reopen_recovers_a_published_pending_link_once_and_refuses_an_unrelated_copy() {
+    let root = tempfile::tempdir().expect("owned output");
+    let pending = {
+        let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");
+        store
+            .authorize_pending(&initial())
+            .expect("storage")
+            .expect("authorized");
+        store.snapshot().expect("committed pending")
+    };
+    let event = root.path().join("000000.json");
+    let temp = root.path().join(".000000.json.tmp");
+    std::fs::hard_link(&event, &temp).expect("interruption just after publication");
+    for _ in 0..2 {
+        let store =
+            I11HistoryStore::open_existing(root.path(), limits()).expect("reopen linked pending");
+        assert_eq!(store.snapshot().expect("exactly one pending"), pending);
+        assert!(!temp.exists());
+    }
+    std::fs::copy(&event, &temp).expect("identical bytes under an unrelated file identity");
+    assert!(matches!(
+        I11HistoryStore::open_existing(root.path(), limits()),
+        Err(I11Fault::InvalidHistory)
+    ));
+    assert_eq!(std::fs::read(&temp).unwrap(), pending.documents[0].bytes);
+    assert_eq!(std::fs::read(&event).unwrap(), pending.documents[0].bytes);
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-4")]
+fn reopen_checks_the_first_pending_before_reading_an_oversized_later_document() {
+    let root = tempfile::tempdir().expect("owned output");
+    I11HistoryStore::create_in(root.path(), limits())
+        .expect("fresh store")
+        .authorize_pending(&initial())
+        .expect("storage")
+        .expect("authorized");
+    let first = root.path().join("000000.json");
+    let size = std::fs::metadata(&first).unwrap().len();
+    let bounded = I11Limits {
+        max_history_bytes: size - 1,
+        ..limits()
+    };
+    std::fs::write(
+        root.path().join("000001.json"),
+        vec![0; bounded.max_document_bytes as usize + 1],
+    )
+    .unwrap();
+    assert!(matches!(
+        I11HistoryStore::open_existing(root.path(), bounded),
+        Err(I11Fault::Limit(I11Limit::HistoryBytes))
+    ));
+    assert!(matches!(
+        I11HistoryStore::open_existing(root.path(), limits()),
+        Err(I11Fault::Limit(I11Limit::DocumentBytes))
+    ));
+    std::fs::write(first, b"{}").unwrap();
+    assert!(matches!(
+        I11HistoryStore::open_existing(root.path(), limits()),
+        Err(I11Fault::Decode(_))
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-4")]
 fn stray_temporary_file_does_not_block_the_next_atomic_commit() {
     let root = tempfile::tempdir().expect("owned output");
     let mut store = I11HistoryStore::create_in(root.path(), limits()).expect("fresh store");

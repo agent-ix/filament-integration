@@ -101,23 +101,24 @@ impl I11HistoryStore {
     #[implements("FSpec-FR-182-AC-4")]
     pub fn open_existing(root: &Path, limits: I11Limits) -> Result<Self, I11Fault> {
         let effective = limits.effective();
-        let stored = log::read_log(
-            root,
-            effective.max_history_events,
-            effective.max_document_bytes,
-        )?;
         let mut store = Self {
             root: root.to_owned(),
             configured: limits,
             effective,
             documents: Vec::new(),
         };
-        for (name, bytes) in stored {
-            let event: HistoryEvent = decode(&bytes, store.effective)?;
-            store.check_append(&event, bytes.len())?;
-            store.validate_event(&event)?;
-            store.documents.push(StoredDocument { name, bytes, event });
-        }
+        log::read_log(
+            root,
+            effective.max_history_events,
+            effective.max_document_bytes,
+            |name, bytes| -> Result<(), I11Fault> {
+                let event: HistoryEvent = decode(&bytes, store.effective)?;
+                store.check_append(&event, bytes.len())?;
+                store.validate_event(&event)?;
+                store.documents.push(StoredDocument { name, bytes, event });
+                Ok(())
+            },
+        )?;
         Ok(store)
     }
 

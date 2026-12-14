@@ -5,8 +5,8 @@
 //! One exclusively owned directory holds one canonical event per file, named by
 //! its zero-based position. A commit writes and syncs a temporary file, links
 //! it under its final name and syncs the directory, so a failed commit never
-//! leaves a partial event. Reopen reads the same bytes back, removes only the
-//! unfinished temporary file of the next event and refuses anything else. This
+//! leaves a partial event. Reopen removes an unpublished next event or the
+//! temporary hard link of a published event, refusing unrelated files. This
 //! supports the dropped-instance interruption boundary; it makes no power-loss
 //! recovery claim beyond the directory sync.
 
@@ -58,21 +58,38 @@ pub(crate) fn require_dir(root: &Path) -> Result<(), LogFault> {
     }
 }
 
-/// Read every committed event's exact bytes in commit order.
-///
-/// At most `max_events` events are admitted. The only other entry tolerated is
-/// the unfinished temporary file of the next event, which is removed.
-pub(crate) fn read_log(
+/// Admit each committed event through its owner before reading the next one.
+pub(crate) fn read_log<E: From<LogFault>>(
     root: &Path,
     max_events: u64,
     max_document_bytes: u64,
-) -> Result<Vec<(String, Vec<u8>)>, LogFault> {
+    mut admit: impl FnMut(String, Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
+    let entries = log_entries(root, max_events)?;
+    for (index, entry) in entries.into_iter().enumerate() {
+        let name = event_name(index);
+        if entry.file_name() != OsStr::new(&name) {
+            return Err(LogFault::InvalidHistory.into());
+        }
+        let bytes = read_bounded(&entry.path(), max_document_bytes)?;
+        admit(name, bytes)?;
+    }
+    Ok(())
+}
+
+/// Bound the directory before opening any event. A publication interrupted
+/// after the hard link leaves two names for the same regular file.
+fn log_entries(root: &Path, max_events: u64) -> Result<Vec<fs::DirEntry>, LogFault> {
     require_dir(root)?;
     let mut entries = Vec::new();
     let mut stray = Vec::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         if is_stray_temp(&entry.file_name()) {
+            // At most one link per event and one unpublished next event.
+            if u64::try_from(stray.len()).map_err(|_| LogFault::InvalidHistory)? > max_events {
+                return Err(LogFault::InvalidHistory);
+            }
             stray.try_reserve(1).map_err(|_| LogFault::Allocation)?;
             stray.push(entry);
             continue;
@@ -85,28 +102,42 @@ pub(crate) fn read_log(
         entries.try_reserve(1).map_err(|_| LogFault::Allocation)?;
         entries.push(entry);
     }
-    let expected_temp = temp_name(&event_name(entries.len()));
-    for entry in stray {
-        if entry.file_name() != OsStr::new(&expected_temp) || !entry.file_type()?.is_file() {
-            return Err(LogFault::InvalidHistory);
-        }
-        fs::remove_file(entry.path())?;
-        File::open(root)?.sync_all()?;
-    }
     entries.sort_by_key(|entry| entry.file_name());
-    let mut events = Vec::new();
-    events
-        .try_reserve(entries.len())
-        .map_err(|_| LogFault::Allocation)?;
-    for (index, entry) in entries.into_iter().enumerate() {
+    if stray.is_empty() {
+        return Ok(entries);
+    }
+    for entry in &stray {
+        let temp = entry.file_name();
+        let index = temp
+            .to_str()
+            .and_then(|s| s.strip_prefix('.'))
+            .and_then(|s| s.strip_suffix(".json.tmp"))
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or(LogFault::InvalidHistory)?;
         let name = event_name(index);
-        if !entry.file_type()?.is_file() || entry.file_name() != OsStr::new(&name) {
+        if temp != OsStr::new(&temp_name(&name)) || !entry.file_type()?.is_file() {
             return Err(LogFault::InvalidHistory);
         }
-        let bytes = read_bounded(&entry.path(), max_document_bytes)?;
-        events.push((name, bytes));
+        if index == entries.len()
+            && !entries
+                .iter()
+                .any(|file| file.file_name() == OsStr::new(&name))
+        {
+            continue;
+        }
+        let published = entries.get(index).ok_or(LogFault::InvalidHistory)?;
+        if published.file_name() != OsStr::new(&name)
+            || !published.file_type()?.is_file()
+            || !same_file::is_same_file(entry.path(), published.path())?
+        {
+            return Err(LogFault::InvalidHistory);
+        }
     }
-    Ok(events)
+    for entry in stray {
+        fs::remove_file(entry.path())?;
+    }
+    File::open(root)?.sync_all()?;
+    Ok(entries)
 }
 
 /// Commit the event at `index` atomically.
@@ -131,8 +162,10 @@ pub(crate) fn commit_event(
         return Err(LogFault::Io(error));
     }
     retain(name);
-    let _ = fs::remove_file(&temp_path);
-    File::open(root)?.sync_all()?;
+    let cleanup = fs::remove_file(&temp_path);
+    let sync = File::open(root).and_then(|dir| dir.sync_all());
+    cleanup?;
+    sync?;
     Ok(())
 }
 
