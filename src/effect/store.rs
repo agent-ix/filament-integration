@@ -15,6 +15,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
 
+use ix_trace_rs::implements;
+
 use crate::i11::I11Limit;
 
 /// Operational failure of the shared directory mechanics.
@@ -59,6 +61,7 @@ pub(crate) fn require_dir(root: &Path) -> Result<(), LogFault> {
 }
 
 /// Admit each committed event through its owner before reading the next one.
+#[implements("FSpec-FR-182-AC-4")]
 pub(crate) fn read_log<E: From<LogFault>>(
     root: &Path,
     max_events: u64,
@@ -79,6 +82,7 @@ pub(crate) fn read_log<E: From<LogFault>>(
 
 /// Bound the directory before opening any event. A publication interrupted
 /// after the hard link leaves two names for the same regular file.
+#[implements("FSpec-FR-182-AC-4")]
 fn log_entries(root: &Path, max_events: u64) -> Result<Vec<fs::DirEntry>, LogFault> {
     require_dir(root)?;
     let mut entries = Vec::new();
@@ -146,6 +150,7 @@ fn log_entries(root: &Path, max_events: u64) -> Result<Vec<fs::DirEntry>, LogFau
 /// cleanup and directory sync, so the caller keeps the event even when those
 /// report a fault. `hard_link` fails with `AlreadyExists` for an existing
 /// event, unlike `rename`, which would silently replace it.
+#[implements("FSpec-FR-182-AC-4")]
 pub(crate) fn commit_event(
     root: &Path,
     index: usize,
