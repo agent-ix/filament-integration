@@ -253,7 +253,7 @@ fn prepare_fixture(
     let root = fixture.into_root();
     let plan = root.plan();
     let reference = Reference {
-        formula: plan.program().formula().evaluator_view(),
+        formula: plan.program().formula().clone(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()
