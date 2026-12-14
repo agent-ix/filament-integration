@@ -92,6 +92,16 @@ a distinct current snapshot with an initialization anchor and the observed
 model and populations. The original post snapshot stays unchanged. A replay
 after reopen adds no event. Unsupported field shapes fail closed.
 
+The original FSL Review example deliberately deadlocks. Its false `Blocked`
+check immediately follows `Apply`, so the recording has a refuted control
+obligation and cannot advance the adapter. The positive integration fixture
+inserts a Seller event named `Noted` before that check. Its Boolean record
+must be false and `Blocked` tests the record. The check stays pending until
+the event and still deadlocks when it occurs. Both native analyses use this
+variant and the recording stops after `Apply`. The roles, recommendation
+and invocation are unchanged. A separate test uses the unmodified example
+to verify that the refutation prevents advancement.
+
 Each compensation goes through `authorize_compensation` with its own
 approval. `recovered` requires FSL's recovered summary for the exact instance
 and a bound compensation attempt for every dispatched compensation in that

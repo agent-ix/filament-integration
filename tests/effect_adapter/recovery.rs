@@ -134,7 +134,13 @@ fn issue(
 /// both registrations activated, with no compensation dispatch.
 fn exercise(reports: Option<[u8; 2]>, expected: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let mut adapter = fresh(dir.path());
+    // The complete two-effect checkpoint includes four applications and
+    // their native state keys in addition to both recovery reports.
+    let budget = I11Limits {
+        max_document_bytes: 262_144,
+        ..limits()
+    };
+    let mut adapter = EffectAdapter::create_in(dir.path(), manifest(), budget).unwrap();
     let mut case = workflow();
     let instance = json!(approval().occurrence.instance);
     let mut requests = Vec::new();
@@ -237,7 +243,7 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
     let origin = OriginRecording { item, recording };
     let original = adapter.outcome(&requests[0]).unwrap();
     drop(adapter);
-    let mut adapter = reopen(dir.path());
+    let mut adapter = EffectAdapter::open_existing(dir.path(), manifest(), budget).unwrap();
     let calls = adapter.transport_calls();
     for key in &requests {
         assert_eq!(
@@ -279,12 +285,11 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
             .unwrap()
             .remove(0);
         std::fs::write(&file, incomplete.to_string()).unwrap();
-        let result = case.analyze();
-        let item = result.document["items"][0].clone();
+        let item = case.assessed_item();
         assert_eq!(
             item["record"]["cause"]["kind"], "incomplete-input",
             "{}",
-            result.document
+            item
         );
         assert!(item.get("instance_recovery").is_none());
         assert!(!adapter

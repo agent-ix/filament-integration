@@ -27,12 +27,13 @@ fn observer(identity: &str) -> Value {
 }
 
 fn review(root: &std::path::Path) -> (EffectAdapter, String, ObservationEvidence) {
-    review_case(root, Choice::Example)
+    review_case(root, Choice::Checkpoint)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
     Example,
+    Checkpoint,
     OtherReceiver,
     OtherArgument,
 }
@@ -40,8 +41,20 @@ enum Choice {
 fn selected_case(choice: Choice) -> fsl::Case {
     let case = fsl::Case::example();
     let dir = case.directory.path();
+    if choice != Choice::Example {
+        // FSL evaluates a constant false check at the latest prior observation.
+        // Read the Seller's next event instead. Its record must be false, so
+        // Blocked still deadlocks but stays pending at the Apply checkpoint.
+        let path = dir.join("workflow.native");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let amended = source.replace(
+            "check Blocked using v { false };",
+            "event Noted by Seller as (noted: Boolean) { noted = false };\n    check Blocked using v { noted };",
+        );
+        std::fs::write(path, amended).unwrap();
+    }
     match choice {
-        Choice::Example => {}
+        Choice::Example | Choice::Checkpoint => {}
         Choice::OtherReceiver => {
             let mut start = example("start");
             let mut other = start["populations"][0]["objects"][0].clone();
@@ -98,14 +111,20 @@ fn review_case(
     }
     let result = model.analyze();
     assert_eq!(result.document, analyzed.document);
-    let prefix = if choice == Choice::Example {
-        result.document["items"][0]["counterexample"]["prefix"].clone()
+    let prefix = if matches!(choice, Choice::Example | Choice::Checkpoint) {
+        let steps = result.document["items"][0]["counterexample"]["prefix"]
+            .as_array()
+            .unwrap();
+        if choice == Choice::Checkpoint {
+            assert_eq!(steps[2]["transition"]["step"], "event");
+        }
+        json!(&steps[..2])
     } else {
         native::with_review(&model, |walk| {
             walk.take("recommend", |step| match choice {
                 Choice::OtherReceiver => step["recommendation"]["receiver"] != record["receiver"],
                 Choice::OtherArgument => step["recommendation"] == record,
-                Choice::Example => unreachable!(),
+                Choice::Example | Choice::Checkpoint => unreachable!(),
             });
             walk.take("attempt", |step| {
                 step["receiver"] == record["receiver"]
@@ -176,7 +195,22 @@ fn review_case(
         "{}",
         item
     );
-    assert_ne!(item["global"]["label"], "refuted");
+    if choice == Choice::Example {
+        assert_eq!(item["global"]["label"], "refuted");
+        assert!(item["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["verdict"] == "violated"
+                && row["cause"] == "unexpected"
+                && row["obligation"]["node"] == "Review::Main::Blocked"));
+    } else {
+        assert_ne!(
+            item["global"]["label"], "refuted",
+            "{}",
+            item["obligations"]
+        );
+    }
     (
         adapter,
         key,
@@ -265,7 +299,7 @@ fn attributed_origin_recording_advances_review_once() {
         serde_json::to_value(observed.receipt.effect_observation).unwrap(),
         observer("post")
     );
-    let mut next = fsl::Case::example();
+    let mut next = selected_case(Choice::Checkpoint);
     // FR-106 initial admission needs a current snapshot and an initialization
     // anchor. The observer's original post document keeps its role and identity.
     let post = adapter.observed_snapshot(&key).unwrap();
@@ -329,7 +363,7 @@ fn replayed_observation_does_not_advance_twice() {
 }
 
 fn reenter(evidence: &ObservationEvidence) -> fsl::Case {
-    let mut case = fsl::Case::example();
+    let mut case = selected_case(Choice::Checkpoint);
     case.select_document("review-recording.json", &evidence.origin.recording);
     case.select_document("invocation.json", &evidence.invocation);
     case.select_document("observed-pre.json", &evidence.pre);
@@ -516,13 +550,6 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
             ObservationOutcome::Unobserved
         );
     }
-    let mut refuted = evidence.clone();
-    refuted.origin.item["record"]["result"] = json!("refuted");
-    refuted.origin.item["global"]["label"] = json!("refuted");
-    assert_eq!(
-        adapter.observe(&key, &refuted).unwrap(),
-        ObservationOutcome::Unobserved
-    );
     let mut missing = evidence;
     missing
         .origin
@@ -536,4 +563,18 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
     );
     assert_eq!(history_bytes(&adapter), original);
     assert_eq!(adapter.observed_snapshot(&key), None);
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-12")]
+fn original_review_with_refuted_blocked_control_does_not_advance() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut adapter, key, evidence) = review_case(dir.path(), Choice::Example);
+    let original = history_bytes(&adapter);
+    assert_eq!(
+        adapter.observe(&key, &evidence).unwrap(),
+        ObservationOutcome::Unobserved
+    );
+    assert_eq!(history_bytes(&adapter), original);
+    assert!(adapter.observed_snapshot(&key).is_none());
 }
