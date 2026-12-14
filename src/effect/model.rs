@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use ix_trace_rs::implements;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -80,6 +81,7 @@ pub struct Occurrence {
 }
 
 impl Occurrence {
+    #[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
     pub(super) fn well_formed(&self) -> bool {
         self.instance.kind == "workflow-instance"
             && !self.instance.authority.is_empty()

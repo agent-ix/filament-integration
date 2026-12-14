@@ -100,6 +100,7 @@ impl EffectAdapterManifest {
     }
 
     /// The entry admitting `operation`.
+    #[implements("FSpec-FR-835-AC-2")]
     pub fn entry(&self, operation: &str) -> Option<&ManifestOperation> {
         self.0
             .operations
@@ -109,6 +110,7 @@ impl EffectAdapterManifest {
 }
 
 impl ManifestDocument {
+    #[implements("FSpec-FR-835-AC-1")]
     fn validate(&self) -> Result<(), ManifestInvalid> {
         if self.contract_version != MANIFEST_VERSION {
             return Err(ManifestInvalid::Version);

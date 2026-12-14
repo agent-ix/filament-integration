@@ -320,6 +320,7 @@ impl EffectAdapter {
     /// [`EffectFault::InvalidHistory`] for any event this adapter could not
     /// have committed, and the storage and limit faults.
     #[implements("FSpec-FR-182-AC-9", "FSpec-FR-182-AC-11")]
+    #[implements("FSpec-FR-182-AC-4")]
     pub fn open_existing(
         root: &Path,
         manifest: EffectAdapterManifest,
@@ -674,6 +675,7 @@ impl EffectAdapter {
 
     /// The FR-182 checks in order. `Err` is an operational fault; the inner
     /// `Err` is the refusal.
+    #[implements("FSpec-FR-182-AC-8", "FSpec-FR-182-AC-9", "FSpec-FR-835-AC-2")]
     fn check(
         &self,
         recommendation: &Value,
@@ -730,6 +732,7 @@ impl EffectAdapter {
     }
 
     /// The intake predicates shared by live intake and reopen.
+    #[implements("FSpec-FR-182-AC-11", "FSpec-FR-182-AC-14")]
     fn intake(&self, state: &KeyState, ack: &TransportAck, at: Instant) -> Result<(), AckRefusal> {
         if ack.ack_kind().is_none() {
             return Err(AckRefusal::UnknownKind);
@@ -755,6 +758,7 @@ impl EffectAdapter {
     /// Whether this adapter could have committed `event` after the current
     /// history.
     #[implements("FSpec-FR-182-AC-12")]
+    #[implements("FSpec-FR-182-AC-3", "FSpec-FR-182-AC-13")]
     fn validate(&self, event: &EffectEvent) -> Result<(), EffectFault> {
         let state = self.keys.get(event.key());
         let valid = match (event, state) {
@@ -935,6 +939,7 @@ struct Recommendation<'a> {
 }
 
 impl<'a> Recommendation<'a> {
+    #[implements("FSpec-FR-182-AC-3")]
     fn read(record: &'a Value, max_bytes: u64) -> Option<Self> {
         let instance = record.get("instance")?.as_str()?;
         let actor = record.get("actor");
