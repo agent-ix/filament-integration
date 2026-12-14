@@ -518,7 +518,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 assert_eq!(quantity.magnitude(), &rational(1, 1));
                 assert_eq!(
                     quantity.unit(),
-                    &original_unit,
+                    original_unit,
                     "genuine original static compound identity"
                 );
                 assert_eq!(quantity.unit(), &identified.id());
