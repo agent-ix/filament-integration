@@ -1509,17 +1509,18 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-width refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert_check_cause(
+        refusal.cause.as_ref(),
         CheckCause::OperandTypeMismatch {
             operator: fsl_forms::BinaryOperator::Equal,
             left_type: Box::new(filament_exact::ValueType::Float(
-                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven)
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven),
             )),
             right_type: Box::new(filament_exact::ValueType::Float(
-                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven)
+                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven),
             )),
-        }
+        },
+        "mixed-width comparison",
     );
     let mut meter = Meter::new(LIMITS);
     let runtime = compare_ieee(
@@ -1531,6 +1532,45 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     .expect_err("runtime also refuses mixed IEEE widths before evaluation");
     assert_eq!(runtime.cause, IllTypedCause::DistinctIeeeWidths);
     assert!(meter.admitted_charges().is_empty(), "no runtime charge");
+}
+
+fn assert_value_type(actual: &filament_exact::ValueType, expected: &filament_exact::ValueType) {
+    match (actual, expected) {
+        (filament_exact::ValueType::Float(actual), filament_exact::ValueType::Float(expected)) => {
+            assert_eq!(actual.width(), expected.width());
+            assert_eq!(actual.rounding(), expected.rounding());
+        }
+        (filament_exact::ValueType::Int(actual), filament_exact::ValueType::Int(expected)) => {
+            assert_eq!(actual.lower().to_u64(), expected.lower().to_u64());
+            assert_eq!(actual.upper().to_u64(), expected.upper().to_u64());
+        }
+        _ => panic!("refusal operand type variant differs from the expected type"),
+    }
+}
+
+fn assert_check_cause(actual: &CheckCause, expected: CheckCause, context: &str) {
+    match (actual, expected) {
+        (
+            CheckCause::OperandTypeMismatch {
+                operator: actual_operator,
+                left_type: actual_left,
+                right_type: actual_right,
+            },
+            CheckCause::OperandTypeMismatch {
+                operator: expected_operator,
+                left_type: expected_left,
+                right_type: expected_right,
+            },
+        ) => {
+            assert_eq!(*actual_operator, expected_operator);
+            assert_value_type(actual_left, &expected_left);
+            assert_value_type(actual_right, &expected_right);
+        }
+        (CheckCause::IllTyped(actual_cause), CheckCause::IllTyped(expected_cause)) => {
+            assert_eq!(*actual_cause, expected_cause)
+        }
+        _ => panic!("{context}: refusal cause variant differs from the expected cause"),
+    }
 }
 
 fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
@@ -1574,9 +1614,10 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one F20 refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause, expected,
-        "F20 typed admission refusal for {function}"
+    assert_check_cause(
+        refusal.cause.as_ref(),
+        expected,
+        &format!("F20 typed admission refusal for {function}"),
     );
 }
 
