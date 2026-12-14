@@ -29,15 +29,18 @@ pub struct ManifestOperation {
 }
 
 /// An admitted FR-835 manifest.
+/// Only [Self::admit] constructs this wrapper. Callers may inspect entries
+/// but cannot replace a validated operation or deserialize around admission.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct EffectAdapterManifest(ManifestDocument);
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct EffectAdapterManifest {
-    /// Exactly [`MANIFEST_VERSION`].
-    pub contract_version: String,
-    /// Adapter identity.
-    pub adapter: String,
-    /// Admitted operations.
-    pub operations: Vec<ManifestOperation>,
+struct ManifestDocument {
+    contract_version: String,
+    adapter: String,
+    operations: Vec<ManifestOperation>,
 }
 
 /// Why a manifest document was refused `ManifestInvalid`.
@@ -76,11 +79,36 @@ impl EffectAdapterManifest {
         if encoded != bytes {
             return Err(ManifestInvalid::NotCanonical);
         }
-        let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestInvalid::Members)?;
+        let manifest: ManifestDocument =
+            serde_json::from_slice(bytes).map_err(|_| ManifestInvalid::Members)?;
+        // Serde also accepts positional arrays for structs. The manifest and
+        // each entry must have the named members of their object encoding.
+        let typed = serde_json::to_value(&manifest).map_err(|_| ManifestInvalid::Members)?;
+        if filament_canonical::to_vec(&typed, filament_canonical::Limits::new(max_bytes))
+            .map_err(|_| ManifestInvalid::Members)?
+            != bytes
+        {
+            return Err(ManifestInvalid::Members);
+        }
         manifest.validate()?;
-        Ok(manifest)
+        Ok(Self(manifest))
     }
 
+    /// Adapter identity.
+    pub fn adapter(&self) -> &str {
+        &self.0.adapter
+    }
+
+    /// The entry admitting `operation`.
+    pub fn entry(&self, operation: &str) -> Option<&ManifestOperation> {
+        self.0
+            .operations
+            .iter()
+            .find(|entry| entry.operation == operation)
+    }
+}
+
+impl ManifestDocument {
     fn validate(&self) -> Result<(), ManifestInvalid> {
         if self.contract_version != MANIFEST_VERSION {
             return Err(ManifestInvalid::Version);
@@ -115,13 +143,6 @@ impl EffectAdapterManifest {
             }
         }
         Ok(())
-    }
-
-    /// The entry admitting `operation`.
-    pub fn entry(&self, operation: &str) -> Option<&ManifestOperation> {
-        self.operations
-            .iter()
-            .find(|entry| entry.operation == operation)
     }
 }
 

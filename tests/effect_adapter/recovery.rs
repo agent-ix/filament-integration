@@ -292,19 +292,36 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
             item
         );
         assert!(item.get("instance_recovery").is_none());
-        assert!(!adapter
-            .recovered(
-                &requests[0],
-                &OriginRecording {
-                    item,
-                    recording: incomplete
-                }
-            )
-            .unwrap());
+        let absent = OriginRecording {
+            item,
+            recording: incomplete,
+        };
+        assert!(!adapter.recovered(&requests[0], &absent).unwrap());
+        external_recovery(&decisions[0], &origin, &absent, budget);
 
         // An actually issued third request is absent from this genuine,
         // otherwise recovered recording. Never infer its coverage by count.
-        issue(&mut adapter, &decisions[2], "additional-compensation", true);
+        let approved = approval_for(decisions[2].clone(), "additional-compensation");
+        let grant = grant_for(decisions[2]["receiver"].clone());
+        let (third, _) = admitted(
+            adapter
+                .authorize_compensation(&decisions[2], &approved, &grant, Instant(5))
+                .unwrap(),
+        );
+        assert!(adapter.recovered(&requests[0], &origin).unwrap());
+        assert_eq!(adapter.transport_calls(), calls);
+        assert_eq!(
+            adapter
+                .dispatch(&third, &mut LocalTransport::new(5).gated(), Instant(5))
+                .unwrap(),
+            DeliveryOutcome::UncertainDelivery
+        );
+        drop(adapter);
+        adapter = EffectAdapter::open_existing(dir.path(), manifest(), budget).unwrap();
+        assert_eq!(
+            adapter.outcome(&third).unwrap(),
+            DeliveryOutcome::UncertainDelivery
+        );
         assert!(!adapter.recovered(&requests[0], &origin).unwrap());
         assert_eq!(adapter.transport_calls(), calls + 1);
     }
@@ -312,9 +329,60 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
 }
 
 #[test]
-#[trace("FSpec-FR-182-AC-13")]
+#[trace("FSpec-FR-182-AC-13", "FSpec-FR-182-AC-10", "FSpec-FR-182-AC-12")]
 fn recovered_instance_requires_every_issued_compensation() {
     exercise(Some([0, 0]), "recovered");
+}
+
+// Reuse the genuine FSL assessment with a store whose only local call was
+// the forward request. Another actor handled all compensating dispatches.
+fn external_recovery(
+    decision: &Value,
+    origin: &OriginRecording,
+    absent: &OriginRecording,
+    budget: I11Limits,
+) {
+    for refusal in [
+        None,
+        Some(ObservationRefusal::ObservationAuthorityMismatch),
+        Some(ObservationRefusal::InstanceMismatch),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = manifest_value();
+        let mut approved = approval_for(decision.clone(), "First");
+        if refusal == Some(ObservationRefusal::ObservationAuthorityMismatch) {
+            config["operations"][0]["observer"] = json!("another-observer");
+        }
+        if refusal == Some(ObservationRefusal::InstanceMismatch) {
+            approved.occurrence.instance.identity = vec![3];
+        }
+        let manifest =
+            EffectAdapterManifest::admit(&canonical(&config), budget.max_document_bytes).unwrap();
+        let mut adapter = EffectAdapter::create_in(dir.path(), manifest, budget).unwrap();
+        let grant = grant_for(decision["receiver"].clone());
+        let (key, _) = admitted(
+            adapter
+                .authorize(decision, &approved, &grant, Instant(5))
+                .unwrap(),
+        );
+        delivered(
+            adapter
+                .dispatch(&key, &mut LocalTransport::new(5), Instant(5))
+                .unwrap(),
+        );
+        let before = history_bytes(&adapter);
+        match refusal {
+            None => {
+                assert!(adapter.recovered(&key, origin).unwrap());
+                assert!(!adapter.recovered(&key, absent).unwrap());
+            }
+            Some(reason) => assert!(
+                matches!(adapter.recovered(&key,origin),Err(EffectFault::RecoveryRefused(actual)) if actual == reason)
+            ),
+        }
+        assert_eq!(history_bytes(&adapter), before);
+        assert_eq!(adapter.transport_calls(), 1);
+    }
 }
 
 #[test]

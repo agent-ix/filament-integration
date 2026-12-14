@@ -79,6 +79,16 @@ pub struct Occurrence {
     pub instance: WorkflowInstance,
 }
 
+impl Occurrence {
+    pub(super) fn well_formed(&self) -> bool {
+        self.instance.kind == "workflow-instance"
+            && !self.instance.authority.is_empty()
+            && !self.instance.identity.is_empty()
+            && !self.result.authority.is_empty()
+            && !self.result.identity.is_empty()
+    }
+}
+
 /// A trusted human or policy approval of one exact recommendation (FR-182).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

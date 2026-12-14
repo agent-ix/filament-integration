@@ -55,15 +55,10 @@ fn manifest() -> EffectAdapterManifest {
 
 /// A record shaped as FSL's FR-822 recommendation record for the example.
 fn recommendation() -> Value {
-    json!({
-        "type": "protocol-recommendation",
-        "node": "Main/Advise",
-        "role": "Auditor",
-        "instance": "0",
-        "operation": OPERATION,
-        "receiver": {"identity": "636f756e746572"},
-        "arguments": []
-    })
+    static RECORD: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    RECORD
+        .get_or_init(|| fsl::recommendation(&fsl::Case::example().analyze()))
+        .clone()
 }
 
 fn approval_for(record: Value, result: &str) -> Approval {
@@ -97,7 +92,7 @@ fn grant_for(subject: Value) -> AuthorityGrant {
 }
 
 fn grant() -> AuthorityGrant {
-    grant_for(json!({"identity": "636f756e746572"}))
+    grant_for(recommendation()["receiver"].clone())
 }
 
 fn fresh(root: &std::path::Path) -> EffectAdapter {
@@ -285,12 +280,29 @@ fn manifest_rejections_refuse_before_any_write() {
     let mut repeated_approver = manifest_value();
     repeated_approver["operations"][0]["approvers"] = json!(["human/operator", "human/operator"]);
     let mut duplicate = manifest_value();
+    let top_array = json!([
+        duplicate["contract_version"],
+        ADAPTER,
+        duplicate["operations"]
+    ]);
+    let mut entry_array = manifest_value();
+    let entry = &duplicate["operations"][0];
+    entry_array["operations"][0] = json!([
+        entry["operation"],
+        entry["effect"],
+        entry["scope"],
+        entry["rights"],
+        entry["approvers"],
+        entry["observer"]
+    ]);
     let entry = duplicate["operations"][0].clone();
     duplicate["operations"]
         .as_array_mut()
         .expect("operations")
         .push(entry);
     for (value, expected) in [
+        (top_array, ManifestInvalid::Members),
+        (entry_array, ManifestInvalid::Members),
         (unknown, ManifestInvalid::Members),
         (unknown_entry, ManifestInvalid::Members),
         (missing, ManifestInvalid::Members),
@@ -303,6 +315,10 @@ fn manifest_rejections_refuse_before_any_write() {
         (duplicate, ManifestInvalid::DuplicateOperation),
     ] {
         assert_eq!(admit(&value), Err(expected), "{value}");
+        for open in [EffectAdapter::create_in, EffectAdapter::open_existing] {
+            let result = admit(&value).map(|manifest| open(root.path(), manifest, limits()));
+            assert_eq!(result.err(), Some(expected));
+        }
     }
     let spaced = serde_json::to_vec_pretty(&manifest_value()).expect("pretty bytes");
     assert_eq!(
@@ -432,6 +448,11 @@ fn expired_or_mismatched_grant_refuses_before_pending() {
                     .expect("storage"),
             )
         };
+    assert_eq!(
+        authorize(&mut adapter, &approval(), &grant(), 0),
+        AuthorizationRefusal::Expired,
+        "now before the decision"
+    );
     let mut actor = grant();
     actor.actor = "human/operator".to_owned();
     let mut action = grant();
@@ -452,11 +473,6 @@ fn expired_or_mismatched_grant_refuses_before_pending() {
     assert_eq!(
         authorize(&mut adapter, &approval(), &grant(), 100),
         AuthorizationRefusal::Expired
-    );
-    assert_eq!(
-        authorize(&mut adapter, &approval(), &grant(), 0),
-        AuthorizationRefusal::Expired,
-        "now before the decision"
     );
     assert!(adapter.history().is_empty());
 }
@@ -546,14 +562,7 @@ fn expired_or_rights_missing_redelivery_refuses_before_retry_or_key_conflict() {
             .authorize(&recommendation(), &approval(), &grant(), Instant(3))
             .expect("storage"),
     );
-    assert_eq!(
-        refused(
-            adapter
-                .authorize(&recommendation(), &approval(), &grant(), Instant(100))
-                .expect("storage")
-        ),
-        AuthorizationRefusal::Expired
-    );
+    let pending = history_bytes(&adapter);
     let mut missing = grant();
     missing.rights = vec!["audit".to_owned()];
     assert_eq!(
@@ -564,6 +573,16 @@ fn expired_or_rights_missing_redelivery_refuses_before_retry_or_key_conflict() {
         ),
         AuthorizationRefusal::RightsMissing
     );
+    assert_eq!(history_bytes(&adapter), pending);
+    assert_eq!(
+        refused(
+            adapter
+                .authorize(&recommendation(), &approval(), &grant(), Instant(100))
+                .expect("storage")
+        ),
+        AuthorizationRefusal::Expired
+    );
+    assert_eq!(history_bytes(&adapter), pending);
     assert_eq!(adapter.history().len(), 1);
     assert_eq!(transport.calls(), 0);
     // Reconciling the already pending key after expiry resends by its identity.
@@ -1568,3 +1587,9 @@ fn assessed_root_is_admitted_before_lifecycle_matching() {
 
 #[path = "effect_adapter/observed.rs"]
 mod observed;
+
+#[path = "effect_adapter/store.rs"]
+mod store;
+
+#[path = "effect_adapter/authority.rs"]
+mod authority;

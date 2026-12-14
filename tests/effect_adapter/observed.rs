@@ -36,6 +36,7 @@ enum Choice {
     Checkpoint,
     OtherReceiver,
     OtherArgument,
+    OrderedArguments,
 }
 
 fn selected_case(choice: Choice) -> fsl::Case {
@@ -65,19 +66,36 @@ fn selected_case(choice: Choice) -> fsl::Case {
                 .push(other);
             std::fs::write(dir.join("start.json"), start.to_string()).unwrap();
         }
-        Choice::OtherArgument => {
+        Choice::OtherArgument | Choice::OrderedArguments => {
             let mut model =
                 document("fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json");
             let counter = &mut model["types"][1];
             // Use the same bounded Level type and required multiplicity as
-            // the model's value field. The precondition admits every level.
-            let mut parameter = counter["fields"][0].clone();
-            parameter["name"] = json!("amount");
-            let id = "ix://test/counter/Counter/inc/amount";
-            parameter["identity"] = json!(id);
-            parameter["origin"]["generated"]["generatorIdentity"] = json!(id);
-            parameter["origin"]["generated"]["inputIdentities"] = json!([id]);
-            counter["operations"][0]["params"] = json!([parameter]);
+            // the model's value field.
+            let parameter = |name: &str| {
+                let mut parameter = counter["fields"][0].clone();
+                parameter["name"] = json!(name);
+                let id = format!("ix://test/counter/Counter/inc/{name}");
+                parameter["identity"] = json!(id);
+                parameter["origin"]["generated"]["generatorIdentity"] = json!(id);
+                parameter["origin"]["generated"]["inputIdentities"] = json!([id]);
+                parameter
+            };
+            counter["operations"][0]["params"] = if choice == Choice::OrderedArguments {
+                let path = dir.join("workflow.native");
+                let source = std::fs::read_to_string(&path).unwrap();
+                std::fs::write(
+                    path,
+                    source.replace(
+                        "self.value < 2",
+                        "self.value < 2 and upper = 2 and lower = 1",
+                    ),
+                )
+                .unwrap();
+                json!([parameter("upper"), parameter("lower")])
+            } else {
+                json!([parameter("amount")])
+            };
             std::fs::write(dir.join("counter.json"), model.to_string()).unwrap();
         }
     }
@@ -111,7 +129,10 @@ fn review_case(
     }
     let result = model.analyze();
     assert_eq!(result.document, analyzed.document);
-    let prefix = if matches!(choice, Choice::Example | Choice::Checkpoint) {
+    let prefix = if matches!(
+        choice,
+        Choice::Example | Choice::Checkpoint | Choice::OrderedArguments
+    ) {
         let steps = result.document["items"][0]["counterexample"]["prefix"]
             .as_array()
             .unwrap();
@@ -124,7 +145,7 @@ fn review_case(
             walk.take("recommend", |step| match choice {
                 Choice::OtherReceiver => step["recommendation"]["receiver"] != record["receiver"],
                 Choice::OtherArgument => step["recommendation"] == record,
-                Choice::Example | Choice::Checkpoint => unreachable!(),
+                Choice::Example | Choice::Checkpoint | Choice::OrderedArguments => unreachable!(),
             });
             walk.take("attempt", |step| {
                 step["receiver"] == record["receiver"]
@@ -153,6 +174,9 @@ fn review_case(
     invocation["identity"]["identity"] = json!(key);
     let mut pre = example("source-pre");
     let mut post = example("source-post");
+    if choice == Choice::OrderedArguments {
+        invocation["parameters"] = json!({"lower":{"integer":"1"},"upper":{"integer":"2"}});
+    }
     if choice == Choice::OtherArgument {
         let actual = &prefix[1]["transition"]["arguments"][0];
         assert_eq!(actual["type"], "integer");
@@ -229,6 +253,30 @@ fn review_case(
 
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
+fn arguments_follow_declaration_order_and_swapped_assignments_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut adapter, key, evidence) = review_case(dir.path(), Choice::OrderedArguments);
+    let receipt = delivered(adapter.outcome(&key).unwrap());
+    assert_eq!(
+        receipt.receipt.decision["arguments"],
+        json!([{"type":"integer","value":"2"},{"type":"integer","value":"1"}])
+    );
+    let original = history_bytes(&adapter);
+    let mut changed = evidence.clone();
+    changed.invocation["parameters"] = json!({"lower":{"integer":"2"},"upper":{"integer":"1"}});
+    assert_eq!(
+        adapter.observe(&key, &changed).unwrap(),
+        ObservationOutcome::Refused(ObservationRefusal::ObservationSubjectMismatch)
+    );
+    assert_eq!(history_bytes(&adapter), original);
+    assert_eq!(
+        adapter.observe(&key, &evidence).unwrap(),
+        ObservationOutcome::Advanced
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-182-AC-12")]
 fn another_enabled_recommendation_or_application_is_not_the_approval() {
     use filament_integration::effect::observation::receiver_fields;
     for choice in [Choice::OtherReceiver, Choice::OtherArgument] {
@@ -284,6 +332,10 @@ fn attributed_origin_recording_advances_review_once() {
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
     let initial = delivered(adapter.outcome(&key).unwrap());
+    assert!(
+        !adapter.recovered(&key, &evidence.origin).unwrap(),
+        "untriggered"
+    );
     let outcome = adapter.observe(&key, &evidence).unwrap();
     assert_eq!(outcome, ObservationOutcome::Advanced);
     let observed = delivered(adapter.outcome(&key).unwrap());

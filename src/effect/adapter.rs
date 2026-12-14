@@ -10,12 +10,14 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::manifest::EffectAdapterManifest;
+use super::manifest::{EffectAdapterManifest, ManifestOperation};
 use super::model::{
     AckKind, Approval, ApprovalRecord, AuthorityGrant, EffectDecisionReceipt, EffectRequest,
     GrantRecord, Instant, Lineage, TransportAck, RECEIPT_VERSION,
 };
-use super::observation::{ObservationEvidence, ObservationOutcome, OriginRecording};
+use super::observation::{
+    ObservationEvidence, ObservationOutcome, ObservationRefusal, OriginRecording,
+};
 use super::store::{self as log, LogFault};
 use crate::i11::{I11Limit, I11Limits};
 
@@ -46,10 +48,13 @@ pub enum EffectFault {
     /// Bounded collection allocation was unavailable.
     #[error("effect adapter allocation unavailable")]
     Allocation,
-    /// The supplied recommendation is not an FR-822 record, or the supplied
+    /// The recommendation or occurrence is malformed, or the supplied
     /// instant precedes the key's pending record.
     #[error("effect adapter invalid caller input")]
     InvalidInput,
+    /// The recording is outside the authorized observer or instance.
+    #[error("recovery recording refused: {0:?}")]
+    RecoveryRefused(ObservationRefusal),
     /// No pending record exists for the key.
     #[error("effect adapter unknown key")]
     UnknownKey,
@@ -178,6 +183,8 @@ pub trait EffectTransport {
 pub enum EffectEvent {
     /// The authorized occurrence, committed before any dispatch.
     Pending {
+        /// Exact operation terms, including the observer trusted at authorization.
+        entry: Box<ManifestOperation>,
         /// A compensating approval has its own occurrence and request.
         compensation: bool,
         /// FR-182 key.
@@ -272,6 +279,7 @@ struct KeyState {
 struct Derived {
     key: String,
     request: EffectRequest,
+    entry: Box<ManifestOperation>,
 }
 
 /// One adapter bound to one admitted manifest and one exclusively owned
@@ -306,7 +314,7 @@ impl EffectAdapter {
 
     /// Reopen from the committed bytes alone. Every stored event is re-checked
     /// with the predicates that admitted it, the key and occurrence indexes are
-    /// rebuilt, and nothing is written.
+    /// rebuilt, and no events are appended.
     ///
     /// # Errors
     /// [`EffectFault::InvalidHistory`] for any event this adapter could not
@@ -318,15 +326,20 @@ impl EffectAdapter {
         limits: I11Limits,
     ) -> Result<Self, EffectFault> {
         let limits = limits.effective();
-        let stored = log::read_log(root, limits.max_history_events, limits.max_document_bytes)?;
         let mut adapter = Self::empty(root, manifest, limits);
-        for (name, bytes) in stored {
-            let event: EffectEvent = adapter.decode(&bytes)?;
-            adapter.check_append(bytes.len())?;
-            adapter.validate(&event)?;
-            adapter.index(&event);
-            adapter.events.push(StoredEvent { name, bytes, event });
-        }
+        log::read_log(
+            root,
+            limits.max_history_events,
+            limits.max_document_bytes,
+            |name, bytes| -> Result<(), EffectFault> {
+                let event: EffectEvent = adapter.decode(&bytes)?;
+                adapter.check_append(bytes.len())?;
+                adapter.validate(&event)?;
+                adapter.index(&event);
+                adapter.events.push(StoredEvent { name, bytes, event });
+                Ok(())
+            },
+        )?;
         Ok(adapter)
     }
 
@@ -358,7 +371,7 @@ impl EffectAdapter {
     ///
     /// # Errors
     /// [`EffectFault::InvalidInput`] when the approved record is not an FR-822
-    /// recommendation, and the storage and limit faults.
+    /// recommendation or the occurrence is malformed, and the storage and limit faults.
     #[implements(
         "FSpec-FR-182-AC-3",
         "FSpec-FR-182-AC-8",
@@ -427,6 +440,7 @@ impl EffectAdapter {
             return Ok(Authorization::Refused(AuthorizationRefusal::KeyConflict));
         }
         self.commit(EffectEvent::Pending {
+            entry: derived.entry,
             compensation,
             key: derived.key.clone(),
             approval: Box::new(approval.clone()),
@@ -566,27 +580,33 @@ impl EffectAdapter {
     /// all dispatched compensations in this adapter's durable history.
     ///
     /// # Errors
-    /// Unknown key or evidence exceeding the document limit.
+    /// Unknown key, evidence exceeding the document limit, or
+    /// [EffectFault::RecoveryRefused] for an observer or instance mismatch.
     #[implements("FSpec-FR-182-AC-13")]
     pub fn recovered(&self, key: &str, origin: &OriginRecording) -> Result<bool, EffectFault> {
         let state = self.keys.get(key).ok_or(EffectFault::UnknownKey)?;
         self.canonical(origin)?;
         let instance = &state.approval.occurrence.instance;
-        if !origin.recovered(instance) {
+        let observer = state.approval.recommendation["operation"]
+            .as_str()
+            .and_then(|operation| self.manifest.entry(operation))
+            .ok_or(EffectFault::InvalidHistory)?;
+        if !origin
+            .recovered(instance, &observer.observer)
+            .map_err(EffectFault::RecoveryRefused)?
+        {
             return Ok(false);
         }
-        let mut issued = false;
         for entry in self.keys.values().filter(|entry| {
             entry.compensation
                 && entry.first_dispatch.is_some()
                 && &entry.approval.occurrence.instance == instance
         }) {
-            issued = true;
             if !origin.covers_compensation(&entry.approval, &entry.request, &self.manifest) {
                 return Ok(false);
             }
         }
-        Ok(issued)
+        Ok(true)
     }
 
     /// The key's recorded delivery outcome, with its receipt when accepted.
@@ -664,7 +684,11 @@ impl EffectAdapter {
         if self.canonical(recommendation)? != self.canonical(&approval.recommendation)? {
             return Ok(Err(AuthorizationRefusal::ApprovalMismatch));
         }
-        let record = Recommendation::read(recommendation).ok_or(EffectFault::InvalidInput)?;
+        if !approval.occurrence.well_formed() {
+            return Err(EffectFault::InvalidInput);
+        }
+        let record = Recommendation::read(recommendation, self.limits.max_document_bytes)
+            .ok_or(EffectFault::InvalidInput)?;
         let Some(entry) = self.manifest.entry(record.operation) else {
             return Ok(Err(AuthorizationRefusal::OperationNotInManifest));
         };
@@ -690,12 +714,13 @@ impl EffectAdapter {
         if !(grant.issued <= approval.decided && approval.decided <= now && now < grant.expiry) {
             return Ok(Err(AuthorizationRefusal::Expired));
         }
-        let tuple = serde_json::json!([self.manifest.adapter, approval.occurrence, entry.effect]);
+        let tuple = serde_json::json!([self.manifest.adapter(), approval.occurrence, entry.effect]);
         let key =
             String::from_utf8(self.canonical(&tuple)?).map_err(|_| EffectFault::Noncanonical)?;
         Ok(Ok(Derived {
+            entry: Box::new(entry.clone()),
             request: EffectRequest {
-                adapter: self.manifest.adapter.clone(),
+                adapter: self.manifest.adapter().to_owned(),
                 operation: entry.effect.clone(),
                 arguments: record.arguments.clone(),
                 identity: key.clone(),
@@ -712,7 +737,7 @@ impl EffectAdapter {
         if ack.identity.is_empty() {
             return Err(AckRefusal::EmptyIdentity);
         }
-        if ack.request != state.request.identity || ack.adapter != self.manifest.adapter {
+        if ack.request != state.request.identity || ack.adapter != self.manifest.adapter() {
             return Err(AckRefusal::ReceiptMismatch);
         }
         let Some(first) = state.first_dispatch else {
@@ -735,6 +760,7 @@ impl EffectAdapter {
         let valid = match (event, state) {
             (
                 EffectEvent::Pending {
+                    entry,
                     key,
                     approval,
                     grant,
@@ -746,6 +772,7 @@ impl EffectAdapter {
             ) => match self.check(&approval.recommendation, approval, grant, *at) {
                 Ok(Ok(derived)) => {
                     derived.key == *key
+                        && derived.entry == *entry
                         && derived.request == *request
                         && !self
                             .occurrences
@@ -791,6 +818,7 @@ impl EffectAdapter {
                 grant,
                 request,
                 at,
+                ..
             } => {
                 if let Ok(occurrence) = self.canonical(&approval.occurrence) {
                     self.occurrences.insert(occurrence, key.clone());
@@ -907,14 +935,39 @@ struct Recommendation<'a> {
 }
 
 impl<'a> Recommendation<'a> {
-    fn read(record: &'a Value) -> Option<Self> {
-        if record.get("type")?.as_str()? != "protocol-recommendation" {
+    fn read(record: &'a Value, max_bytes: u64) -> Option<Self> {
+        let instance = record.get("instance")?.as_str()?;
+        let actor = record.get("actor");
+        if record.as_object()?.len() != 7 + usize::from(actor.is_some())
+            || record.get("type")?.as_str()? != "protocol-recommendation"
+            || record.get("node")?.as_str()?.split('/').any(str::is_empty)
+            || record.get("role")?.as_str()?.is_empty()
+            || instance.parse::<u64>().ok()?.to_string() != instance
+        {
             return None;
         }
-        let receiver = record.get("receiver").filter(|value| value.is_object())?;
+        let operation = record.get("operation")?.as_str()?;
+        let receiver = record.get("receiver")?;
         let arguments = record.get("arguments").filter(|value| value.is_array())?;
+        // FSL owns the FR-181 reference and argument grammar. Read the
+        // application shape only, without evaluating or executing it.
+        for subject in std::iter::once(receiver).chain(actor) {
+            if subject["type"] != "reference" || subject["identity"].as_str()?.is_empty() {
+                return None;
+            }
+            let transition = serde_json::json!({
+                "type":"transition", "operation":operation,
+                "receiver":subject,"arguments":arguments
+            });
+            fsl_replay::shared_wire::TransitionIdentity::read_within(
+                &transition,
+                filament_canonical::Limits::new(max_bytes),
+                true,
+            )
+            .ok()?;
+        }
         Some(Self {
-            operation: record.get("operation")?.as_str()?,
+            operation,
             receiver,
             arguments,
         })

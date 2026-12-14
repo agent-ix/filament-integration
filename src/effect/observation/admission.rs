@@ -158,8 +158,24 @@ impl OriginRecording {
     }
 
     #[implements("FSpec-FR-182-AC-13")]
-    pub(crate) fn recovered(&self, instance: &WorkflowInstance) -> bool {
-        self.settled(instance) == Some("recovered")
+    pub(crate) fn recovered(
+        &self,
+        instance: &WorkflowInstance,
+        observer: &str,
+    ) -> Result<bool, ObservationRefusal> {
+        let selected = &self.item["request"];
+        if self.recording["identity"]["authority"] != observer
+            || selected["recording"]["authority"] != observer
+            || selected["assessed_root"]["observation"]["authority"] != observer
+        {
+            return Err(ObservationAuthorityMismatch);
+        }
+        if selected["execution_instance"] != json!(instance)
+            || self.recording["execution_instance"] != json!(instance)
+        {
+            return Err(InstanceMismatch);
+        }
+        Ok(self.settled(instance) == Some("recovered"))
     }
 
     #[implements("FSpec-FR-182-AC-13")]

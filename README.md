@@ -68,6 +68,10 @@ recommendation:
 3. The adapter checks the approval and grant against its admitted
    `filament.effect-adapter/v1` manifest, derives the key and request from the
    occurrence, and commits a pending record before anything is sent.
+   Only canonical admission constructs the manifest. The pending record
+   retains its operation entry so a different observer, scope or set of
+   required rights cannot replace the original terms on reopen. A history
+   without those terms cannot be reopened.
 4. It records each send attempt before sending and admits the transport's
    acknowledgement through one intake path. An accepted acknowledgement yields
    an FR-329 receipt that FSL analyze binds to the emitted recommendation.
@@ -105,7 +109,11 @@ to verify that the refutation prevents advancement.
 Each compensation goes through `authorize_compensation` with its own
 approval. `recovered` requires FSL's recovered summary for the exact instance
 and a bound compensation attempt for every dispatched compensation in that
-instance. It sends no requests.
+instance, even when the reply is uncertain. A pending compensation that has
+never been dispatched needs no coverage. If another actor handled every
+compensation, the original observer's recovered summary still suffices.
+An observer or instance mismatch returns a typed refusal. The query sends
+no requests.
 
 The adapter can only resend by the same request identity. A transport bound to
 the manifest must apply at most one effect per identity, answer `in-flight`
