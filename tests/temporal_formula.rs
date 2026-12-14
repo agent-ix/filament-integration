@@ -18,9 +18,8 @@ use filament_mltl::syntax::{
 };
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
 use fsl_semantics::{
-    check::{CheckCause, SemanticCheckRefusal, TemporalCause},
+    check::{CheckCause, RetainedCheckRefusal, SourceCheckedGraph, TemporalCause},
     model::accounting::ModelNormalizationLimits,
-    CheckedGraph,
 };
 use ix_trace_rs::trace;
 
@@ -29,7 +28,7 @@ fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<RetainedCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -61,7 +60,7 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             path: "temporal-binding.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("the real source stages admit the temporal unit");
@@ -74,13 +73,15 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
     .expect("the selected original model admits");
     match fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/temporal-binding".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/temporal-binding".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     ) {
-        Ok(checked) => Ok(checked.value().package().graph().clone()),
+        Ok(checked) => Ok(checked.value().package().checker_record().clone()),
         Err(error) => match *error
             .into_refused()
             .expect("a native semantic check refusal")
@@ -98,13 +99,13 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             .expect("the selected FSL owner fixture exists");
     let graph = checked_formula(formula, profile, &document).expect("the temporal package checks");
     let selections: Vec<_> = graph
-        .temporal_clauses()
+        .temporal_clause_facts()
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
-        .map(|clause| {
-            fsl_package::TemporalClockSelection::new(
+        .map(|facts| {
+            fsl_package::UseEmissionBudget::selection(
                 graph.source().clone(),
-                clause.clause().span(),
+                facts.span(),
                 if profile.contains("fixed-sample") {
                     ClockConfiguration::FixedSample {
                         epoch: ClockExactNumber::Integer {
@@ -127,10 +128,12 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             )
         })
         .collect();
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &selections,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        ))
+        .selections(&selections),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());

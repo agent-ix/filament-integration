@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use filament_driver::contract_model::{
+use filament_contract_ir::{
     CheckedCallableReadErrorCode, CheckedMonitorClock, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedRational, CheckedTerm, ClockConfiguration,
@@ -18,7 +18,7 @@ use filament_driver::monitor::{
     MonitorSelection, MonitorSelectionField,
 };
 use filament_driver::monitor_refusal::TargetPremise;
-use filament_driver::replay::{Cancel, CancelCause};
+use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 /// Native PlanRoot support shared by monitor integration suites.
@@ -647,12 +647,11 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
 #[test]
 fn native_operation_and_key_invariant_failures_retain_their_payloads() {
     // Direct decoding does not grant the native operation admission proof.
-    let operation: filament_driver::contract_model::CheckedApplicationOperation =
-        serde_json::from_value(
-            serde_json::json!({"identity": "filament.op.integer.add", "mode": null,
+    let operation: filament_contract_ir::CheckedApplicationOperation = serde_json::from_value(
+        serde_json::json!({"identity": "filament.op.integer.add", "mode": null,
             "laws": [], "member": null, "constraints": [], "leaves": []}),
-        )
-        .unwrap();
+    )
+    .unwrap();
     let native = operation
         .read()
         .expect_err("an unadmitted operation cannot expose its views");

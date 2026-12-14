@@ -3,22 +3,22 @@
 
 use std::{path::PathBuf, process::Command};
 
-use filament_driver::contract_model::{
+use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedRational, CheckedSelectionRole, CheckedTerm,
     NativeJoinBudget, SelectedFactRows,
 };
-use filament_driver::model_intake::package_input;
 use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
-use filament_driver::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
-use filament_driver::package::Emission;
-use filament_driver::replay::Cancel;
-use filament_driver::replay::SourceIdentity;
-use filament_driver::replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
-use filament_driver::semantics::library::LibraryName;
 use filament_exact::{Integer, Rational};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
+use fsl_model_intake::package_input;
+use fsl_package::Emission;
+use fsl_replay::Cancel;
+use fsl_replay::SourceIdentity;
+use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
+use fsl_semantics::library::LibraryName;
 
 /// A second authored claim with the legacy identical clause body.
 pub const SAME_CLAUSE_TWIN: &str = r#"temporal TwinMonitor using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {
@@ -35,7 +35,7 @@ pub struct Fixture {
     /// Strictly admitted native package.
     pub package: Box<CheckedPackageV2>,
     /// Native evidence extended with the selected domain document.
-    pub evidence: filament_driver::contract_model::CheckedPackageEvidence,
+    pub evidence: filament_contract_ir::CheckedPackageEvidence,
     /// Independently supplied hardware counter expectation.
     pub counter: &'static str,
     /// Original paired producer plan and final emission.
@@ -46,7 +46,7 @@ pub struct Fixture {
 
 impl Fixture {
     /// Borrow the original producer subject from its retained plan.
-    pub fn subject(&self) -> &filament_driver::replay::MonitorSubject {
+    pub fn subject(&self) -> &fsl_replay::MonitorSubject {
         self.root.plan().subject()
     }
 
@@ -104,7 +104,7 @@ pub fn try_fixture_for(
     extra_units: &str,
     time_unit: &str,
     target: &MonitorTarget,
-) -> Result<Fixture, filament_driver::monitor_root::PlanRootRefusal> {
+) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--locked", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -278,10 +278,17 @@ pub fn with_request(
     // its charges precede the independent driver preparation request.
     let mut equality_budget = NativeJoinBudget::new(100_000_000, 8 * 1024 * 1024)
         .with_read_storage_limit(8 * 1024 * 1024);
-    let equality = fixture
-        .emission()
-        .equality_witness(package, &mut equality_budget)
+    let equality = fsl_package::equality_witness(fixture.emission(), package, &mut equality_budget)
         .expect("native equality witness materialization within the fixture allowance");
+    assert_eq!(
+        equality.facts().len(),
+        fixture
+            .emission()
+            .equality_fact_witness_rows()
+            .iter()
+            .filter(|row| row.selected_for_emission())
+            .count()
+    );
     let rate = CheckedRational {
         numerator: "2".into(),
         denominator: "1".into(),

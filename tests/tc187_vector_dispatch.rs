@@ -190,7 +190,7 @@ fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-admission"),
         "tc187-admission.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the authored source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -255,7 +255,7 @@ fn assert_admission(vector: &QualificationVector, case: AdmissionCase) {
         vector.id
     );
     let (source, refusal) = assemble_refusal(declarations);
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{} must have one typed FSL refusal: {refusal:?}", vector.id);
     };
     assert_eq!(

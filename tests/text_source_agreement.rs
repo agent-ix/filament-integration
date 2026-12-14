@@ -9,7 +9,8 @@ use filament_exact::{
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
@@ -119,7 +120,7 @@ fn checked_text_literal(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text-type.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses bounded Text");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -173,16 +174,21 @@ fn assert_checked_text_literal_refusal(
     let literal = source_literal(value);
     let refusal = checked_text_literal(bounds, profile, &literal)
         .expect_err("S4 refuses a Text literal outside its retained bounds");
-    assert_eq!(
-        refusal,
-        CheckCause::TextLiteralOutsideBounds {
-            argument: value.to_owned(),
-            min: bounds.0,
-            max: bounds.1,
-            profile,
-            retained_length,
-        }
-    );
+    let CheckCause::TextLiteralOutsideBounds {
+        argument,
+        min,
+        max,
+        profile: actual_profile,
+        retained_length: actual_retained_length,
+    } = refusal
+    else {
+        panic!("expected exact Text literal bounds refusal: {refusal:?}");
+    };
+    assert_eq!(argument, value);
+    assert_eq!(min, bounds.0);
+    assert_eq!(max, bounds.1);
+    assert_eq!(actual_profile, profile);
+    assert_eq!(actual_retained_length, retained_length);
 }
 
 fn checked_compare_with_limits(
@@ -213,7 +219,7 @@ fn checked_compare_with_limits(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "text.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the text source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -375,7 +381,7 @@ fn tc186_t05b_bare_text_type_refuses_at_source_recognition() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "bare-text.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 recognizes the source envelope");
     assert!(!parsed.is_admissible(), "bare Text has no required bounds");
@@ -411,7 +417,7 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "invalid-text.native",
         &bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect_err("S1 rejects invalid UTF-8 before source parsing");
     assert_eq!(source_refusal.code, fsl_foundation::Code::InvalidUtf8);
@@ -565,7 +571,7 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "mixed-profiles.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses mixed profiles");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1049,7 +1055,8 @@ mod enum_rows {
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::enumeration::{compare_enum, EnumValue};
     use filament_specification::{vectors_of, TestCase};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{EnumBinding, PackageDeclarations};
     use fsl_semantics::model::intake::SelectedModels;
@@ -1109,7 +1116,7 @@ mod enum_rows {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
             "enum.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 parses enum source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

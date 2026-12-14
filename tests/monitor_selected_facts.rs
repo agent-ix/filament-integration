@@ -184,12 +184,17 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     }];
     // The producer's public handoff adapter owns the exhaustive translation
     // and retains only witnesses for nodes in this final emitted package.
-    let equality_rows = emission
-        .equality_witness(&package, &mut native_budget)
+    let equality_rows = fsl_package::equality_witness(emission, &package, &mut native_budget)
         .expect("the owner admits original equality rows under the shared finite budget");
     let applications = equality_rows.applications();
     let facts = equality_rows.facts();
     assert!(!applications.is_empty() && !facts.is_empty());
+    let selected_producer_facts = emission
+        .equality_fact_witness_rows()
+        .iter()
+        .filter(|row| row.selected_for_emission())
+        .collect::<Vec<_>>();
+    assert_eq!(facts.len(), selected_producer_facts.len());
     for application in applications {
         let producer = emission
             .equality_producer_identity_rows()
@@ -214,6 +219,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
                     && row.source_map_entry() == &fact.source_map_entry
             })
             .expect("the handoff fact comes from this final emission");
+        assert!(producer.selected_for_emission());
         assert_eq!(fact.application, *producer.application());
         assert_eq!(fact.structural_key, *producer.structural_key());
         assert_eq!(fact.owner.as_ref(), producer.owner());

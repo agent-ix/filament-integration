@@ -64,7 +64,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
             path: "function-equality.native",
             bytes,
         },
-        &fsl_model_intake::ModelPackageInput::default(),
+        &fsl_replay::ModelPackageInput::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -73,7 +73,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquisition.package().bytes(),
+        acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {

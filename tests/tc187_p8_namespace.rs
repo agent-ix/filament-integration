@@ -37,11 +37,13 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
     .expect("record and quantity parameters check");
     let callable = checked
         .package()
-        .graph()
+        .checker_record()
+        .checked()
+        .functions()
         .callable("inspect")
         .expect("original function");
     assert!(matches!(
-        callable.parameters,
+        callable.parameters(),
         [(_, ValueType::Composite(_)), (_, ValueType::Quantity(_))]
     ));
     let admitted = source::emitted(&checked, None);
@@ -136,7 +138,7 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
         &Cancel::new(),
     )
     .expect_err("duplicate units refuse the linked package");
-    let [error, unresolved] = refusal.errors.as_slice() else {
+    let [error, unresolved] = refusal.errors() else {
         panic!("duplicate declaration and unresolved use: {refusal:?}");
     };
     assert_eq!(
@@ -183,7 +185,7 @@ fn quantity_is_reserved_at_the_record_name() {
         fsl_foundation::SourceIdentity::new("agent-ix", "reserved"),
         "reserved.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("parser returns located diagnostics");
     assert!(!parsed.is_admissible());

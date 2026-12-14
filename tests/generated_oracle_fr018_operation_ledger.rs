@@ -34,7 +34,8 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+use fsl_foundation::QualifiedName;
 use fsl_replay::{
     acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
@@ -136,7 +137,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquisition.package().bytes(),
+        acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {
@@ -147,22 +148,22 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
 
 /// Evaluate a closed original constructor through the checked package.
 fn construct(checked: &fsl_package::CheckedPackage, name: &str) -> Value {
-    let function = checked
-        .graph()
-        .function_by_identity(
-            checked
-                .graph()
-                .function_identity(name)
-                .expect("original constructor identity"),
-        )
+    let graph = checked.checker_record();
+    let identity = graph
+        .function_identity(name)
+        .expect("original constructor identity");
+    let function = graph
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original constructor body");
     let mut meter = Meter::new(limits(1024));
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         checked,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut meter,
     )
     .expect("original constructor evaluates");
@@ -293,7 +294,7 @@ let source={SOURCE:?};
 let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
 let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
-let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
+let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
 let handle=acquired.handle();
 let owner=fsl_replay::LibraryName::new(package.name().to_owned()).unwrap();
 let construct=|name:&str| -> Value {{
@@ -349,18 +350,21 @@ println!("IT019_OBSERVATION input {{:?}} {{:?}}",left,right);
             for work in WORK {
                 // Independent FSL authority: the same checked original body on the
                 // same typed arguments, with the production scoped capture.
-                let function = checked
-                    .graph()
-                    .function_by_identity(checked.graph().function_identity(name).unwrap())
+                let graph = checked.checker_record();
+                let identity = graph.function_identity(name).unwrap();
+                let function = graph
+                    .checked()
+                    .functions()
+                    .function_by_identity(&identity)
                     .expect("original comparison body");
                 let mut meter = Meter::new(limits(work));
                 meter.enable_charge_capture(64, 256);
                 let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &checked,
-                    function.body,
-                    function.slots,
+                    function.body(),
+                    function.slots(),
                     vec![left.clone(), right.clone()],
-                    function.formed_units,
+                    function.formed_units(),
                     &mut meter,
                 )
                 .expect("independent checked-body evaluation");
@@ -567,7 +571,7 @@ fn family_checked(source: &str) -> fsl_package::CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
         "fr018-ledger.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

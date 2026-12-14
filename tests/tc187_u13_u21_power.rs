@@ -25,14 +25,15 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use filament_semantic_value::unit::compound_unit_id;
 use filament_specification::{vectors_of, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const U13_INPUTS: &str = "Raise `2 m` to integer power `18446744073709551616` with `ScalarLimitsV1 { integer_bits: 64, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 0, value_occurrences: 1, work_units: 5, result_units: 1 }`";
+const U13_INPUTS: &str = "Raise `2 m` to integer power `18446744073709551616` with `ScalarLimitsV1 { integer_bits: 64, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 0, value_occurrences: 1, work_units: 5, result_units: 1, projection_bytes: 1 }`";
 const U13_EXPECTED: &str = "`incomplete { limit_kind: integer_bits, limit: 64, consumed: 2, next_charge: 36893488147419103232, charge_point: unit.rational-arithmetic }` before the power is computed, since the amount is `abs(n) × maxparts(2) = 2^64 × 2`; `next_charge` exceeds `u64::MAX` and is reported exactly";
 const U21_INPUTS: &str = "Raise `0 m` to integer power `0` under `L(1,0,0,1,4,1)`; raise `0 m` to `-1` under `L(1,0,0,1,1,0)`, then under `L(1,0,0,1,0,0)`";
 const U21_EXPECTED: &str = "exact dimensionless `1` after read, power event, target admission and retention; undefined after one `unit.identity-read`; then `incomplete { limit_kind: work_units, limit: 0, consumed: 0, next_charge: 1, charge_point: unit.identity-read }`";
@@ -69,7 +70,7 @@ fn parsed_unit(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u13-u21"),
         "tc187-u13-u21.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("power source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -181,7 +182,7 @@ fn run_power(exponent: i64, work_units: u64, result_units: u64) -> (Outcome<Valu
          0 m ^ {exponent} = 0 m ^ {exponent} }}"
     ));
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &expression,

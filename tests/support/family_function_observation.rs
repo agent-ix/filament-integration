@@ -147,7 +147,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
             path: "family-functions.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_replay::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -156,7 +156,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquisition.package().bytes(),
+        acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {
@@ -171,14 +171,14 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
             path: "family-functions.native",
             bytes: foreign.as_bytes(),
         },
-        [],
+        &fsl_replay::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
     )
     .expect("the changed owner source is independently checked and emitted");
     let CheckedPackageV2ReadResult::Admitted(foreign_package) = CheckedPackageV2::read(
-        foreign_acquisition.package().bytes(),
+        foreign_acquisition.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {
@@ -186,8 +186,8 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
     };
     assert_eq!(foreign_package.name(), package.name());
     assert_ne!(
-        foreign_acquisition.package().bytes(),
-        acquisition.package().bytes()
+        foreign_acquisition.package().package().bytes(),
+        acquisition.package().package().bytes()
     );
     let mut envelopes = 0;
     let mut input_refusals = 0;
@@ -232,7 +232,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
                 let environment = ApplicationEnvironment::new(ObjectClosure::default());
                 let mut registry = handle.registry();
                 let authority = registry
-                    .begin_call(
+                    .begin_call_default(
                         &selection,
                         arguments.clone(),
                         &environment,
@@ -312,7 +312,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
             let environment = ApplicationEnvironment::new(ObjectClosure::default());
             let mut authority_meter = Meter::new(limits(1024));
             let mut registry = handle.registry();
-            let expected = match registry.begin_call(
+            let expected = match registry.begin_call_default(
                 &selection,
                 arguments.clone(),
                 &environment,

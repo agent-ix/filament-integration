@@ -10,14 +10,12 @@ use filament_mltl::{
     report::{AssessmentExecution, ResultRelationKind, SettlementBasis, TemporalTruth},
 };
 use fsl_eval::temporal::evidence::PackageMismatch;
-use fsl_eval::temporal::{
-    evidence::{
-        matches_result_identity, ActivationState, EvaluatedEvidence, EvidencePackage,
-        EvidenceResult, ExecutionDisposition, NonValueKind as NativeNonValueKind, Relation,
-        Settlement, Truth,
-    },
-    ProgressClosure,
+use fsl_eval::temporal::evidence::{
+    matches_result_identity, ActivationState, EvaluatedEvidence, EvidencePackage, EvidenceResult,
+    ExecutionDisposition, NonValueKind as NativeNonValueKind, Relation,
+    TemporalEvidenceSettlement as Settlement, Truth,
 };
+use fsl_foundation::progress::ProgressClosure;
 use fsl_package::BarePackage;
 use fsl_package::NativeJoinBudget;
 use ix_trace_rs::implements;

@@ -48,7 +48,7 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
     static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
-        let emitted = fsl_replay::compile_package(
+        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: fsl_foundation::SourceIdentity::new(
                     "local",
@@ -63,10 +63,10 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
-        let wire: serde_json::Value =
-            serde_json::from_slice(emitted.bytes()).expect("FSL emits checked-package JSON");
+        let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes())
+            .expect("FSL emits checked-package JSON");
         let mut evidence = filament_contract_ir::CheckedPackageEvidence::new();
         for feature in wire["lock"]["required_features"]
             .as_array()
@@ -75,7 +75,7 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
             evidence.support_feature(feature.as_str().expect("producer feature name"));
         }
         let read = filament_contract_ir::read_checked_package(
-            emitted.bytes(),
+            emitted.package().bytes(),
             filament_contract_ir::CheckedPackageReadLimits::bounded(),
             &evidence,
         );

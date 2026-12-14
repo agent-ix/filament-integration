@@ -101,7 +101,7 @@ fn assemble_refusal(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-base"),
         "tc187-u11-imported-base.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -129,7 +129,7 @@ fn assemble_refusal(
 }
 
 fn first(id: &str, source: &str, refusal: &AssemblyRefusal, carrier: &str) {
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one first FSL refusal: {refusal:?}");
     };
     assert_eq!(
@@ -187,7 +187,7 @@ fn public_u11z1_imported_area_turn_precedes_imported_l() {
         true,
         None,
     );
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("U11z1 adverse P.Area must be first: {refusal:?}");
     };
     let AssemblyCause::UnitGraphTopology {

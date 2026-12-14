@@ -41,7 +41,7 @@ fn checked(carrier: &str, operand: &str) -> (CheckedPackage, UnitId, UnitId) {
         fsl_foundation::SourceIdentity::new("agent-ix", "carried-conversion"),
         "carried.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original conversion parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -119,16 +119,16 @@ fn compare(
     limits: ScalarLimits,
     expected: Option<(i64, u32, bool)>,
 ) -> (Outcome<Conversion>, Meter) {
-    let function = package
-        .graph()
-        .function_by_identity(
-            package
-                .graph()
-                .function_identity("observe")
-                .expect("original function identity"),
-        )
+    let graph = package.checker_record();
+    let identity = graph
+        .function_identity("observe")
+        .expect("original function identity");
+    let function = graph
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function body");
-    let filament_exact::ValueType::CarriedQuantity(source_target) = function.body.value_type()
+    let filament_exact::ValueType::CarriedQuantity(source_target) = function.body().value_type()
     else {
         panic!("original checked conversion retains its carried target");
     };
@@ -137,7 +137,7 @@ fn compare(
         source_target.carrier(),
         &QuantityCarrier::Decimal(target.clone())
     );
-    let units = package.graph().scope().types().units();
+    let units = package.checker_record().scope().types().units();
     let mut native_meter = Meter::new(limits);
     let native = convert_quantity(
         units.resolve(input).expect("original source unit context"),
@@ -170,10 +170,10 @@ fn compare(
     let mut source_meter = Meter::new(limits);
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut source_meter,
     )
     .expect("original closed conversion evaluates");
@@ -223,12 +223,15 @@ fn compare(
         losses
     );
     for loss in &evaluation.losses {
-        assert_eq!(&loss.location, function.body.location());
+        assert_eq!(&loss.location, function.body().location());
     }
     if matches!(native, Outcome::Completed(_)) {
         assert!(evaluation.location.is_none());
     } else {
-        assert_eq!(evaluation.location.as_ref(), Some(function.body.location()));
+        assert_eq!(
+            evaluation.location.as_ref(),
+            Some(function.body().location())
+        );
     }
     assert_eq!(
         source_meter.admitted_charges(),

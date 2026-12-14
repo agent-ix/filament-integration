@@ -12,8 +12,9 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{vectors_of, QualificationVector, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use fsl_package::{emit_checked, CheckedPackage};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -161,7 +162,7 @@ fn observed_binary(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -239,7 +240,7 @@ fn observed_sqrt(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-root.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE square-root source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -325,7 +326,7 @@ fn checked_float_source(function: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-callable.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -355,9 +356,11 @@ fn checked_float_source(function: &str) -> CheckedPackage {
 
 fn assert_ieee_carrier(function: &str, identity: &str, expected_count: usize) {
     let package = checked_float_source(function);
-    let emission = emit_checked(
+    let emission = emit(
         &package,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("admitted IEEE source emits a checked package");
     let wire: serde_json::Value =
@@ -1200,7 +1203,7 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-equal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the IEEE comparison source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1479,7 +1482,7 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-mixed.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1506,17 +1509,18 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-width refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert_check_cause(
+        refusal.cause.as_ref(),
         CheckCause::OperandTypeMismatch {
             operator: fsl_forms::BinaryOperator::Equal,
             left_type: Box::new(filament_exact::ValueType::Float(
-                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven)
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven),
             )),
             right_type: Box::new(filament_exact::ValueType::Float(
-                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven)
+                filament_exact::FloatType::new(IeeeWidth::Binary64, RoundingMode::NearestEven),
             )),
-        }
+        },
+        "mixed-width comparison",
     );
     let mut meter = Meter::new(LIMITS);
     let runtime = compare_ieee(
@@ -1530,6 +1534,45 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     assert!(meter.admitted_charges().is_empty(), "no runtime charge");
 }
 
+fn assert_value_type(actual: &filament_exact::ValueType, expected: &filament_exact::ValueType) {
+    match (actual, expected) {
+        (filament_exact::ValueType::Float(actual), filament_exact::ValueType::Float(expected)) => {
+            assert_eq!(actual.width(), expected.width());
+            assert_eq!(actual.rounding(), expected.rounding());
+        }
+        (filament_exact::ValueType::Int(actual), filament_exact::ValueType::Int(expected)) => {
+            assert_eq!(actual.lower().to_u64(), expected.lower().to_u64());
+            assert_eq!(actual.upper().to_u64(), expected.upper().to_u64());
+        }
+        _ => panic!("refusal operand type variant differs from the expected type"),
+    }
+}
+
+fn assert_check_cause(actual: &CheckCause, expected: CheckCause, context: &str) {
+    match (actual, expected) {
+        (
+            CheckCause::OperandTypeMismatch {
+                operator: actual_operator,
+                left_type: actual_left,
+                right_type: actual_right,
+            },
+            CheckCause::OperandTypeMismatch {
+                operator: expected_operator,
+                left_type: expected_left,
+                right_type: expected_right,
+            },
+        ) => {
+            assert_eq!(*actual_operator, expected_operator);
+            assert_value_type(actual_left, &expected_left);
+            assert_value_type(actual_right, &expected_right);
+        }
+        (CheckCause::IllTyped(actual_cause), CheckCause::IllTyped(expected_cause)) => {
+            assert_eq!(*actual_cause, expected_cause)
+        }
+        _ => panic!("{context}: refusal cause variant differs from the expected cause"),
+    }
+}
+
 fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1540,7 +1583,7 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "ieee-f20.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the F20 admission source");
     assert!(
@@ -1571,9 +1614,10 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one F20 refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause, expected,
-        "F20 typed admission refusal for {function}"
+    assert_check_cause(
+        refusal.cause.as_ref(),
+        expected,
+        &format!("F20 typed admission refusal for {function}"),
     );
 }
 

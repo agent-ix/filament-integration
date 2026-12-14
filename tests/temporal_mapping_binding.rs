@@ -5,8 +5,7 @@ mod support;
 
 use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
@@ -33,7 +32,7 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
             path: "temporal-binding.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("real temporal source stages");
@@ -46,31 +45,28 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     .expect("real selected model admission");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/temporal-binding".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/temporal-binding".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("real semantic checking");
-    let graph = checked.value().package().graph().clone();
-    let selections: Vec<_> = graph
-        .temporal_clauses()
-        .iter()
-        .map(|clause| {
-            fsl_package::TemporalClockSelection::new(
-                graph.source().clone(),
-                clause.clause().span(),
-                ClockConfiguration::EventPosition {
-                    sequence_authority: "events".into(),
-                },
-            )
-        })
-        .collect();
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let graph = checked.value().package().checker_record().clone();
+    let selections = fsl_replay::spine::request_package_selections(
+        &fsl_replay::spine::RequestClocks::default(),
+        checked.value(),
+        &[parsed.value()],
+    )
+    .expect("the checked model supplies its temporal clock selection");
+    let emitted = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &selections,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        ))
+        .selections(&selections),
     )
     .expect("the producer emits the temporal package");
     assert!(emitted.omitted().is_empty());

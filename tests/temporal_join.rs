@@ -17,7 +17,9 @@ use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
 use filament_mltl::tl::wire::OwnerLimits;
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
-use fsl_eval::temporal::evidence::{ObligationKey, Relation, Settlement, Truth};
+use fsl_eval::temporal::evidence::{
+    ObligationKey, Relation, TemporalEvidenceSettlement as Settlement, Truth,
+};
 use fsl_package::checked_views::Closure;
 use fsl_package::BarePackage;
 use ix_trace_rs::trace;

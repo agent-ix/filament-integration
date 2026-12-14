@@ -3,6 +3,7 @@
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_model_intake::package_input;
+use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::{AssemblyRefusal, PackageDeclarations},
@@ -70,7 +71,7 @@ pub fn assemble(
             path: "model-values.native",
             bytes: text.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("original source parses");
@@ -148,8 +149,7 @@ pub fn imported_unit(
         .units()
         .find(|unit| {
             let actual: Value =
-                serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&unit.key()))
-                    .expect("actual original ID");
+                serde_json::to_value(structural_id(&unit.key())).expect("actual original ID");
             actual["path"]
                 == json!([
                     "scalar_type",

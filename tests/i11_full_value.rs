@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Agent-IX
 //! Full independent native values through the real public qualification assembly.
 //!
-//! Existing test-support selections run no lifecycle cases or generated parity
-//! units. These tests accept only the native whole-value/staging behavior; they
-//! provide no lifecycle, generated-parity or all-parts qualification acceptance.
+//! These tests run FSL's real lifecycle matrix and its default generated-parity
+//! count through the public qualification assembly, with no test-only override
+//! of either.
 //!
 //! The historical packet's descriptor echo predates the explicit constructor-facts
 //! reference. Only `original_descriptor` is materialized from the supplied source
@@ -16,10 +16,10 @@ use std::path::{Path, PathBuf};
 
 use filament_integration::i11::{I11Limits, IsolatedI11Facade};
 use filament_observation::authority::{self, query};
+use fsl_qualification::qualification::runtime_i11::NativeI11Caller;
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use xtask::qualification::runtime_i11::NativeI11Caller;
 
 const CASES: [&str; 5] = [
     "initial",
@@ -47,7 +47,7 @@ fn expected(case: &str) -> Value {
     expected
 }
 
-fn comparison_details(execution: &xtask::qualification::Execution) -> Value {
+fn comparison_details(execution: &fsl_qualification::qualification::Execution) -> Value {
     fn differences(actual: &Value, expected: &Value, path: &str, found: &mut Vec<String>) {
         if found.len() >= 16 || actual == expected {
             return;
@@ -194,23 +194,20 @@ impl Corpus {
         }));
     }
 
-    fn execute(&self) -> xtask::qualification::Execution {
+    fn execute(&self) -> fsl_qualification::qualification::Execution {
         fs::write(
             self.root.path().join("complete-v1.json"),
             serde_json::to_vec(&self.document).expect("authored corpus serialization"),
         )
         .expect("corpus document");
-        xtask::qualify::execute_with_i11(
-            &xtask::qualify::QualifyInputs {
-                fspec: self.fspec.path().to_owned(),
-                operands: vec![
+        fsl_qualification::qualify::execute_with_i11(
+            &fsl_qualification::qualify::QualifyInputs::new(
+                self.fspec.path().to_owned(),
+                vec![
                     OsString::from("--corpus"),
                     self.root.path().as_os_str().to_owned(),
                 ],
-                matrix: Some(Vec::new()),
-                parity: None,
-                parity_count: Some(0),
-            },
+            ),
             None,
             &caller(),
         )

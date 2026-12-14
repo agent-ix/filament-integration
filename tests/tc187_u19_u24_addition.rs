@@ -79,15 +79,19 @@ fn original_additions_retain_their_units_and_exact_unpaid_retention() {
                     charge_point: ChargePoint::UnitResultRetain
                 }
             );
-            let graph = original.package.package().graph();
+            let graph = original.package.package().checker_record();
+            let identity = graph
+                .function_identity(name)
+                .expect("original function identity");
             let function = graph
-                .function_by_identity(
-                    graph
-                        .function_identity(name)
-                        .expect("original function identity"),
-                )
+                .checked()
+                .functions()
+                .function_by_identity(&identity)
                 .expect("original function");
-            assert_eq!(evaluation.location.as_ref(), Some(function.body.location()));
+            assert_eq!(
+                evaluation.location.as_ref(),
+                Some(function.body().location())
+            );
         }
         source::assert_ledger(
             &meter,

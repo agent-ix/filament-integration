@@ -23,7 +23,7 @@ use filament_contract_ir::{
 use filament_eval::FamilyOutcome;
 use filament_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
 use filament_semantic_value::loss::ValueLoss;
-use fsl_package::emit_checked;
+use fsl_package::{emit, EmitRequest};
 use ix_trace_rs::trace;
 
 #[derive(Clone, Copy)]
@@ -154,9 +154,11 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
         }
     }
     let producer = family_checked_ieee_source::checked(&source);
-    let emission = emit_checked(
+    let emission = emit(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("original IEEE source emits");
     assert!(emission.omitted().is_empty());
@@ -213,20 +215,23 @@ fn observe() {
                       arguments: &[(String, IeeeValue)],
                       work: u64,
                       symbol: &str| {
-        let graph = authority.graph();
+        let graph = authority.checker_record();
+        let identity = graph.function_identity(name).expect("source identity");
         let function = graph
-            .function_by_identity(graph.function_identity(name).expect("source identity"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("checked body");
         let mut meter = Meter::new(family_scalar_limits::limits(work));
         let evaluation = fsl_eval::value::evaluate_closed_with_frame(
             &authority,
-            function.body,
-            function.slots,
+            function.body(),
+            function.slots(),
             arguments
                 .iter()
                 .map(|(_, value)| Value::Float(*value))
                 .collect(),
-            function.formed_units,
+            function.formed_units(),
             &mut meter,
         )
         .expect("checked IEEE body evaluation");

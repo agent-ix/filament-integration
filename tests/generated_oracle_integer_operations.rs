@@ -179,7 +179,7 @@ fn original_integer_operations_agree_with_generated_native_observations() {
     let producer = family_checked_source::checked(&source);
     let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .expect("original checked source emits");
@@ -269,25 +269,27 @@ fn observe() {
             items[index].operation
         );
         let identity = authority
-            .graph()
+            .checker_record()
             .function_identity(row.name)
             .expect("authored function identity");
         let function = authority
-            .graph()
-            .function_by_identity(identity)
+            .checker_record()
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("actual checked body");
         for (arguments, expected_case) in input_cases(row) {
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
                 let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
-                    function.body,
-                    function.slots,
+                    function.body(),
+                    function.slots(),
                     arguments
                         .iter()
                         .map(|value| Value::Integer(Integer::from(*value)))
                         .collect(),
-                    function.formed_units,
+                    function.formed_units(),
                     &mut meter,
                 )
                 .expect("public checked body evaluation");

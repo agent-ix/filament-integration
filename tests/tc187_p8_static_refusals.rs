@@ -16,7 +16,7 @@ use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_semantics::{
-    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
+    check::{CheckCause, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, SelectedModels},
@@ -64,7 +64,7 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
         "tc187-p8-refusals.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -117,20 +117,23 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect_err("invalid source must refuse checking");
+    let [refusal] = refusals.as_slice() else {
+        panic!("one original refusal: {refusals:?}");
+    };
     assert_eq!(
-        refusals,
-        vec![SemanticCheckRefusal {
-            location: ExpressionLocation::at(
-                ExpressionOwner::Body {
-                    function: "bad".to_owned(),
-                    index: 0
-                },
-                &[0]
-            ),
-            cause: Box::new(CheckCause::IllTyped(cause))
-        }]
+        refusal.location,
+        ExpressionLocation::at(
+            ExpressionOwner::Body {
+                function: "bad".to_owned(),
+                index: 0
+            },
+            &[0]
+        )
     );
-    let refusal = &refusals[0];
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::IllTyped(actual) if *actual == cause
+    ));
     let expected = if cause == IllTypedCause::OperatorIneligible {
         "ill_typed/operator-ineligible"
     } else {
@@ -223,7 +226,7 @@ fn native(
             meter.admitted_charges().is_empty(),
             "{operator:?}: ordered charges"
         );
-        assert_eq!(LimitKind::ALL.len(), 10);
+        assert_eq!(LimitKind::ALL.len(), 11);
         for kind in LimitKind::ALL {
             assert_eq!(meter.consumed(kind), 0, "{operator:?}: {kind:?}");
         }

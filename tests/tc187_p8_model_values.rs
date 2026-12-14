@@ -7,6 +7,7 @@ use ix_trace_rs::trace;
 
 use std::collections::BTreeMap;
 
+use filament_checked::{model::function::FormedUnits, node::CheckedNode};
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     ComparisonOperator, IllTyped, IllTypedCause, Integer, LimitKind, Meter, Outcome, Quantity,
@@ -19,6 +20,7 @@ use filament_semantic_value::{
         QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
     },
 };
+use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
@@ -65,10 +67,10 @@ fn mismatch(body: &str, clock: bool, selected: &str) {
     let [refusal] = refusals.as_slice() else {
         panic!("one original refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
     assert_eq!(
         refusal.cause.catalog_code().map(|code| code.to_string()),
         Some("ill_typed/type-mismatch".to_owned())
@@ -139,10 +141,12 @@ fn u36_calls_and_incompatible_operations_keep_original_source_loci() {
     );
     assert_eq!(
         package
-            .graph()
+            .checker_record()
+            .checked()
+            .functions()
             .function_state(1)
             .expect("actual call function")
-            .name,
+            .name(),
         "observe"
     );
     for arg in ["3 F::s", "3 s"] {
@@ -202,7 +206,7 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
         "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1);",
         false,
     );
-    let table = context.graph().scope().types().units();
+    let table = context.checker_record().scope().types().units();
     let rq = Quantity::new(exact(3), r.id());
     let fq = Quantity::new(exact(3), f.id());
     let mut meter = Meter::new(limits());
@@ -244,24 +248,22 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
     }
 }
 
-fn selected(
-    package: &CheckedPackage,
-    whole: bool,
-) -> (
-    fsl_semantics::check::CheckedNode<'_>,
-    usize,
-    &fsl_semantics::check::FormedUnits,
-) {
-    let function = package.graph().function_state(0).expect("original observe");
-    assert_eq!(function.name, "observe");
+fn selected(package: &CheckedPackage, whole: bool) -> (CheckedNode<'_>, usize, &FormedUnits) {
+    let function = package
+        .checker_record()
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("original observe");
+    assert_eq!(function.name(), "observe");
     if whole {
-        (function.body, function.slots, function.formed_units)
+        (function.body(), function.slots(), function.formed_units())
     } else {
-        let children = function.body.children();
+        let children = function.body().children();
         let [left, _] = children.as_slice() else {
             panic!("original Boolean equality wrapper");
         };
-        (*left, function.slots, function.formed_units)
+        (*left, function.slots(), function.formed_units())
     }
 }
 
@@ -356,7 +358,7 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
             &format!("function observe using v(): Boolean pure {{ ({expr}) = ({expr}) }}"),
             false,
         );
-        let table = package.graph().scope().types().units();
+        let table = package.checker_record().scope().types().units();
         let left = Quantity::new(exact(3), r.id());
         let right = Quantity::new(exact(if divide { 3 } else { 2 }), other.id());
         let a = table.resolve(&left).expect("actual R operand");
@@ -430,7 +432,7 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     let original = model::assemble(&source, false).expect("original owner unit acquisition");
     let r = model::imported_unit(&original, "acme/rpc", "s");
     let d = original_local(&original, &source, "dsec");
-    let table = package.graph().scope().types().units();
+    let table = package.checker_record().scope().types().units();
     let mut scope = UnitScope::new(table);
     let three = Quantity::new(exact(3), r.id());
     let one = Quantity::new(exact(1), r.id());
@@ -539,8 +541,7 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             Some(ratio.clone()),
             "original class root ratio {names:?}"
         );
-        let id = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&row.key))
-            .expect("actual row owner");
+        let id = serde_json::to_value(structural_id(&row.key)).expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");
         assert_eq!(id["path"][1], "dimension_equivalence");
@@ -624,7 +625,7 @@ fn u40_conflicting_cycle_retains_every_original_declaration_in_order() {
     let bad = "dimension F::Time ~ G::Time by 1 F::s = 1001 G::ms;";
     let source = model::source(&format!("{} {} {bad}", model::RG, model::RF), true);
     let refusal = model::assemble(&source, false).expect_err("original closing ratio conflicts");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one cycle refusal: {refusal:?}");
     };
     assert_eq!(
@@ -668,7 +669,7 @@ fn u38_missing_mass_unit_and_unanchored_force_keep_original_named_causes() {
     ] {
         let source = model::source(body, false);
         let refusal = model::assemble(&source, true).expect_err("original mass use refuses");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("one first mass refusal: {refusal:?}");
         };
         assert_eq!(
@@ -732,7 +733,7 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
     let bad = "dimension Torque ~ Energy by 1 N_m = 2 J;";
     let source = model::source(&format!("{TORQUE} {bad}"), false);
     let refusal = model::assemble(&source, false).expect_err("incompatible derived root ratio");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one derived ratio refusal: {refusal:?}");
     };
     assert_eq!(error.span, span(&source, bad));
@@ -758,7 +759,7 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
     );
     mismatch(&format!("{TORQUE} function observe using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}"),false,"convert<Quantity<J>>(1 N_m)");
     let context = model::checked(TORQUE, false);
-    let table = context.graph().scope().types().units();
+    let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(1), torque.id());
     let mut meter = Meter::new(limits());
     assert_eq!(
@@ -812,7 +813,7 @@ fn u38_u40_unconverted_source_operations_and_unrelated_conversion_refuse() {
     let f = model::imported_unit(&original, "acme/flow", "s");
     let m = model::imported_unit(&original, "acme/rpc", "m");
     let context = model::checked(model::RF, false);
-    let table = context.graph().scope().types().units();
+    let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(3), f.id());
     let mut meter = Meter::new(limits());
     assert_eq!(
@@ -862,7 +863,7 @@ fn characterize_missing_equivalent_conversion(
     assert_eq!(rsize.div(&target_size), Some(exact(ratio)));
     assert_ne!(r.dimension_node(), target.dimension_node());
     let context = model::checked(equivalence, clock);
-    let table = context.graph().scope().types().units();
+    let table = context.checker_record().scope().types().units();
     assert_eq!(
         table.get(r.id()),
         Some(&QuantityUnit::Declared(Box::new(r.clone())))

@@ -36,10 +36,10 @@ const WORK: [u64; 5] = [1024, 0, 1, 2, 3];
 /// crate's driver so the generated oracle receives the same model members FSL evaluates.
 const MEMBERS: &str = r#"
 fn colors(source: &str, document: &str) -> std::collections::BTreeMap<String, filament_semantic_value::enumeration::EnumValue> {
-    let compiled = fsl_replay::compile_admitted(
+    let compiled = fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit { source: fsl_replay::SourceIdentity::new("agent-ix", "enum-comparison"), package_name: "agent-ix/enum-comparison".to_owned(), path: "enum-comparison.native", bytes: source.as_bytes() },
         &fsl_model_intake::package_input([document.as_bytes()]).expect("original colors model intake"), &fsl_replay::DependencyInput::default(), fsl_replay::StageLimits::default(), fsl_replay::ReplayLimits::default(),
-    ).expect("original colors source compiles");
+    )).expect("original colors source compiles");
     let wire: serde_json::Value = serde_json::from_slice(compiled.package().bytes()).expect("emission JSON");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().expect("features") { evidence.support_feature(feature.as_str().expect("feature")); }
@@ -67,7 +67,7 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
             path: "enum-comparison.native",
             bytes: ACME_COLORS_COMPARISON_SOURCE.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("the FSpec native source parses");
@@ -80,17 +80,19 @@ fn model_owned_enum_equality_agrees_with_the_generated_oracle() {
     .expect("the FSpec colors model admits");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/enum-comparison".to_owned(),
-        models.value(),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/enum-comparison".to_owned(),
+            models.value(),
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("the unit checks");
     let package = checked.value().package();
     let emitted = fsl_replay::spine::package(
         checked.value(),
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .expect("the package emits");
@@ -190,19 +192,22 @@ let red = &members["Red"];
         let ClaimDisposition::Generated(generated) = &claim.result else {
             panic!("{name} generates: {:?}", claim.result);
         };
-        let function = package
-            .graph()
-            .function_by_identity(package.graph().function_identity(name).expect("identity"))
+        let checker = package.checker_record();
+        let identity = checker.function_identity(name).expect("identity");
+        let function = checker
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("original comparison body");
         for work in WORK {
             let mut meter = Meter::new(family_scalar_limits::limits(work));
             meter.enable_charge_capture(64, 256);
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
-                function.body,
-                function.slots,
+                function.body(),
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut meter,
             )
             .expect("checked-body evaluation");
@@ -264,13 +269,20 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
         generated_oracle::execute_with(
             &output.artifacts,
             &driver,
-            concat!(
-                "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
-                "fsl-replay = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
-                "fsl-model-intake = { git = \"https://github.com/agent-ix/filament-spec-language\", branch = \"main\" }\n",
-                "filament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", branch = \"main\" }\n",
-                "filament-semantic-value = { git = \"https://github.com/agent-ix/filament-semantic-value\", branch = \"main\" }\n",
-                "serde_json = \"1\"\n",
+            &format!(
+                concat!(
+                    "filament-eval = {{ {}, default-features = false }}\n",
+                    "fsl-replay = {{ {} }}\n",
+                    "fsl-model-intake = {{ {} }}\n",
+                    "filament-contract-model = {{ {} }}\n",
+                    "filament-semantic-value = {{ {} }}\n",
+                    "serde_json = \"1\"\n",
+                ),
+                filament_contract_codegen::EVAL_DEPENDENCY_SOURCE,
+                filament_contract_codegen::FSL_REPLAY_DEPENDENCY_SOURCE,
+                filament_contract_codegen::FSL_REPLAY_DEPENDENCY_SOURCE,
+                filament_contract_codegen::MODEL_DEPENDENCY_SOURCE,
+                filament_contract_codegen::SEMANTIC_VALUE_DEPENDENCY_SOURCE,
             ),
         ),
         expected

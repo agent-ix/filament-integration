@@ -11,7 +11,8 @@ use filament_exact::{
 use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
 use filament_specification::{vectors_of, TestCase};
 use fsl_replay::{
-    AdmittedContext, AdmittedUnit, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
+    AdmittedContext, AdmittedUnit, CompileRequest, CompileUnit, DependencyInput, ReplayLimits,
+    StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -39,7 +40,7 @@ fn rational(n: i64, d: i64) -> Rational {
 }
 
 fn admitted(source: &str) -> AdmittedContext {
-    fsl_replay::compile_admitted(
+    fsl_replay::compile_admitted(CompileRequest::new(
         CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
             package_name: "agent-ix/scalar-operations".to_owned(),
@@ -50,7 +51,7 @@ fn admitted(source: &str) -> AdmittedContext {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("identical original source admits")
     .into_parts()
     .1
@@ -126,10 +127,12 @@ fn conversion(
     let context = admitted(&source);
     let name = "observe";
     let function = package
-        .graph()
+        .checker_record()
+        .checked()
+        .functions()
         .function_by_identity(
-            package
-                .graph()
+            &package
+                .checker_record()
                 .function_identity(name)
                 .expect("authored observe identity"),
         )
@@ -148,10 +151,10 @@ fn conversion(
     let mut source_meter = new_meter();
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         package,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut source_meter,
     )
     .expect("actual closed conversion evaluates");
@@ -166,7 +169,7 @@ fn conversion(
     match &source_outcome {
         Outcome::Completed(_) => assert!(evaluated.location.is_none()),
         Outcome::Incomplete(_) => {
-            assert_eq!(evaluated.location, Some(function.body.location().clone()))
+            assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
         other => panic!("conversion completion or metered stop: {other:?}"),
     }
@@ -410,18 +413,20 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
         let context = admitted(&source);
         let name = "observe";
         let function = package
-            .graph()
+            .checker_record()
+            .checked()
+            .functions()
             .function_by_identity(
-                package
-                    .graph()
+                &package
+                    .checker_record()
                     .function_identity(name)
                     .expect("authored identity"),
             )
             .expect("original checked equality body");
-        let NodeKind::Equality(_, _, left, _) = function.body.kind() else {
-            panic!("authored quantity equality: {:?}", function.body.kind());
+        let NodeKind::Equality(_, _, left, _) = function.body().kind() else {
+            panic!("authored quantity equality: {:?}", function.body().kind());
         };
-        let selected = function.body.at(*left);
+        let selected = function.body().at(*left);
         let ValueType::Quantity(original_unit) = selected.value_type() else {
             panic!("original operand has a quantity type");
         };
@@ -447,9 +452,9 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
                 selected,
-                function.slots,
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut source_meter,
             )
             .expect("original selected quantity subtree evaluates");

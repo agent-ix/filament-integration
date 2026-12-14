@@ -133,14 +133,17 @@ fn check_operation(
         panic!("quantity operation family");
     };
     assert!(evaluation.losses.is_empty());
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
+    let identity = graph.function_identity(name).expect("original identity");
     let function = graph
-        .function_by_identity(graph.function_identity(name).expect("original identity"))
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original function");
     let node = if child {
-        function.body.children()[0]
+        function.body().children()[0]
     } else {
-        function.body
+        function.body()
     };
     if name == "offsetCancelled" {
         let Outcome::Completed(Value::Quantity(q)) = outcome else {
@@ -283,7 +286,7 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("refused original source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -326,14 +329,12 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
             "ill_typed/type-mismatch"
         );
     }
-    assert_eq!(
-        *refusal.cause,
-        if nonzero {
-            CheckCause::Unproved(Obligation::Nonzero)
-        } else {
-            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
-        }
-    );
+    match (nonzero, refusal.cause.as_ref()) {
+        (true, CheckCause::Unproved(Obligation::Nonzero)) => {}
+        (false, CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)) => {}
+        (true, _) => panic!("nonzero refusal must identify the unproved Nonzero obligation"),
+        (false, _) => panic!("type refusal must identify ill_typed/type-mismatch"),
+    }
     let region = regions
         .refusal_region(refusal)
         .expect("original refused source region");
@@ -482,7 +483,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     let checked = original
         .package
         .package()
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &expression,
@@ -546,7 +547,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         source::accounting(&meter, &events, [1, 0, 0, work, work, 0]);
         assert_eq!(
             evaluation.location.as_ref(),
-            Some(checked.root().location())
+            Some(checked.term().body().root().location())
         );
     }
 }
@@ -612,15 +613,16 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
     }
-    let graph = original.package.package().graph();
+    let graph = original.package.package().checker_record();
+    let identity = graph
+        .function_identity("areaMetres")
+        .expect("original let identity");
     let function = graph
-        .function_by_identity(
-            graph
-                .function_identity("areaMetres")
-                .expect("original let identity"),
-        )
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("original let function");
-    let children = function.body.children();
+    let children = function.body().children();
     let [power, _conversion] = children.as_slice() else {
         panic!("original let operands");
     };
@@ -628,9 +630,9 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         original.package.package(),
         *power,
-        function.slots,
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut preparation,
     )
     .expect("original power preparation");
@@ -890,7 +892,7 @@ fn genuine_compound_values_retain_separate_source_and_owner_conversion_evidence(
         fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
         "quantity-operations.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("compound target parse returns diagnostics");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -38,7 +38,7 @@ fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
         SourceIdentity::new("agent-ix", "tc187-u30-u31"),
         "tc187-u30-u31.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the selected public case parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -78,7 +78,7 @@ enum MissingNamespace {
 fn assert_assembly_missing(declarations: &str, name: &str, namespace: MissingNamespace) {
     let text = source(declarations);
     let refusal = assemble(&text).expect_err("the unit namespace miss refuses assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one typed missing-name refusal for {name}: {refusal:?}");
     };
     match (namespace, &error.cause) {
@@ -163,8 +163,12 @@ fn public_u30_quantity_parameter_uses_ms_and_refuses_other_units_or_names() {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect("f(3 ms) checks without evaluation or charge");
-    let callable = checked.callable("f").expect("f is publicly callable");
-    match callable.parameters {
+    let callable = checked
+        .checked()
+        .functions()
+        .callable("f")
+        .expect("f is publicly callable");
+    match callable.parameters() {
         [(name, ValueType::Quantity(unit))] if name == "d" => {
             assert_eq!(unit, &ms, "f's parameter names the declared ms node");
         }
@@ -213,15 +217,19 @@ fn public_u31_result_names_ms_and_refuses_a_converted_s_result() {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect("returning d checks");
-    let callable = checked.callable("f").expect("f is publicly callable");
-    let [(_, ValueType::Quantity(parameter_unit))] = callable.parameters else {
+    let callable = checked
+        .checked()
+        .functions()
+        .callable("f")
+        .expect("f is publicly callable");
+    let [(_, ValueType::Quantity(parameter_unit))] = callable.parameters() else {
         panic!(
             "f's parameter resolves to a quantity: {:?}",
-            callable.parameters
+            callable.parameters()
         );
     };
-    let ValueType::Quantity(result_unit) = callable.result else {
-        panic!("f's result resolves to a quantity: {:?}", callable.result);
+    let ValueType::Quantity(result_unit) = callable.result() else {
+        panic!("f's result resolves to a quantity: {:?}", callable.result());
     };
     assert_eq!(
         parameter_unit, result_unit,

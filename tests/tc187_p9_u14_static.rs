@@ -96,7 +96,7 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
             fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u14-static"),
             "tc187-u14-static.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("original U14 source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -187,10 +187,13 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
         let [refusal] = refusals.as_slice() else {
             panic!("{operation}: one static refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::IllTyped(IllTypedCause::TypeMismatch),
-            "{operation}"
+        assert!(
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+            ),
+            "{operation}: {:?}",
+            refusal.cause
         );
         assert_eq!(refusal.cause.code().as_str(), "ill_typed", "{operation}");
         assert_eq!(

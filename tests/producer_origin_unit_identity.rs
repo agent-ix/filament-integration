@@ -10,7 +10,7 @@ use filament_semantic_value::{
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
 use fsl_foundation::SourceIdentity;
-use fsl_replay::{CompileUnit, ReplayLimits, StageLimits};
+use fsl_replay::{CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use ix_trace_rs::trace;
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
@@ -103,7 +103,7 @@ fn meter() -> Meter {
 fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     let package_name = "p".repeat(16_777_216 / 32);
     let source = source();
-    let compiled = fsl_replay::compile_admitted(
+    let compiled = fsl_replay::compile_admitted(CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("test", "it-016-retained-units"),
             package_name,
@@ -114,7 +114,7 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
         &fsl_replay::spine::DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("FSL admits the authored source");
     let context = compiled.context();
     let mut roots = context

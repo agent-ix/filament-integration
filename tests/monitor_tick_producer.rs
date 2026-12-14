@@ -92,6 +92,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::{Activation, CheckedFormula};
 use filament_contract_ir::CheckedNodeId;
 use filament_contract_runtime::monitor::{
@@ -104,7 +105,6 @@ use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationC
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorTarget;
-use fsl_semantics::check::FormulaNode;
 use fsv_failing_allocator::{arm, disarm, FailingAllocator};
 use ix_trace_rs::trace;
 
@@ -253,7 +253,7 @@ fn prepare_fixture(
     let root = fixture.into_root();
     let plan = root.plan();
     let reference = Reference {
-        formula: plan.program().formula().evaluator_view(),
+        formula: plan.program().formula().clone(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()
@@ -285,6 +285,13 @@ fn prepare_fixture(
         interval: plan.intervals().first().map_or(0, |i| i.0.index() as u64),
     };
     let capacities = plan.buffers().iter().map(|(_, c)| *c).collect();
+    let facts = root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .temporal_clause_facts()
+        .first()
+        .expect("original temporal clause facts");
     let mut holds: Vec<(usize, usize)> = plan
         .program()
         .formula()
@@ -292,7 +299,7 @@ fn prepare_fixture(
         .iter()
         .enumerate()
         .filter_map(|(index, node)| match node {
-            FormulaNode::Holds { span } => Some((span.start, index)),
+            FormulaNode::Holds => facts.atom_span(index).map(|span| (span.start, index)),
             _ => None,
         })
         .collect();

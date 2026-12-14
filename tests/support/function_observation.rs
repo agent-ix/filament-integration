@@ -153,7 +153,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
             path: "oracle-function.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &fsl_replay::ModelPackageInput::new(),
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
@@ -162,7 +162,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        acquired.package().bytes(),
+        acquired.package().package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {
@@ -185,6 +185,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
             value_occurrences: 1024,
             work_units: work,
             result_units: 1024,
+            projection_bytes: 1024,
         };
         let arguments = vec![
             Value::Integer(Integer::from(4_i64)),
@@ -232,7 +233,7 @@ fn actual_function_and_fresh_fsl_session_agree() {
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
         let authority = registry
-            .begin_call(
+            .begin_call_default(
                 &selection,
                 arguments.clone(),
                 &environment,

@@ -52,9 +52,11 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("lock-selected model input");
     let producer = checked(&source, &model);
-    let emitted = fsl_package::emit_checked(
+    let emitted = fsl_package::emit(
         &producer,
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("original protocol equality emits");
     assert!(emitted.omitted().is_empty());
@@ -105,7 +107,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         left: operand(0),
         right: operand(1),
     };
-    let acquisition = fsl_replay::compile_admitted(
+    let acquisition = fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
             package_name: "agent-ix/protocol-equality".to_owned(),
@@ -116,7 +118,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         &fsl_replay::DependencyInput::default(),
         Default::default(),
         Default::default(),
-    )
+    ))
     .expect("actual protocol source context");
     let lowered = package.lower(
         std::slice::from_ref(&item.node_id),
@@ -157,14 +159,15 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     };
     let checked = checked(&source, &model);
     let protocol = checked
-        .graph()
+        .checker_record()
+        .checked()
         .protocol("Inspect")
         .expect("original checked protocol");
-    let [slot] = protocol.slots.bodies.as_slice() else {
+    let [slot] = protocol.slots().bodies() else {
         panic!("one original finish body");
     };
-    let finish = protocol.finish.as_ref().expect("actual finish identity");
-    assert_eq!(slot.node, finish.0);
+    let (finish_node, _) = protocol.finish().expect("actual finish identity");
+    assert_eq!(slot.node(), finish_node);
     let correspondence = package
         .checked_term_data()
         .expect("original protocol term data")
@@ -189,7 +192,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     assert!(correspondence.location.path.is_empty());
     match (
         &correspondence.location.origin,
-        &slot.body.root().location().origin,
+        &slot.body().root().location().origin,
     ) {
         (
             filament_contract_ir::CheckedProtocolLocationOrigin::TypeDeclaration { name: emitted },
@@ -197,38 +200,37 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         ) => assert_eq!(emitted.as_ref(), checked.as_str()),
         other => panic!("original protocol body location correspondence: {other:?}"),
     }
-    let input_slot = protocol
-        .slots
-        .binders
+    let scopes = protocol.slots().scopes();
+    let input_slot = scopes
+        .binders()
         .iter()
-        .position(|binder| binder.name == "input")
+        .position(|binder| binder.name() == "input")
         .expect("original model input binder");
     assert!(
-        protocol.slots.readers[input_slot].readers.is_empty(),
+        scopes.readers()[input_slot].1.is_empty(),
         "the compared finish does not read the unbound model input"
     );
-    let outcome_slot = protocol
-        .slots
-        .binders
+    let outcome_slot = scopes
+        .binders()
         .iter()
-        .position(|binder| binder.name == "outcome")
+        .position(|binder| binder.name() == "outcome")
         .expect("original outcome binder slot");
-    let function = checked
-        .graph()
-        .function_by_identity(
-            checked
-                .graph()
-                .function_identity("makePair")
-                .expect("actual constructor"),
-        )
+    let checker = checked.checker_record();
+    let identity = checker
+        .function_identity("makePair")
+        .expect("actual constructor");
+    let function = checker
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("actual constructor body");
     let mut input_meter = Meter::new(family_scalar_limits::limits(1024));
     let input = fsl_eval::value::evaluate_closed_with_frame(
         &checked,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut input_meter,
     )
     .expect("original source constructor");
@@ -248,15 +250,13 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         ]
     ));
     let filament_exact::ValueType::Composite(owner_key) =
-        &protocol.slots.binders[outcome_slot].value_type
+        scopes.binders()[outcome_slot].value_type()
     else {
         panic!("original finish binder nominal owner");
     };
     assert_eq!(composite.declaration(), owner_key);
-    assert!(protocol.slots.binders[outcome_slot]
-        .value_type
-        .admits(&input));
-    assert_eq!(slot.slot_names[outcome_slot], "outcome");
+    assert!(scopes.binders()[outcome_slot].value_type().admits(&input));
+    assert_eq!(slot.slot_names()[outcome_slot], "outcome");
     let mut expected = vec![format!("source input: {input:?}")];
     let mut driver = format!(
         r#"
@@ -277,7 +277,7 @@ let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
 evidence.support_feature("filament.protocol.finite-global/v1");
 evidence.insert_domain_package_document("acme/orders",model).unwrap();
-let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
+let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {panic!("source package");};
 let declarations=package.resolved_graph().nodes.iter().filter(|node|node.declaration.as_ref().is_some_and(|decl|decl.qualified_name.iter().map(AsRef::as_ref).eq(["makePair"]))).collect::<Vec<_>>();
 let [declaration]=declarations.as_slice() else {panic!("original constructor declaration");};
 let key=acquired.context().wire_graph().key(&declaration.node_id).expect("actual source constructor key");
@@ -294,14 +294,18 @@ let input=filament_exact::tuple(&shape,declaration.key().clone(),vec![Value::Boo
 println!("IT019_OBSERVATION source input: {:?}",input);
 "#);
     for work in [1024, 0, 1] {
-        let mut frame = vec![None; protocol.slots.binders.len()];
+        let mut frame = vec![None; scopes.binders().len()];
         frame[outcome_slot] = Some(input.clone());
         let mut meter = Meter::new(family_scalar_limits::limits(work));
         let current = fsl_semantics::model::object_environment::ObjectEnvironment::new(
             filament_semantic_value::object_closure::ObjectClosure::default(),
         );
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
-            &checked, &slot.body, frame, &current, &mut meter,
+            &checked,
+            slot.body(),
+            frame,
+            &current,
+            &mut meter,
         )
         .expect("original public finish slot evaluation");
         let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -320,7 +324,7 @@ println!("IT019_OBSERVATION source input: {:?}",input);
             );
             assert_eq!(
                 evaluation.location.as_ref(),
-                Some(slot.body.root().location())
+                Some(slot.body().root().location())
             );
             assert!(meter.admitted_charges().is_empty());
             for kind in LimitKind::ALL {
@@ -347,7 +351,7 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
         "protocol-equality.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original protocol source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

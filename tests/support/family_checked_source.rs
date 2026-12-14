@@ -11,7 +11,7 @@ pub fn checked(source: &str) -> CheckedUnit {
             path: "scalar-operations.native",
             bytes: source.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("original source parses and forms");
@@ -24,11 +24,13 @@ pub fn checked(source: &str) -> CheckedUnit {
     .expect("original source selections admit");
     spine::check(
         parsed.value(),
-        "agent-ix/scalar-operations".to_owned(),
-        models.value(),
-        &spine::DependencyInput::default(),
-        spine::SpineLimits::default(),
-        &cancel,
+        spine::UnitCheckOptions::new(
+            "agent-ix/scalar-operations".to_owned(),
+            models.value(),
+            &spine::DependencyInput::default(),
+            spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("original source checks")
     .into_value()

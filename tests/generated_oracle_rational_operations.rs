@@ -195,7 +195,7 @@ fn original_rational_arithmetic_agrees_with_generated_native_observations() {
     let producer = family_checked_source::checked(&source);
     let emitted = fsl_replay::spine::package(
         &producer,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .expect("original Rational source emits");
@@ -265,17 +265,20 @@ fn observe() {
             row.name,
             items[index].operation
         );
-        let graph = authority.graph();
+        let graph = authority.checker_record();
+        let identity = graph.function_identity(row.name).expect("source identity");
         let function = graph
-            .function_by_identity(graph.function_identity(row.name).expect("source identity"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("checked body");
         for case in row.cases {
             for work in [1024, 0, 1] {
                 let mut meter = Meter::new(family_scalar_limits::limits(work));
                 let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                     &authority,
-                    function.body,
-                    function.slots,
+                    function.body(),
+                    function.slots(),
                     case.arguments
                         .iter()
                         .map(|(numerator, denominator)| {
@@ -292,7 +295,7 @@ fn observe() {
                             }
                         })
                         .collect(),
-                    function.formed_units,
+                    function.formed_units(),
                     &mut meter,
                 )
                 .expect("checked Rational body evaluation");

@@ -139,11 +139,14 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             },
             "{name} exact unpaid retention"
         );
-        let graph = original.package.package().graph();
+        let graph = original.package.package().checker_record();
+        let identity = graph.function_identity(name).expect("source identity");
         let function = graph
-            .function_by_identity(graph.function_identity(name).expect("source identity"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("source function");
-        let children = function.body.children();
+        let children = function.body().children();
         let [operation, _] = children.as_slice() else {
             panic!("{name}: equality children");
         };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The finite backend retains inferred domains and the typed integer-modulus renderer refusal.
+//! The finite backend settles an integer modulus over inferred domains as supported with one Kani harness.
 
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -29,8 +29,8 @@ fn finite_kani_registry() -> filament_driver::AdmittedRegistry {
 }
 
 #[test]
-#[trace("TC-097", "IT-017-SC-04", "FR-147-AC-3")]
-pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution() {
+#[trace("TC-097", "IT-017-SC-04")]
+pub(crate) fn inferred_modulus_domains_settle_supported_with_one_harness_without_execution() {
     let declaration = "function op using v(a: Int[0, 9], b: Int[1, 3]): Integer pure { a mod b }";
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -63,59 +63,48 @@ pub(crate) fn inferred_modulus_domains_retain_renderer_refusal_without_execution
     )
     .expect("typed FSL division request reaches negotiation");
     assert_eq!(driven.settlements.len(), 1, "result bound");
-    let filament_contract_codegen::Disposition::Unsupported { cause } = &driven.settlements[0]
+    let filament_contract_codegen::SettlementDisposition::Supported { backend } = &driven
+        .settlements[0]
         .backend
         .as_ref()
         .expect("backend settled")
         .disposition
     else {
         panic!(
-            "finite inferred domains retain the current renderer refusal: {:?}",
+            "a modulus claim settles supported (Codegen FR-057-AC-1): {:?}",
             driven.settlements
         );
     };
-    let filament_contract_codegen::Cause::KaniFormRefused {
-        form,
-        refusal,
-        backend,
-    } = cause
-    else {
-        panic!("native Kani renderer cause: {cause:?}");
-    };
     assert_eq!(backend, "kani");
-    assert_eq!(
-        form.operation_identity.as_deref(),
-        Some("filament.op.integer.mod")
-    );
-    let filament_contract_codegen::UnsupportedObligation::OperationNotRendered {
-        operation_identity,
-        derived_domains,
-    } = refusal
-    else {
-        panic!("native operation refusal: {refusal:?}");
+    let [item] = driven.generation().items.as_slice() else {
+        panic!("one generated Kani item: {:?}", driven.generation().items);
     };
-    assert_eq!(operation_identity, "filament.op.integer.mod");
-    assert_eq!(derived_domains.len(), 2);
-    for (domain, (expected_lower, expected_upper)) in
-        derived_domains.iter().zip([("0", "9"), ("1", "3")])
-    {
-        let filament_contract_codegen::DerivedDomain::IntegerRange {
-            bound,
-            lower,
-            upper,
-        } = domain
-        else {
-            panic!("inferred original finite integer domain: {domain:?}");
-        };
-        assert!(
-            driven.checked().term(bound).is_some(),
-            "original inferred bound belongs to the admitted package"
-        );
+    let filament_contract_codegen::KindOutput::Kani { harness, .. } = &item.output else {
+        panic!("expected Kani output, got {:?}", item.output);
+    };
+    let harness = harness
+        .as_ref()
+        .expect("supported modulus retains its one harness");
+    let identity = &harness.identity;
+    assert_eq!(identity.operation_identity, "filament.op.integer.mod");
+    let ranges = identity
+        .arguments
+        .iter()
+        .map(|argument| (argument.minimum, argument.maximum))
+        .collect::<Vec<_>>();
+    assert_eq!(ranges, [(0, 9), (1, 3)], "original operand domains");
+    for operand in &identity.inferred_operands {
+        let (lower, upper) = ranges[operand.position];
         assert_eq!(
-            (lower.as_str(), upper.as_str()),
-            (expected_lower, expected_upper)
+            (operand.lower.as_str(), operand.upper.as_str()),
+            (lower.to_string().as_str(), upper.to_string().as_str()),
+            "inferred operand {} keeps its source domain",
+            operand.position
+        );
+        assert!(
+            driven.checked().term(&operand.source_node_id).is_some(),
+            "inferred operand source belongs to the admitted package"
         );
     }
     assert!(driven.scalar_executions().is_empty(), "result bound");
-    assert!(driven.generation().items.is_empty(), "result bound");
 }

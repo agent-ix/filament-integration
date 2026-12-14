@@ -75,7 +75,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-imported-topology"),
         "tc187-u11-imported-topology.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -101,7 +101,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
 }
 
 fn first<'a>(id: &str, refusal: &'a AssemblyRefusal) -> &'a fsl_semantics::check::AssemblyError {
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: one first assembly refusal: {refusal:?}");
     };
     error

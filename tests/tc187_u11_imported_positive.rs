@@ -10,9 +10,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
-use fsl_package::{emit_checked, CheckedPackage};
+use fsl_package::wire_id::structural_id;
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::{
-    check::{wire_id::structural_id, Owner, PackageDeclarations},
+    check::{Owner, PackageDeclarations},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
     value::nominal_payload::NominalPayload,
 };
@@ -83,7 +84,7 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
         SourceIdentity::new("agent-ix", "tc187-u11-imported-positive"),
         "tc187-u11-imported-positive.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11r source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -170,9 +171,11 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
         &Rational::from_integer(Integer::zero())
     );
 
-    let emission = emit_checked(
+    let emission = emit(
         &CheckedPackage::link(checked),
-        fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &EmitRequest::new(fsl_package::EmitLimits::new(
+            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        )),
     )
     .expect("the checked imported unit emits");
     assert!(emission.omitted().is_empty());

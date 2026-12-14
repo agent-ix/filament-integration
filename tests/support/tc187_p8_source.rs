@@ -35,7 +35,7 @@ pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
             path: "tc187-p8.native",
             bytes: text.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("source intake succeeds")
@@ -57,11 +57,13 @@ pub fn checked(
     )?;
     spine::check(
         parsed,
-        package_name.to_owned(),
-        models.value(),
-        &spine::DependencyInput::default(),
-        spine::SpineLimits::default(),
-        &cancel,
+        spine::UnitCheckOptions::new(
+            package_name.to_owned(),
+            models.value(),
+            &spine::DependencyInput::default(),
+            spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .map(|checked| checked.into_value())
 }
@@ -70,7 +72,7 @@ pub fn checked(
 pub fn emitted(checked: &CheckedUnit, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
     let emission = spine::package(
         checked,
-        spine::PackageLimits::default(),
+        spine::PackageEmissionLimits::default(),
         &fsl_replay::Cancel::new(),
     )
     .expect("checked source emits");

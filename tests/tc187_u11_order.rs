@@ -38,7 +38,7 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-order"),
         "tc187-u11-order.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -79,7 +79,7 @@ fn edge(from: &str, to: &str) -> TopologyRetained {
 
 fn assert_first(id: &str, declarations: &str, cause: AssemblyCause, code: &str, selected: &str) {
     let (source, refusal) = refusal(declarations);
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one first assembly refusal: {refusal:?}");
     };
     assert_eq!(error.cause, cause, "{id} retained first defect");

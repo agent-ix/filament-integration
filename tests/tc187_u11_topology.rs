@@ -21,7 +21,7 @@ fn assemble(
         fsl_foundation::SourceIdentity::new("agent-ix", "tc187-u11-topology"),
         "tc187-u11.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -82,7 +82,7 @@ fn assert_refusal(
 ) {
     let (source, result) = assemble(declarations);
     let refusal = result.expect_err("the U11 topology must refuse before checking");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("{id}: exactly one typed assembly error: {refusal:?}");
     };
     assert_eq!(

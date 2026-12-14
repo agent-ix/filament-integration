@@ -12,10 +12,11 @@ use filament_exact::{
 };
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{vectors_of, TestCase};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
-    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
+    check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
 use ix_trace_rs::trace;
@@ -107,7 +108,7 @@ fn qsl_binary(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the decimal function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -163,7 +164,7 @@ fn qsl_convert(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-convert"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses decimal conversion");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -177,7 +178,11 @@ fn qsl_convert(
     )
     .expect("S3 assembles decimal conversion")
     .check(
-        filament_semantic_value::checking::CheckMode::Linked,
+        // These vectors compare runtime decimal conversion, including results
+        // outside the target range. Kernel mode leaves range obligations to
+        // evaluation; Linked mode rejects the unproved range before the
+        // runtime path is exercised.
+        filament_semantic_value::checking::CheckMode::Kernel,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
@@ -227,7 +232,7 @@ fn qsl_decimal_literal_with_denial(
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-literals"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses Decimal literal source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -786,7 +791,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d10"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses D10 type declaration");
     assert!(
@@ -806,7 +811,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         Err(refusal) => {
             assert!(
                 refusal
-                    .errors
+                    .errors()
                     .iter()
                     .all(|error| error.cause.code() == fsl_foundation::diagnostic::Code::IllTyped),
                 "D10 S3 must refuse as ill_typed: {refusal:?}"
@@ -849,7 +854,7 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ScalarLim
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-decimal-membership"),
         "decimal.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses membership function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1446,12 +1451,14 @@ fn d24() {
     }
 }
 
-fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
+const D25_WIDE_R: &str = "Decimal[0,1000;1,1;exact]";
+
+fn d25_source(body: &str, result: &str, r_type: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          type P = Decimal[0,1000;2,2;exact];\n\
-         type R = Decimal[0,1000;1,1;exact];\n\
+         type R = {r_type};\n\
          function f using v(p: P, r: R): {result} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
@@ -1459,7 +1466,7 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>>
         fsl_foundation::SourceIdentity::new("agent-ix", "ir669-d25"),
         "decimal.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses D25 source");
     assert!(
@@ -1485,31 +1492,62 @@ fn d25_source(body: &str, result: &str) -> Result<(), Vec<SemanticCheckRefusal>>
 }
 
 fn d25() {
-    d25_source("p + convert<P>(r)", "P").expect("S4 admits explicit conversion");
-    let refusals = d25_source("p + r", "P").expect_err("S4 refuses mixed Decimal profiles");
+    let refusals = d25_source("p + convert<P>(r)", "P", D25_WIDE_R)
+        .expect_err("S4 refuses an unproved conversion range");
+    let [refusal] = refusals.as_slice() else {
+        panic!("S4 must report one unproved-range refusal: {refusals:?}");
+    };
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::Unproved(Obligation::Range { .. })
+    ));
+    assert_eq!(
+        refusal
+            .cause
+            .catalog_code()
+            .expect("catalog cause")
+            .to_string(),
+        "undefined_expression/unproved-range"
+    );
+    // `convert<P>(r)` is the second operand of the body's `+`.
+    assert_eq!(
+        refusal.location.origin,
+        filament_semantic_value::location::ExpressionOwner::Body {
+            function: "f".to_owned(),
+            index: 0
+        }
+    );
+    assert_eq!(
+        (refusal.location.depth(), refusal.location.last_index()),
+        (1, Some(1))
+    );
+    d25_source("p + convert<P>(r)", "P", "Decimal[0,100;1,1;exact]")
+        .expect("S4 admits the conversion proved from the declared domain");
+    let refusals =
+        d25_source("p + r", "P", D25_WIDE_R).expect_err("S4 refuses mixed Decimal profiles");
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-profile refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
     for (body, result_type) in [
         ("let v = decimal(15,1) + decimal(225,2) in v", "P"),
         ("decimal(15,1) = decimal(150,2)", "Boolean"),
     ] {
-        let refusals = d25_source(body, result_type)
+        let refusals = d25_source(body, result_type, D25_WIDE_R)
             .expect_err("S4 refuses literals with no unique Decimal type");
         let [refusal] = refusals.as_slice() else {
             panic!("D25 {body} must have one ambiguous-literal refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
+        assert!(matches!(
+            refusal.cause.as_ref(),
             CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)
-        );
+        ));
     }
-    d25_source("p + decimal(15,1)", "P").expect("S4 types literal from P operand");
-    d25_source("decimal(15,1) + decimal(225,2)", "P")
+    d25_source("p + decimal(15,1)", "P", D25_WIDE_R).expect("S4 types literal from P operand");
+    d25_source("decimal(15,1) + decimal(225,2)", "P", D25_WIDE_R)
         .expect("S4 types literals from declared result");
 }
 
@@ -1675,10 +1713,10 @@ fn d28() {
         let [refusal] = refusals.as_slice() else {
             panic!("D28 {body} must have one type-mismatch refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
+        assert!(matches!(
+            refusal.cause.as_ref(),
             CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-        );
+        ));
     }
     let (outcome, _, _) = qsl_decimal_literal(
         "decimal(100,2) * decimal(3,0)",
@@ -1733,7 +1771,7 @@ fn d29() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the original D29 source");
         assert!(
@@ -1753,7 +1791,7 @@ fn d29() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir1344-d29"),
             "decimal.native",
             exact_source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the explicit exact counterpart");
         assert!(

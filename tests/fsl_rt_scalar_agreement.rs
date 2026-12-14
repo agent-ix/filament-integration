@@ -7,7 +7,8 @@ use filament_exact::{
     ScalarLimits, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
@@ -96,7 +97,7 @@ fn tc192_dispatches_every_lock_selected_row() {
                 pending_fsl_case(vector, "QSL-1389", "bounded result rejected at FSL S4")
             }
             "DIV-07" => {
-                div07_backend::inferred_modulus_domains_retain_renderer_refusal_without_execution();
+                div07_backend::inferred_modulus_domains_settle_supported_with_one_harness_without_execution();
                 pending_fsl_case(
                     vector,
                     "QSL-1389",
@@ -141,7 +142,7 @@ fn tc192_dispatches_every_lock_selected_row() {
 fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
     let mut declarations = assembled_source(source, "filament.value.complete/v1");
     if let Some(profile) = profile {
-        use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+        use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
         let role = match profile {
             DivisionProfile::Truncating => DefinitionRole::IntegerDivisionTruncating,
             DivisionProfile::Floor => DefinitionRole::IntegerDivisionFloor,
@@ -155,7 +156,11 @@ fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPac
     CheckedPackage::link(
         declarations
             .check(
-                filament_semantic_value::checking::CheckMode::Linked,
+                // These cases compare runtime scalar behavior, including zero
+                // divisors. Kernel mode leaves definedness obligations to
+                // evaluation; Linked mode correctly rejects an unproved
+                // nonzero divisor before the runtime path is exercised.
+                filament_semantic_value::checking::CheckMode::Kernel,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
             )
@@ -173,7 +178,7 @@ fn assembled_source(source: &str, facet: &str) -> PackageDeclarations {
         fsl_foundation::SourceIdentity::new("agent-ix", "ir-669"),
         "scalar.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("FSL parses the scalar source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -669,7 +674,7 @@ fn integer_division_definition_admission_precedes_evaluation() {
     assert_fspec_row("DIV-03");
     assert_fspec_row("DIV-09");
     use filament_semantic_value::definition::{PackageCause, PackageRefusal};
-    use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+    use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
 
     let truncating = DefinitionRole::IntegerDivisionTruncating.reference();
     let floor = DefinitionRole::IntegerDivisionFloor.reference();
@@ -756,7 +761,7 @@ fn integer_operator_source_spans_survive_form_building() {
             fsl_foundation::SourceIdentity::new("agent-ix", "ir-669-spans"),
             "scalar.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("operator source parses");
         assert!(parsed.is_admissible());
