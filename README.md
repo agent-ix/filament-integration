@@ -55,6 +55,31 @@ The model-owner tests supply a domain document under `foreign/orders` while the
 emitted unit selects `acme/orders`. Contract IR refuses the missing selected
 import with `MissingImport`, locating it at the model-root owner's identity.
 
+## Authorized effect adapter
+
+`src/effect/` drives an approved FSL recommendation to one external effect
+request. It never evaluates a protocol and acts only on a supplied
+recommendation:
+
+1. FSL analyze emits a typed recommendation, for example the `Advise` record of
+   FSL's [protocol-recommendation example](https://github.com/agent-ix/filament-spec-language/tree/main/examples/protocol-recommendation).
+2. A trusted human or policy approves that exact record for one occurrence
+   (the result that emitted it and the workflow instance).
+3. The adapter checks the approval and grant against its admitted
+   `filament.effect-adapter/v1` manifest, derives the key and request from the
+   occurrence, and commits a pending record before anything is sent.
+4. It records each send attempt before sending and admits the transport's
+   acknowledgement through one intake path. An accepted acknowledgement yields
+   an FR-329 receipt that FSL analyze binds to the emitted recommendation.
+5. The receipt records delivery only. Only an attributed domain observation
+   can establish the business effect and advance the workflow.
+
+The adapter can only resend by the same request identity. A transport bound to
+the manifest must apply at most one effect per identity, answer `in-flight`
+while an identical first call is undecided, and refuse different content under
+a held identity. A transport that cannot answer leaves the delivery uncertain
+until a later resend.
+
 ## Version lock
 
 `Cargo.toml` selects repository sources by branch, tag or revision. `Cargo.lock`
