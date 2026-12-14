@@ -603,7 +603,7 @@ version = "0.1.2"
 source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=290ec29d8860e7bf272f3050b69e1d8b1f4ffa2c#290ec29d8860e7bf272f3050b69e1d8b1f4ffa2c"
 dependencies = [
  "filament-canonical",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "fsl-foundation",
  "fsl-package",
@@ -625,7 +625,7 @@ dependencies = [
  "filament-codegen-core",
  "filament-codegen-oracle",
  "filament-contract-ir",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "fsl-foundation",
  "fsl-model-intake",
@@ -650,7 +650,7 @@ dependencies = [
  "filament-codegen-kani-gen",
  "filament-codegen-oracle",
  "filament-contract-ir",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-process-runner",
@@ -676,7 +676,7 @@ source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=290ec29d
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -706,7 +706,7 @@ dependencies = [
  "filament-codegen-core",
  "filament-codegen-kani-gen",
  "filament-codegen-kani-run",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
@@ -735,7 +735,7 @@ dependencies = [
  "filament-codegen-oracle",
  "filament-codegen-replay",
  "filament-codegen-strategy",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-process-runner",
  "filament-semantic-value",
@@ -765,7 +765,7 @@ source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=290ec29d
 dependencies = [
  "filament-codegen-core",
  "filament-codegen-oracle",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "serde",
  "serde_json",
  "syn 2.0.119",
@@ -785,7 +785,7 @@ dependencies = [
  "filament-codegen-routed",
  "filament-codegen-strategy",
  "filament-contract-ir",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-contract-runtime 0.1.1",
  "filament-eval",
  "filament-exact",
@@ -820,7 +820,7 @@ name = "filament-contract-ir"
 version = "0.1.7"
 source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3#ac524cd0665b32931998fb0d90b4e16ac70b36c3"
 dependencies = [
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
@@ -831,32 +831,6 @@ dependencies = [
 name = "filament-contract-model"
 version = "0.1.3"
 source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3#ac524cd0665b32931998fb0d90b4e16ac70b36c3"
-dependencies = [
- "filament-canonical",
- "filament-exact",
- "filament-semantic-value",
- "filament-verification-contracts",
- "filament-walk",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
- "jsonschema 0.17.1",
- "num-bigint",
- "num-integer",
- "num-traits",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "serde_stacker",
- "sha2",
- "stacker",
- "thiserror",
- "unicode-ident",
- "unicode-normalization",
-]
-
-[[package]]
-name = "filament-contract-model"
-version = "0.1.3"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=b513d1c8680d304fd7c36028dd1c4dbc5da61f34#b513d1c8680d304fd7c36028dd1c4dbc5da61f34"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -902,7 +876,7 @@ dependencies = [
  "filament-canonical",
  "filament-checked",
  "filament-contract-codegen",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-contract-runtime 0.1.2",
  "filament-exact",
  "filament-observation",
@@ -974,7 +948,7 @@ dependencies = [
  "filament-canonical",
  "filament-checked",
  "filament-contract-codegen",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=b513d1c8680d304fd7c36028dd1c4dbc5da61f34)",
+ "filament-contract-model",
  "filament-contract-runtime 0.1.2",
  "filament-driver",
  "filament-eval",
@@ -1066,7 +1040,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
@@ -1194,7 +1168,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1239,7 +1213,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -1308,7 +1282,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1338,7 +1312,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-eval",
@@ -1406,7 +1380,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -1476,7 +1450,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1518,7 +1492,7 @@ version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277de7fd9150031eb37c5ae641ef27043#2045504277de7fd9150031eb37c5ae641ef27043"
 dependencies = [
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1591,7 +1565,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-analyze",
@@ -1657,7 +1631,7 @@ name = "fsl-package"
 version = "0.3.0"
 source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277de7fd9150031eb37c5ae641ef27043#2045504277de7fd9150031eb37c5ae641ef27043"
 dependencies = [
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "fsl-foundation",
  "fsl-package-base",
  "fsl-package-read",
@@ -1671,7 +1645,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1690,7 +1664,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1710,7 +1684,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1731,7 +1705,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1767,7 +1741,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1813,7 +1787,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1840,7 +1814,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -1874,7 +1848,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1905,7 +1879,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -1939,7 +1913,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
@@ -1968,7 +1942,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -1997,7 +1971,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
@@ -2026,7 +2000,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-observation",
@@ -2083,7 +2057,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -2104,7 +2078,7 @@ name = "fsl-semantics-library"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277de7fd9150031eb37c5ae641ef27043#2045504277de7fd9150031eb37c5ae641ef27043"
 dependencies = [
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
@@ -2123,7 +2097,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -2146,7 +2120,7 @@ source = "git+https://github.com/agent-ix/filament-spec-language?rev=2045504277d
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
