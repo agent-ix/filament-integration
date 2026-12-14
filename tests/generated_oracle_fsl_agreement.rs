@@ -46,11 +46,13 @@ fn admit(source: &str) -> Admitted {
     .expect("original empty model selection");
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "agent-ix/oracle-agreement".to_owned(),
-        models.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/oracle-agreement".to_owned(),
+            models.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("the source checks");
     let emission = fsl_replay::spine::package(
