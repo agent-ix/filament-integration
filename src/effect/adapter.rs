@@ -381,6 +381,7 @@ impl EffectAdapter {
     ///
     /// # Errors
     /// As for [Self::authorize].
+    #[implements("FSpec-FR-182-AC-13")]
     pub fn authorize_compensation(
         &mut self,
         recommendation: &Value,
@@ -391,6 +392,7 @@ impl EffectAdapter {
         self.authorize_request(recommendation, approval, grant, now, true)
     }
 
+    #[implements("FSpec-FR-182-AC-9", "FSpec-FR-182-AC-13")]
     fn authorize_request(
         &mut self,
         recommendation: &Value,
@@ -515,6 +517,7 @@ impl EffectAdapter {
     ///
     /// # Errors
     /// Unknown key, persistence or document limit failures.
+    #[implements("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12")]
     pub fn observe(
         &mut self,
         key: &str,
@@ -535,6 +538,7 @@ impl EffectAdapter {
         Ok(outcome)
     }
 
+    #[implements("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12")]
     fn check_observation(
         &self,
         state: &KeyState,
@@ -549,6 +553,7 @@ impl EffectAdapter {
     }
 
     /// The post snapshot eligible to initialize a subsequent workflow run.
+    #[implements("FSpec-FR-182-AC-12")]
     pub fn observed_snapshot(&self, key: &str) -> Option<&Value> {
         let index = self.keys.get(key)?.observed?;
         match &self.events.get(index)?.event {
@@ -562,6 +567,7 @@ impl EffectAdapter {
     ///
     /// # Errors
     /// Unknown key or evidence exceeding the document limit.
+    #[implements("FSpec-FR-182-AC-13")]
     pub fn recovered(&self, key: &str, origin: &OriginRecording) -> Result<bool, EffectFault> {
         let state = self.keys.get(key).ok_or(EffectFault::UnknownKey)?;
         self.canonical(origin)?;
@@ -603,6 +609,7 @@ impl EffectAdapter {
 
     /// Produce the FR-329 receipt in the FR-835 spelling.
     #[implements("FSpec-FR-835-AC-6", "FSpec-FR-182-AC-1")]
+    #[implements("FSpec-FR-182-AC-12")]
     fn receipt(
         &self,
         key: &str,
@@ -722,6 +729,7 @@ impl EffectAdapter {
 
     /// Whether this adapter could have committed `event` after the current
     /// history.
+    #[implements("FSpec-FR-182-AC-12")]
     fn validate(&self, event: &EffectEvent) -> Result<(), EffectFault> {
         let state = self.keys.get(event.key());
         let valid = match (event, state) {
@@ -773,6 +781,7 @@ impl EffectAdapter {
     }
 
     /// Apply a validated event to the in-memory indexes.
+    #[implements("FSpec-FR-182-AC-12", "FSpec-FR-182-AC-13")]
     fn index(&mut self, event: &EffectEvent) {
         match event {
             EffectEvent::Pending {

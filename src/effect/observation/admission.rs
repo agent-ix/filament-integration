@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -85,6 +86,7 @@ fn index(value: &Value) -> Option<usize> {
     usize::try_from(value.as_u64()?).ok()
 }
 
+#[implements("FSpec-FR-182-AC-12", "FSpec-FR-182-AC-13")]
 fn same_application(step: &Value, approved: &Value) -> bool {
     ["operation", "receiver", "arguments"]
         .iter()
@@ -92,6 +94,7 @@ fn same_application(step: &Value, approved: &Value) -> bool {
 }
 
 impl OriginRecording {
+    #[implements("FSpec-FR-182-AC-12", "FSpec-FR-182-AC-13")]
     fn settled(&self, instance: &WorkflowInstance) -> Option<&str> {
         let recording = &self.recording;
         let request = &self.item["request"];
@@ -128,6 +131,7 @@ impl OriginRecording {
 
     /// Locate exactly one observation with its unique native binding. The
     /// observation and transition positions are independent indexes.
+    #[implements("FSpec-FR-182-AC-12", "FSpec-FR-182-AC-13")]
     fn bound(&self, kind: &str, matches: impl Fn(&Value) -> bool) -> Option<(usize, &Value)> {
         let rows = self.recording["observations"].as_array()?;
         let (position, row) = unique(
@@ -153,10 +157,12 @@ impl OriginRecording {
         Some((transition, row))
     }
 
+    #[implements("FSpec-FR-182-AC-13")]
     pub(crate) fn recovered(&self, instance: &WorkflowInstance) -> bool {
         self.settled(instance) == Some("recovered")
     }
 
+    #[implements("FSpec-FR-182-AC-13")]
     pub(crate) fn covers_compensation(
         &self,
         approval: &Approval,
@@ -184,6 +190,7 @@ impl OriginRecording {
 }
 
 impl ObservationEvidence {
+    #[implements("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12")]
     pub(crate) fn assess(
         &self,
         approval: &Approval,
@@ -197,6 +204,7 @@ impl ObservationEvidence {
         }
     }
 
+    #[implements("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12")]
     fn check(
         &self,
         approval: &Approval,
@@ -291,6 +299,7 @@ impl ObservationEvidence {
 
     /// Resolve operation and object by their full identities in the selected
     /// model. The invocation names parameters, while FR-822 orders them.
+    #[implements("FSpec-FR-182-AC-12")]
     fn resolve(&self, decision: &Value, request: &EffectRequest) -> Option<Vec<&str>> {
         let invocation = &self.invocation;
         let receiver = &decision["receiver"];
@@ -351,6 +360,7 @@ impl ObservationEvidence {
         fields.iter().map(|field| field["name"].as_str()).collect()
     }
 
+    #[implements("FSpec-FR-182-AC-12")]
     fn snapshot(
         &self,
         snapshot: &Value,
