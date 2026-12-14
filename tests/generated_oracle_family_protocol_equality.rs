@@ -159,7 +159,8 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     };
     let checked = checked(&source, &model);
     let protocol = checked
-        .graph()
+        .checker_record()
+        .checked()
         .protocol("Inspect")
         .expect("original checked protocol");
     let [slot] = protocol.slots.bodies.as_slice() else {
@@ -215,22 +216,22 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         .iter()
         .position(|binder| binder.name == "outcome")
         .expect("original outcome binder slot");
-    let function = checked
-        .graph()
-        .function_by_identity(
-            checked
-                .graph()
-                .function_identity("makePair")
-                .expect("actual constructor"),
-        )
+    let checker = checked.checker_record();
+    let identity = checker
+        .function_identity("makePair")
+        .expect("actual constructor");
+    let function = checker
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("actual constructor body");
     let mut input_meter = Meter::new(family_scalar_limits::limits(1024));
     let input = fsl_eval::value::evaluate_closed_with_frame(
         &checked,
-        function.body,
-        function.slots,
+        function.body(),
+        function.slots(),
         Vec::new(),
-        function.formed_units,
+        function.formed_units(),
         &mut input_meter,
     )
     .expect("original source constructor");

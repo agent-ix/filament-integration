@@ -485,7 +485,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     let checked = original
         .package
         .package()
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &expression,

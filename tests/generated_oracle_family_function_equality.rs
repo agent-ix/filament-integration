@@ -658,23 +658,23 @@ fn observe() {
             panic!("original primitive equality generates: {:?}", claim.result);
         };
         let name = format!("equality{index}");
-        let function = authority
-            .graph()
-            .function_by_identity(
-                authority
-                    .graph()
-                    .function_identity(&name)
-                    .expect("original checked function identity"),
-            )
+        let checker = authority.checker_record();
+        let identity = checker
+            .function_identity(&name)
+            .expect("original checked function identity");
+        let function = checker
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("original checked body");
         for work in [1024, 0, 1] {
             let mut meter = Meter::new(limits(work));
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &authority,
-                function.body,
-                function.slots,
+                function.body(),
+                function.slots(),
                 Vec::new(),
-                function.formed_units,
+                function.formed_units(),
                 &mut meter,
             )
             .expect("independent public checked-body evaluation");

@@ -216,19 +216,22 @@ fn observe() {
                       work: u64,
                       symbol: &str| {
         let graph = authority.checker_record();
+        let identity = graph.function_identity(name).expect("source identity");
         let function = graph
-            .function_by_identity(graph.function_identity(name).expect("source identity"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity)
             .expect("checked body");
         let mut meter = Meter::new(family_scalar_limits::limits(work));
         let evaluation = fsl_eval::value::evaluate_closed_with_frame(
             &authority,
-            function.body,
-            function.slots,
+            function.body(),
+            function.slots(),
             arguments
                 .iter()
                 .map(|(_, value)| Value::Float(*value))
                 .collect(),
-            function.formed_units,
+            function.formed_units(),
             &mut meter,
         )
         .expect("checked IEEE body evaluation");

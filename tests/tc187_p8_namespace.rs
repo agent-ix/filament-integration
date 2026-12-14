@@ -37,11 +37,13 @@ fn ordinary_ms_type_and_quantity_ms_select_distinct_original_nodes() {
     .expect("record and quantity parameters check");
     let callable = checked
         .package()
-        .graph()
+        .checker_record()
+        .checked()
+        .functions()
         .callable("inspect")
         .expect("original function");
     assert!(matches!(
-        callable.parameters,
+        callable.parameters(),
         [(_, ValueType::Composite(_)), (_, ValueType::Quantity(_))]
     ));
     let admitted = source::emitted(&checked, None);

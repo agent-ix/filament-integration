@@ -130,9 +130,13 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         .clone();
     let checked = source::checked(&parsed, "agent-ix/tc187-p8-member", &input)
         .expect("model operation checks");
-    let graph = checked.package().graph();
-    let retain = graph.callable("retain").expect("quantity function");
-    let [(_, expected @ ValueType::Quantity(_))] = retain.parameters else {
+    let graph = checked.package().checker_record();
+    let retain = graph
+        .checked()
+        .functions()
+        .callable("retain")
+        .expect("quantity function");
+    let [(_, expected @ ValueType::Quantity(_))] = retain.parameters() else {
         panic!("retain quantity parameter");
     };
     let operations: Vec<_> = graph
