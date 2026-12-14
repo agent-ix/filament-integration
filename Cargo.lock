@@ -786,7 +786,7 @@ dependencies = [
  "filament-codegen-strategy",
  "filament-contract-ir",
  "filament-contract-model",
- "filament-contract-runtime 0.1.2",
+ "filament-contract-runtime",
  "filament-eval",
  "filament-exact",
  "filament-process-runner",
@@ -867,13 +867,13 @@ dependencies = [
 [[package]]
 name = "filament-driver"
 version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-driver?rev=d518ed0a286dfbad4242e42c5993c58a002f460e#d518ed0a286dfbad4242e42c5993c58a002f460e"
+source = "git+https://github.com/agent-ix/filament-driver?rev=1a0a1683d76ff24115eb9421416f2d4a465841dd#1a0a1683d76ff24115eb9421416f2d4a465841dd"
 dependencies = [
  "filament-canonical",
  "filament-checked",
  "filament-contract-codegen",
  "filament-contract-model",
- "filament-contract-runtime 0.1.2",
+ "filament-contract-runtime",
  "filament-exact",
  "filament-observation",
  "filament-semantic-value",
@@ -945,7 +945,7 @@ dependencies = [
  "filament-checked",
  "filament-contract-codegen",
  "filament-contract-model",
- "filament-contract-runtime 0.1.2",
+ "filament-contract-runtime",
  "filament-driver",
  "filament-eval",
  "filament-exact",
