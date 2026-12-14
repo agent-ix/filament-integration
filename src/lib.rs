@@ -3,18 +3,3 @@
 
 pub mod temporal;
 pub mod i11;
-
-/// Placeholder entry point.
-pub fn hello() -> &'static str {
-    "hello from filament_integration"
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hello_returns_greeting() {
-        assert!(hello().contains("filament_integration"));
-    }
-}
