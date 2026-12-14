@@ -10,9 +10,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
+use fsl_package::wire_id::structural_id;
 use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::{
-    check::{wire_id::structural_id, Owner, PackageDeclarations},
+    check::{Owner, PackageDeclarations},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
     value::nominal_payload::NominalPayload,
 };
