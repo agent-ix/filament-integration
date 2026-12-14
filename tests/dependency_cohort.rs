@@ -124,7 +124,10 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
         ("quire-rs", &["quire-rs"][..]),
     ] {
         for name in expected_names {
-            if let Some((_, exact)) = excepted_sources.iter().find(|(excepted, _)| excepted == name) {
+            if let Some((_, exact)) = excepted_sources
+                .iter()
+                .find(|(excepted, _)| excepted == name)
+            {
                 let actual = sources(name)
                     .into_iter()
                     .map(|source| source.expect("git source"))

@@ -82,6 +82,29 @@ pub(crate) fn inferred_modulus_domains_settle_supported_with_one_harness_without
     let filament_contract_codegen::KindOutput::Kani { harness, .. } = &item.output else {
         panic!("expected Kani output, got {:?}", item.output);
     };
-    assert!(harness.is_some(), "supported modulus retains its one harness");
+    let harness = harness
+        .as_ref()
+        .expect("supported modulus retains its one harness");
+    let identity = &harness.identity;
+    assert_eq!(identity.operation_identity, "filament.op.integer.mod");
+    let ranges = identity
+        .arguments
+        .iter()
+        .map(|argument| (argument.minimum, argument.maximum))
+        .collect::<Vec<_>>();
+    assert_eq!(ranges, [(0, 9), (1, 3)], "original operand domains");
+    for operand in &identity.inferred_operands {
+        let (lower, upper) = ranges[operand.position];
+        assert_eq!(
+            (operand.lower.as_str(), operand.upper.as_str()),
+            (lower.to_string().as_str(), upper.to_string().as_str()),
+            "inferred operand {} keeps its source domain",
+            operand.position
+        );
+        assert!(
+            driven.checked().term(&operand.source_node_id).is_some(),
+            "inferred operand source belongs to the admitted package"
+        );
+    }
     assert!(driven.scalar_executions().is_empty(), "result bound");
 }
