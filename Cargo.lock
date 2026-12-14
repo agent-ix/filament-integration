@@ -955,6 +955,7 @@ dependencies = [
  "filament-spec-language",
  "filament-specification-qualification",
  "fsl-analyze",
+ "fsl-command",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
