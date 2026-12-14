@@ -263,6 +263,10 @@ struct Derived {
 
 /// One adapter bound to one admitted manifest and one exclusively owned
 /// append-only history directory.
+///
+/// Precondition: the `now` supplied to [`Self::authorize`], [`Self::dispatch`]
+/// and [`Self::deliver_ack`] never decreases across calls, so an
+/// acknowledgement refused before the first dispatch stays stale after it.
 pub struct EffectAdapter {
     manifest: EffectAdapterManifest,
     root: PathBuf,
