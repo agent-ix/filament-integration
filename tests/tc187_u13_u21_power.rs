@@ -182,7 +182,7 @@ fn run_power(exponent: i64, work_units: u64, result_units: u64) -> (Outcome<Valu
          0 m ^ {exponent} = 0 m ^ {exponent} }}"
     ));
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &expression,

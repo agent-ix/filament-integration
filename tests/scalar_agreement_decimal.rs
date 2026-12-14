@@ -807,7 +807,7 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         Err(refusal) => {
             assert!(
                 refusal
-                    .errors
+                    .errors()
                     .iter()
                     .all(|error| error.cause.code() == fsl_foundation::diagnostic::Code::IllTyped),
                 "D10 S3 must refuse as ill_typed: {refusal:?}"
@@ -1491,10 +1491,10 @@ fn d25() {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one mixed-profile refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
     for (body, result_type) in [
         ("let v = decimal(15,1) + decimal(225,2) in v", "P"),
         ("decimal(15,1) = decimal(150,2)", "Boolean"),
@@ -1504,10 +1504,10 @@ fn d25() {
         let [refusal] = refusals.as_slice() else {
             panic!("D25 {body} must have one ambiguous-literal refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
+        assert!(matches!(
+            refusal.cause.as_ref(),
             CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)
-        );
+        ));
     }
     d25_source("p + decimal(15,1)", "P").expect("S4 types literal from P operand");
     d25_source("decimal(15,1) + decimal(225,2)", "P")
@@ -1676,10 +1676,10 @@ fn d28() {
         let [refusal] = refusals.as_slice() else {
             panic!("D28 {body} must have one type-mismatch refusal: {refusals:?}");
         };
-        assert_eq!(
-            *refusal.cause,
+        assert!(matches!(
+            refusal.cause.as_ref(),
             CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-        );
+        ));
     }
     let (outcome, _, _) = qsl_decimal_literal(
         "decimal(100,2) * decimal(3,0)",
