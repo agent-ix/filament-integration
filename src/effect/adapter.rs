@@ -321,6 +321,7 @@ impl EffectAdapter {
     /// have committed, and the storage and limit faults.
     #[implements("FSpec-FR-182-AC-9", "FSpec-FR-182-AC-11")]
     #[implements("FSpec-FR-182-AC-4")]
+    #[implements("FSpec-FR-835-AC-1")]
     pub fn open_existing(
         root: &Path,
         manifest: EffectAdapterManifest,
