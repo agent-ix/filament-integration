@@ -16,7 +16,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::{
-    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
+    check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal},
     model::{intake::SelectedModels, object_environment::ObjectEnvironment},
 };
 use ix_trace_rs::trace;
@@ -1497,7 +1497,30 @@ fn d25() {
     let [refusal] = refusals.as_slice() else {
         panic!("S4 must report one unproved-range refusal: {refusals:?}");
     };
-    assert!(matches!(refusal.cause.as_ref(), CheckCause::Unproved(_)));
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::Unproved(Obligation::Range { .. })
+    ));
+    assert_eq!(
+        refusal
+            .cause
+            .catalog_code()
+            .expect("catalog cause")
+            .to_string(),
+        "undefined_expression/unproved-range"
+    );
+    // `convert<P>(r)` is the second operand of the body's `+`.
+    assert_eq!(
+        refusal.location.origin,
+        filament_semantic_value::location::ExpressionOwner::Body {
+            function: "f".to_owned(),
+            index: 0
+        }
+    );
+    assert_eq!(
+        (refusal.location.depth(), refusal.location.last_index()),
+        (1, Some(1))
+    );
     d25_source("p + convert<P>(r)", "P", "Decimal[0,100;1,1;exact]")
         .expect("S4 admits the conversion proved from the declared domain");
     let refusals =
