@@ -1119,7 +1119,7 @@ mod fsl {
     }
 
     pub struct Case {
-        directory: tempfile::TempDir,
+        pub(super) directory: tempfile::TempDir,
         pub request: Value,
     }
 
@@ -1181,6 +1181,55 @@ mod fsl {
                 .as_array_mut()
                 .expect("effect decisions")
                 .push(reference);
+        }
+
+        /// The caller checks the returned document against the same original
+        /// native computation before handing its item to the adapter.
+        pub fn assessed_item(&self) -> Value {
+            use fsl_analyze::provider::ProviderOptions;
+            use fsl_command::command::{
+                with_analyze_execution, AnalyzeReadLimits, CommandLimits, RunLimits,
+            };
+            use fsl_foundation::{Setting, SettingLimits};
+
+            let path = self.directory.path().join("analyze.json");
+            std::fs::write(&path, self.request.to_string()).unwrap();
+            let mut caller = CommandLimits::analyze();
+            for setting in [
+                Setting::I2WorkUnits,
+                Setting::I2NativeJoinStorage,
+                Setting::I2ReadStorageBytes,
+            ] {
+                assert!(SettingLimits::set_bound(
+                    &mut caller,
+                    setting,
+                    1_000_000_000
+                ));
+            }
+            with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &caller,
+                &SingleCandidate,
+                Vec::new(),
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let result = compute.execute().expect("original recording assessment");
+                    let bytes = result.value.to_bytes().unwrap();
+                    let limits = AnalyzeReadLimits {
+                        bytes: 16_777_216,
+                        items: 1,
+                        replay_cases: 1000,
+                    };
+                    reader
+                        .read_recording_result(&bytes, limits)
+                        .expect("original caller admission");
+                    result.value.as_value()["items"][0].clone()
+                },
+            )
+            .expect("prepare the recording request")
         }
 
         pub fn analyze(&self) -> Outcome {
@@ -1516,3 +1565,6 @@ fn assessed_root_is_admitted_before_lifecycle_matching() {
     assert!(item.get("obligations").is_none(), "{item}");
     assert_eq!(refused.exit, 20, "{}", refused.document);
 }
+
+#[path = "effect_adapter/observed.rs"]
+mod observed;

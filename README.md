@@ -74,6 +74,29 @@ recommendation:
 5. The receipt records delivery only. Only an attributed domain observation
    can establish the business effect and advance the workflow.
 
+For the example's `Review` protocol, the caller submits a separate origin
+recording for the approved workflow instance. It binds the Auditor's
+`Advise` and the Seller's `Apply` to the native prefix and keys the attempt
+to the delivered request. The caller admits the result through the original
+FSL analysis context and supplies that item with the exact documents selected
+for the analysis. The adapter trusts that caller to preserve their provenance.
+The transport cannot supply a verdict.
+
+`EffectAdapter::observe` checks those documents against the approval and the
+manifest observer. In the example the invocation must target the approved
+counter and `inc` operation, and the observed change from 0 to 1 must agree
+with both native states. The first matching observation commits an event,
+adds the post snapshot reference to the receipt and makes that snapshot
+available through `observed_snapshot` for the next run. The caller issues
+a distinct current snapshot with an initialization anchor and the observed
+model and populations. The original post snapshot stays unchanged. A replay
+after reopen adds no event. Unsupported field shapes fail closed.
+
+Each compensation goes through `authorize_compensation` with its own
+approval. `recovered` requires FSL's recovered summary for the exact instance
+and a bound compensation attempt for every dispatched compensation in that
+instance. It sends no requests.
+
 The adapter can only resend by the same request identity. A transport bound to
 the manifest must apply at most one effect per identity, answer `in-flight`
 while an identical first call is undecided, and refuse different content under

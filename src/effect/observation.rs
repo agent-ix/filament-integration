@@ -15,6 +15,9 @@ use fsl_replay::shared_wire::StateLocus;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+mod admission;
+pub use admission::{ObservationEvidence, ObservationOutcome, ObservationRefusal, OriginRecording};
+
 /// Why a state projection was refused `ObservationProjectionInvalid`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ObservationProjectionInvalid {

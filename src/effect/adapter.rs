@@ -15,6 +15,7 @@ use super::model::{
     AckKind, Approval, ApprovalRecord, AuthorityGrant, EffectDecisionReceipt, EffectRequest,
     GrantRecord, Instant, Lineage, TransportAck, RECEIPT_VERSION,
 };
+use super::observation::{ObservationEvidence, ObservationOutcome, OriginRecording};
 use super::store::{self as log, LogFault};
 use crate::i11::{I11Limit, I11Limits};
 
@@ -133,8 +134,8 @@ pub struct Receipt {
 /// Delivery outcome of a key, separate from any observed business effect.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeliveryOutcome {
-    /// An accepted acknowledgement was admitted. The receipt carries no
-    /// `effect_observation`, and the workflow has not advanced.
+    /// An accepted acknowledgement was admitted. Only a later observed
+    /// event can add an effect observation to this receipt.
     Delivered(Box<Receipt>),
     /// A rejected acknowledgement was admitted; no receipt is produced.
     DeliveryRejected(TransportAck),
@@ -177,6 +178,8 @@ pub trait EffectTransport {
 pub enum EffectEvent {
     /// The authorized occurrence, committed before any dispatch.
     Pending {
+        /// A compensating approval has its own occurrence and request.
+        compensation: bool,
         /// FR-182 key.
         key: String,
         /// The full approval.
@@ -187,6 +190,13 @@ pub enum EffectEvent {
         request: EffectRequest,
         /// Authorization instant.
         at: Instant,
+    },
+    /// The evidence that advanced this occurrence, checked again on reopen.
+    Observed {
+        /// FR-182 key.
+        key: String,
+        /// The attributed recording and the documents used to reconcile it.
+        evidence: Box<ObservationEvidence>,
     },
     /// An identical redelivery of the approval.
     Retry {
@@ -226,6 +236,7 @@ impl EffectEvent {
     fn key(&self) -> &str {
         match self {
             Self::Pending { key, .. }
+            | Self::Observed { key, .. }
             | Self::Retry { key, .. }
             | Self::Dispatching { key, .. }
             | Self::Received { key, .. }
@@ -246,6 +257,8 @@ pub struct StoredEvent {
 }
 
 struct KeyState {
+    compensation: bool,
+    observed: Option<usize>,
     approval: Approval,
     grant: AuthorityGrant,
     request: EffectRequest,
@@ -360,6 +373,32 @@ impl EffectAdapter {
         grant: &AuthorityGrant,
         now: Instant,
     ) -> Result<Authorization, EffectFault> {
+        self.authorize_request(recommendation, approval, grant, now, false)
+    }
+
+    /// Authorize a separate compensation occurrence under the same authority
+    /// rules as the original request. A retry cannot change its purpose.
+    ///
+    /// # Errors
+    /// As for [Self::authorize].
+    pub fn authorize_compensation(
+        &mut self,
+        recommendation: &Value,
+        approval: &Approval,
+        grant: &AuthorityGrant,
+        now: Instant,
+    ) -> Result<Authorization, EffectFault> {
+        self.authorize_request(recommendation, approval, grant, now, true)
+    }
+
+    fn authorize_request(
+        &mut self,
+        recommendation: &Value,
+        approval: &Approval,
+        grant: &AuthorityGrant,
+        now: Instant,
+        compensation: bool,
+    ) -> Result<Authorization, EffectFault> {
         let derived = match self.check(recommendation, approval, grant, now)? {
             Ok(derived) => derived,
             Err(refusal) => return Ok(Authorization::Refused(refusal)),
@@ -367,7 +406,8 @@ impl EffectAdapter {
         let occurrence = self.canonical(&approval.occurrence)?;
         if let Some(key) = self.occurrences.get(&occurrence) {
             let state = self.keys.get(key).ok_or(EffectFault::InvalidHistory)?;
-            if state.approval != *approval
+            if state.compensation != compensation
+                || state.approval != *approval
                 || state.grant != *grant
                 || state.request != derived.request
                 || *key != derived.key
@@ -385,6 +425,7 @@ impl EffectAdapter {
             return Ok(Authorization::Refused(AuthorizationRefusal::KeyConflict));
         }
         self.commit(EffectEvent::Pending {
+            compensation,
             key: derived.key.clone(),
             approval: Box::new(approval.clone()),
             grant: Box::new(grant.clone()),
@@ -469,6 +510,79 @@ impl EffectAdapter {
         self.outcome(key)
     }
 
+    /// Reconcile the selected observation documents from a trusted FSL analysis.
+    /// No transport is called. Only the first admitted change appends an event.
+    ///
+    /// # Errors
+    /// Unknown key, persistence or document limit failures.
+    pub fn observe(
+        &mut self,
+        key: &str,
+        evidence: &ObservationEvidence,
+    ) -> Result<ObservationOutcome, EffectFault> {
+        let state = self.keys.get(key).ok_or(EffectFault::UnknownKey)?;
+        if state.observed.is_some() {
+            return Ok(ObservationOutcome::AlreadyObserved);
+        }
+        self.canonical(evidence)?;
+        let outcome = self.check_observation(state, evidence);
+        if outcome == ObservationOutcome::Advanced {
+            self.commit(EffectEvent::Observed {
+                key: key.to_owned(),
+                evidence: Box::new(evidence.clone()),
+            })?;
+        }
+        Ok(outcome)
+    }
+
+    fn check_observation(
+        &self,
+        state: &KeyState,
+        evidence: &ObservationEvidence,
+    ) -> ObservationOutcome {
+        if state.observed.is_some()
+            || state.ack.as_ref().and_then(TransportAck::ack_kind) != Some(AckKind::Accepted)
+        {
+            return ObservationOutcome::Unobserved;
+        }
+        evidence.assess(&state.approval, &state.request, &self.manifest)
+    }
+
+    /// The post snapshot eligible to initialize a subsequent workflow run.
+    pub fn observed_snapshot(&self, key: &str) -> Option<&Value> {
+        let index = self.keys.get(key)?.observed?;
+        match &self.events.get(index)?.event {
+            EffectEvent::Observed { evidence, .. } => Some(&evidence.post),
+            _ => None,
+        }
+    }
+
+    /// Check the exact instance's FSL recovery summary and coverage of
+    /// all dispatched compensations in this adapter's durable history.
+    ///
+    /// # Errors
+    /// Unknown key or evidence exceeding the document limit.
+    pub fn recovered(&self, key: &str, origin: &OriginRecording) -> Result<bool, EffectFault> {
+        let state = self.keys.get(key).ok_or(EffectFault::UnknownKey)?;
+        self.canonical(origin)?;
+        let instance = &state.approval.occurrence.instance;
+        if !origin.recovered(instance) {
+            return Ok(false);
+        }
+        let mut issued = false;
+        for entry in self.keys.values().filter(|entry| {
+            entry.compensation
+                && entry.first_dispatch.is_some()
+                && &entry.approval.occurrence.instance == instance
+        }) {
+            issued = true;
+            if !origin.covers_compensation(&entry.approval, &entry.request, &self.manifest) {
+                return Ok(false);
+            }
+        }
+        Ok(issued)
+    }
+
     /// The key's recorded delivery outcome, with its receipt when accepted.
     ///
     /// # Errors
@@ -517,6 +631,10 @@ impl EffectAdapter {
             idempotency_key: key.to_owned(),
             effect_request: state.request.clone(),
             transport_receipt: ack.clone(),
+            effect_observation: self
+                .observed_snapshot(key)
+                .map(|post| serde_json::from_value(post["identity"].clone()))
+                .transpose()?,
             lineage: Lineage {
                 retries: state.retries.clone(),
                 duplicates: state.duplicates.clone(),
@@ -614,6 +732,7 @@ impl EffectAdapter {
                     grant,
                     request,
                     at,
+                    ..
                 },
                 None,
             ) => match self.check(&approval.recommendation, approval, grant, *at) {
@@ -627,6 +746,9 @@ impl EffectAdapter {
                 Ok(Err(_)) | Err(EffectFault::InvalidInput) => false,
                 Err(fault) => return Err(fault),
             },
+            (EffectEvent::Observed { evidence, .. }, Some(state)) => {
+                self.check_observation(state, evidence) == ObservationOutcome::Advanced
+            }
             (EffectEvent::Retry { at, .. }, Some(state)) => {
                 state.approval.decided <= *at && *at < state.grant.expiry
             }
@@ -654,6 +776,7 @@ impl EffectAdapter {
     fn index(&mut self, event: &EffectEvent) {
         match event {
             EffectEvent::Pending {
+                compensation,
                 key,
                 approval,
                 grant,
@@ -666,6 +789,8 @@ impl EffectAdapter {
                 self.keys.insert(
                     key.clone(),
                     KeyState {
+                        compensation: *compensation,
+                        observed: None,
                         approval: (**approval).clone(),
                         grant: (**grant).clone(),
                         request: request.clone(),
@@ -676,6 +801,11 @@ impl EffectAdapter {
                         duplicates: Vec::new(),
                     },
                 );
+            }
+            EffectEvent::Observed { key, .. } => {
+                if let Some(state) = self.keys.get_mut(key) {
+                    state.observed = Some(self.events.len());
+                }
             }
             EffectEvent::Retry { key, at } => {
                 if let Some(state) = self.keys.get_mut(key) {

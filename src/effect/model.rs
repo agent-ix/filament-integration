@@ -229,6 +229,9 @@ pub struct EffectDecisionReceipt {
     pub effect_request: EffectRequest,
     /// The admitted accepted acknowledgement.
     pub transport_receipt: TransportAck,
+    /// The attributed post snapshot, absent until the effect was observed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_observation: Option<DocumentReference>,
     /// Recorded relations.
     pub lineage: Lineage,
 }
