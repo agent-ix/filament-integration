@@ -297,7 +297,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
                     let mut registry = handle.registry();
                     let mut meter = Meter::new(limits(1024));
                     let evaluation = registry
-                        .begin_call(&selected, Vec::new(), &environment, &mut meter)
+                        .begin_call_default(&selected, Vec::new(), &environment, &mut meter)
                         .expect("source constructor admission")
                         .run()
                         .expect("source constructor evaluation");
@@ -347,7 +347,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
                 let environment = ApplicationEnvironment::new(ObjectClosure::default());
                 let mut registry = handle.registry();
                 let authority = registry
-                    .begin_call(
+                    .begin_call_default(
                         &selection,
                         arguments.clone(),
                         &environment,
@@ -433,7 +433,7 @@ fn selected_operations_and_boundaries_match_independent_sessions() {
             let environment = ApplicationEnvironment::new(ObjectClosure::default());
             let mut authority_meter = Meter::new(limits(1024));
             let mut registry = handle.registry();
-            let expected = match registry.begin_call(
+            let expected = match registry.begin_call_default(
                 &selection,
                 arguments.clone(),
                 &environment,
