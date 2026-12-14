@@ -16,7 +16,7 @@ use filament_specification::{vectors_of, TestCase};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_semantics::{
-    check::{CheckCause, PackageDeclarations, SemanticCheckRefusal},
+    check::{CheckCause, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
         intake::{admit_unit, SelectedModels},
@@ -117,20 +117,23 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect_err("invalid source must refuse checking");
+    let [refusal] = refusals.as_slice() else {
+        panic!("one original refusal: {refusals:?}");
+    };
     assert_eq!(
-        refusals,
-        vec![SemanticCheckRefusal {
-            location: ExpressionLocation::at(
-                ExpressionOwner::Body {
-                    function: "bad".to_owned(),
-                    index: 0
-                },
-                &[0]
-            ),
-            cause: Box::new(CheckCause::IllTyped(cause))
-        }]
+        refusal.location,
+        ExpressionLocation::at(
+            ExpressionOwner::Body {
+                function: "bad".to_owned(),
+                index: 0
+            },
+            &[0]
+        )
     );
-    let refusal = &refusals[0];
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::IllTyped(actual) if *actual == cause
+    ));
     let expected = if cause == IllTypedCause::OperatorIneligible {
         "ill_typed/operator-ineligible"
     } else {
