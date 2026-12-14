@@ -254,7 +254,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     else {
         panic!("original finish binder nominal owner");
     };
-    assert_eq!(*composite.declaration(), owner_key);
+    assert_eq!(composite.declaration(), owner_key);
     assert!(scopes.binders()[outcome_slot].value_type().admits(&input));
     assert_eq!(slot.slot_names()[outcome_slot], "outcome");
     let mut expected = vec![format!("source input: {input:?}")];
@@ -301,7 +301,11 @@ println!("IT019_OBSERVATION source input: {:?}",input);
             filament_semantic_value::object_closure::ObjectClosure::default(),
         );
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
-            &checked, &slot.body, frame, &current, &mut meter,
+            &checked,
+            slot.body(),
+            frame,
+            &current,
+            &mut meter,
         )
         .expect("original public finish slot evaluation");
         let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -320,7 +324,7 @@ println!("IT019_OBSERVATION source input: {:?}",input);
             );
             assert_eq!(
                 evaluation.location.as_ref(),
-                Some(slot.body.root().location())
+                Some(slot.body().root().location())
             );
             assert!(meter.admitted_charges().is_empty());
             for kind in LimitKind::ALL {
