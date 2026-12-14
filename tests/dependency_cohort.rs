@@ -63,7 +63,7 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
 
     for (repository, expected_names) in [
         (
-            "quire-canonical",
+            "filament-canonical",
             &["filament-canonical", "filament-canonical-derive"][..],
         ),
         (
