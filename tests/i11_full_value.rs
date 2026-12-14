@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Agent-IX
 //! Full independent native values through the real public qualification assembly.
 //!
-//! Existing test-support selections run no lifecycle cases or generated parity
-//! units. These tests accept only the native whole-value/staging behavior; they
-//! provide no lifecycle, generated-parity or all-parts qualification acceptance.
+//! These tests run FSL's real lifecycle matrix and its default generated-parity
+//! count through the public qualification assembly, with no test-only override
+//! of either.
 //!
 //! The historical packet's descriptor echo predates the explicit constructor-facts
 //! reference. Only `original_descriptor` is materialized from the supplied source
