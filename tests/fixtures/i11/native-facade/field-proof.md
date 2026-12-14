@@ -4,48 +4,21 @@ This packet contains complete independently authored native `I11Observation`
 values for initial, identical retry, pending/drop/new-caller/reopen, changed
 amount and fresh wrong-subject cases. These are expected artifacts, not captured
 caller output, execution evidence, a qualification verdict or provider approval.
-No integration/Observation constructor, derive, read, query, adapter, transport,
-store, consumer, semantic compiler or owner program was executed. No repository,
-branch, dependency, provider or admission rule was changed.
 
-`compose_explicit_facts.py` performs ordinary JSON rendering, SHA-256/JCS identity
-arithmetic and the documented closed document/cost traversal on explicit typed
-facts. It reads no source code and imports no repository implementation. It
-does not infer a policy from runtime output. `check_completeness.py` verifies
-the authored packet's structure and arithmetic only. Its 212 satisfied
-assertions are not native test passes.
+## Contracts and normative basis
 
-## Frozen contracts and normative basis
-
-The exact native schema contract is integration
-`535f9b0ba9c758d96c4db0a6cef1ae734ccab662`, `src/i11.rs`,
-`src/i11/{model,store,facade,observation}.rs`. The handoff was read in full.
-The original constructor arguments in `observation.rs::refund_request` and
-`qualify_population` are fixture inputs; no function was invoked to obtain an
-expected value. Native serialization is a permitted input describing data
-shape, not proof of correct behavior.
+The native schema contract is integration `src/i11.rs` and
+`src/i11/{model,store,facade,observation}.rs`. The original constructor
+arguments in `observation.rs::refund_request` and `qualify_population` are
+fixture inputs; no function was invoked to obtain an expected value. Native
+serialization is a permitted input describing data shape, not proof of correct
+behavior.
 
 Policy and behavioral expectations derive from the original QSL-4171
-description, original RUN020 guide excerpt, `POLICY.md`, `INVARIANTS.md`, actual
-FSpec FR-182/FR-329/interface_011/IT-078 and FSL FR-1061. Copies of those norms
-and the issue description are retained under `norms/` and `provenance/`.
-`source-provenance.json` records full git revisions, object ids and SHA-256 of
-30 actual frozen source objects, including every native schema and SDK
-authority module. The FSpec norm copy is exact
-`deacd022950b0597ad4dae45f0c02a4c85750db8`; FR-1061 is exact receiving
-`8bfa535480481a40f6d81d2e0c7b4608bc447b59`.
-
-The public Observation SDK reference is
-`9d37f8205874a70794a140e0185f2b186507e7e0`, canonical reference
-`cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860`. Actual read-only git comparison
-`1e4c2d27729ca86d614c00e9961ffb6734f23855..9d37f8205874a70794a140e0185f2b186507e7e0`
-reports only Cargo.toml and Cargo.lock. The prior independent RUN007 shapes,
-public algorithms, full producer and typed schemas are therefore source
-identical. Lossless copies of the independently authored schema references
-are retained under `reference-schema/` so composition is self-contained.
-Prior independent artifacts supply unchanged schema forms and
-producer/configuration facts; no prior control record, population, component,
-bundle, lineage or query identity is reused as an original refund identity.
+description, FSpec FR-182/FR-329/interface_011/IT-078 and FSL FR-1061. Prior
+independent artifacts supply unchanged schema forms and producer/configuration
+facts; no prior control record, population, component, bundle, lineage or query
+identity is reused as an original refund identity.
 
 The retained ABI proof qualifies only the stated Rust 1.100.0, ELF64,
 little-endian x86-64 receiving profile: Joined=128 and Participation=136,

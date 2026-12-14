@@ -33,11 +33,11 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::observation::{qualify_refund, OriginalConstructorFacts, RefundEvidence};
-use super::store::read_bounded;
 use super::{
     decode, AuthorizedRequest, I11Attempt, I11Fault, I11HistorySnapshot, I11HistoryStore,
     I11Limits, I11Refusal, I11Success,
 };
+use crate::effect::store::read_bounded;
 
 /// Explicit closed-fixture references; every read is known before staging.
 #[derive(Clone, Debug, Deserialize)]
@@ -573,5 +573,5 @@ fn read_input(root: &Path, reference: &str, limit: u64) -> Result<Vec<u8>, I11Fa
             return Err(I11Fault::InputReference);
         }
     }
-    read_bounded(&selected, limit)
+    Ok(read_bounded(&selected, limit)?)
 }

@@ -61,45 +61,6 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
         );
     }
 
-    // QSL-4634: FSL v0.3.0 resolves two quire-rs revisions and, through them, two
-    // `agent-ix-semantic-schema` packages. The FSL fix is released in v0.3.1 and
-    // removes this exception. Any other set fails.
-    let excepted_sources: [(&str, &[&str]); 2] = [
-        (
-            "agent-ix-semantic-schema",
-            &[
-                "git+https://github.com/agent-ix/filament-core-data?rev=850129fa6b8499de5d61e6cf916c00838df18953#850129fa6b8499de5d61e6cf916c00838df18953",
-                "git+https://github.com/agent-ix/filament-core-data?rev=18ea589c4154d7f9be37e4dfb60bc53e8b58bc20#18ea589c4154d7f9be37e4dfb60bc53e8b58bc20",
-            ],
-        ),
-        (
-            "quire-rs",
-            &[
-                "git+https://github.com/agent-ix/quire-rs?rev=1ee3800e7c5fab09aa6de2c0a54d645bf7478099#1ee3800e7c5fab09aa6de2c0a54d645bf7478099",
-                "git+https://github.com/agent-ix/quire-rs?rev=222970fb32c7aaed30296240b0d907293953272e#222970fb32c7aaed30296240b0d907293953272e",
-            ],
-        ),
-    ];
-    // QSL-4634: the same exception, by revision. filament-core-data also owns the
-    // extraction-frontend and semantic-ir packages at one further revision.
-    let excepted_revisions: [(&str, &[&str]); 2] = [
-        (
-            "filament-core-data",
-            &[
-                "08e65e0d78730908016665e979fabb0b12d84bb4",
-                "18ea589c4154d7f9be37e4dfb60bc53e8b58bc20",
-                "850129fa6b8499de5d61e6cf916c00838df18953",
-            ],
-        ),
-        (
-            "quire-rs",
-            &[
-                "1ee3800e7c5fab09aa6de2c0a54d645bf7478099",
-                "222970fb32c7aaed30296240b0d907293953272e",
-            ],
-        ),
-    ];
-
     for (repository, expected_names) in [
         (
             "filament-canonical",
@@ -124,21 +85,6 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
         ("quire-rs", &["quire-rs"][..]),
     ] {
         for name in expected_names {
-            if let Some((_, exact)) = excepted_sources
-                .iter()
-                .find(|(excepted, _)| excepted == name)
-            {
-                let actual = sources(name)
-                    .into_iter()
-                    .map(|source| source.expect("git source"))
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(
-                    actual,
-                    exact.iter().copied().collect::<BTreeSet<_>>(),
-                    "{name} must have exactly the QSL-4634 identities"
-                );
-                continue;
-            }
             let members = sources(name);
             assert_eq!(members.len(), 1, "{name} must have one package identity");
             assert!(
@@ -156,14 +102,19 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
             })
             .filter_map(|source| source.rsplit_once('#').map(|(_, revision)| revision))
             .collect::<BTreeSet<_>>();
-        if let Some((_, exact)) = excepted_revisions
-            .iter()
-            .find(|(excepted, _)| *excepted == repository)
-        {
+        if repository == "filament-core-data" {
+            // Frontend and semantic IR share a source. The schema has its
+            // own revision and each package still has a single identity.
+            assert_eq!(
+                sources("agent-ix-extraction-frontend"),
+                sources("agent-ix-semantic-ir")
+            );
             assert_eq!(
                 revisions,
-                exact.iter().copied().collect::<BTreeSet<_>>(),
-                "{repository} must have exactly the QSL-4634 revisions"
+                BTreeSet::from([
+                    "08e65e0d78730908016665e979fabb0b12d84bb4",
+                    "18ea589c4154d7f9be37e4dfb60bc53e8b58bc20",
+                ])
             );
             continue;
         }

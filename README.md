@@ -55,6 +55,72 @@ The model-owner tests supply a domain document under `foreign/orders` while the
 emitted unit selects `acme/orders`. Contract IR refuses the missing selected
 import with `MissingImport`, locating it at the model-root owner's identity.
 
+## Authorized effect adapter
+
+`src/effect/` drives an approved FSL recommendation to one external effect
+request. It never evaluates a protocol and acts only on a supplied
+recommendation:
+
+1. FSL analyze emits a typed recommendation, for example the `Advise` record of
+   FSL's [protocol-recommendation example](https://github.com/agent-ix/filament-spec-language/tree/main/examples/protocol-recommendation).
+2. A trusted human or policy approves that exact record for one occurrence
+   (the result that emitted it and the workflow instance).
+3. The adapter checks the approval and grant against its admitted
+   `filament.effect-adapter/v1` manifest, derives the key and request from the
+   occurrence, and commits a pending record before anything is sent.
+   Only canonical admission constructs the manifest. The pending record
+   retains its operation entry so a different observer, scope or set of
+   required rights cannot replace the original terms on reopen. A history
+   without those terms cannot be reopened.
+4. It records each send attempt before sending and admits the transport's
+   acknowledgement through one intake path. An accepted acknowledgement yields
+   an FR-329 receipt that FSL analyze binds to the emitted recommendation.
+5. The receipt records delivery only. Only an attributed domain observation
+   can establish the business effect and advance the workflow.
+
+For the example's `Review` protocol, the caller submits a separate origin
+recording for the approved workflow instance. It binds the Auditor's
+`Advise` and the Seller's `Apply` to the native prefix and keys the attempt
+to the delivered request. The caller admits the result through the original
+FSL analysis context and supplies that item with the exact documents selected
+for the analysis. The adapter trusts that caller to preserve their provenance.
+The transport cannot supply a verdict.
+
+`EffectAdapter::observe` checks those documents against the approval and the
+manifest observer. In the example the invocation must target the approved
+counter and `inc` operation, and the observed change from 0 to 1 must agree
+with both native states. The first matching observation commits an event,
+adds the post snapshot reference to the receipt and makes that snapshot
+available through `observed_snapshot` for the next run. The caller issues
+a distinct current snapshot with an initialization anchor and the observed
+model and populations. The original post snapshot stays unchanged. A replay
+after reopen adds no event. Unsupported field shapes fail closed.
+
+The original FSL Review example deliberately deadlocks. Its false `Blocked`
+check immediately follows `Apply`, so the recording has a refuted control
+obligation and cannot advance the adapter. The positive integration fixture
+inserts a Seller event named `Noted` before that check. Its Boolean record
+must be false and `Blocked` tests the record. The check stays pending until
+the event and still deadlocks when it occurs. Both native analyses use this
+variant and the recording stops after `Apply`. The roles, recommendation
+and invocation are unchanged. A separate test uses the unmodified example
+to verify that the refutation prevents advancement.
+
+Each compensation goes through `authorize_compensation` with its own
+approval. `recovered` requires FSL's recovered summary for the exact instance
+and a bound compensation attempt for every dispatched compensation in that
+instance, even when the reply is uncertain. A pending compensation that has
+never been dispatched needs no coverage. If another actor handled every
+compensation, the original observer's recovered summary still suffices.
+An observer or instance mismatch returns a typed refusal. The query sends
+no requests.
+
+The adapter can only resend by the same request identity. A transport bound to
+the manifest must apply at most one effect per identity, answer `in-flight`
+while an identical first call is undecided, and refuse different content under
+a held identity. A transport that cannot answer leaves the delivery uncertain
+until a later resend.
+
 ## Version lock
 
 `Cargo.toml` selects repository sources by branch, tag or revision. `Cargo.lock`

@@ -111,6 +111,18 @@ pub enum I11Fault {
     Execution(Box<I11ExecutionFault>),
 }
 
+impl From<crate::effect::store::LogFault> for I11Fault {
+    fn from(fault: crate::effect::store::LogFault) -> Self {
+        use crate::effect::store::LogFault;
+        match fault {
+            LogFault::Io(error) => Self::Io(error),
+            LogFault::Limit(limit) => Self::Limit(limit),
+            LogFault::InvalidHistory => Self::InvalidHistory,
+            LogFault::Allocation => Self::Allocation,
+        }
+    }
+}
+
 /// A distinct resource boundary, retained as a native operational condition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum I11Limit {

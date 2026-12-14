@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Agent-IX
 //! Durable pending-before-transport history and the actual isolated transport.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+
+use crate::effect::store::{self as log, read_bounded};
 
 use super::{
     authorize, canonical, decode, EffectDecisionReceipt, EffectRequest, I11Attempt, I11Fault,
@@ -88,14 +88,7 @@ pub struct I11HistoryStore {
 impl I11HistoryStore {
     /// Open only an existing fresh empty owned output directory.
     pub fn create_in(root: &Path, limits: I11Limits) -> Result<Self, I11Fault> {
-        if !fs::symlink_metadata(root)?.file_type().is_dir() {
-            return Err(I11Fault::InvalidHistory);
-        }
-        match fs::read_dir(root)?.next() {
-            None => {}
-            Some(Ok(_)) => return Err(I11Fault::InvalidHistory),
-            Some(Err(error)) => return Err(I11Fault::Io(error)),
-        }
+        log::require_empty_dir(root)?;
         Ok(Self {
             root: root.to_owned(),
             configured: limits,
@@ -107,59 +100,25 @@ impl I11HistoryStore {
     /// Recover solely from complete durable output bytes after dropping a caller.
     #[implements("FSpec-FR-182-AC-4")]
     pub fn open_existing(root: &Path, limits: I11Limits) -> Result<Self, I11Fault> {
-        if !fs::symlink_metadata(root)?.file_type().is_dir() {
-            return Err(I11Fault::InvalidHistory);
-        }
         let effective = limits.effective();
-        let mut entries = Vec::new();
-        let mut stray = Vec::new();
-        for entry in fs::read_dir(root)? {
-            let entry = entry?;
-            if is_stray_temp(&entry.file_name()) {
-                stray.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
-                stray.push(entry);
-                continue;
-            }
-            if u64::try_from(entries.len()).map_err(|_| I11Fault::Limit(I11Limit::HistoryEvents))?
-                >= effective.max_history_events
-            {
-                return Err(I11Fault::Limit(I11Limit::HistoryEvents));
-            }
-            entries.try_reserve(1).map_err(|_| I11Fault::Allocation)?;
-            entries.push(entry);
-        }
-        let next_name = format!("{:06}.json", entries.len());
-        let expected_temp = temp_name(&next_name);
-        for entry in stray {
-            if entry.file_name() != std::ffi::OsStr::new(&expected_temp)
-                || !entry.file_type()?.is_file()
-            {
-                return Err(I11Fault::InvalidHistory);
-            }
-            fs::remove_file(entry.path())?;
-            File::open(root)?.sync_all()?;
-        }
-        entries.sort_by_key(|entry| entry.file_name());
         let mut store = Self {
             root: root.to_owned(),
             configured: limits,
             effective,
             documents: Vec::new(),
         };
-        for entry in entries {
-            if !entry.file_type()?.is_file() {
-                return Err(I11Fault::InvalidHistory);
-            }
-            let name = store.next_name();
-            if entry.file_name() != std::ffi::OsStr::new(&name) {
-                return Err(I11Fault::InvalidHistory);
-            }
-            let bytes = read_bounded(&entry.path(), store.effective.max_document_bytes)?;
-            let event: HistoryEvent = decode(&bytes, store.effective)?;
-            store.check_append(&event, bytes.len())?;
-            store.validate_event(&event)?;
-            store.documents.push(StoredDocument { name, bytes, event });
-        }
+        log::read_log(
+            root,
+            effective.max_history_events,
+            effective.max_document_bytes,
+            |name, bytes| -> Result<(), I11Fault> {
+                let event: HistoryEvent = decode(&bytes, store.effective)?;
+                store.check_append(&event, bytes.len())?;
+                store.validate_event(&event)?;
+                store.documents.push(StoredDocument { name, bytes, event });
+                Ok(())
+            },
+        )?;
         Ok(store)
     }
 
@@ -351,10 +310,6 @@ impl I11HistoryStore {
             })
     }
 
-    fn next_name(&self) -> String {
-        format!("{:06}.json", self.documents.len())
-    }
-
     fn usage(&self) -> Result<I11Usage, I11Fault> {
         let mut usage = I11Usage::default();
         for document in &self.documents {
@@ -434,51 +389,23 @@ impl I11HistoryStore {
         }
     }
 
-    /// Commit one event atomically: a fully written and synced temporary file is
-    /// linked into place under its final name, so a failed commit never leaves a
-    /// partial event. `hard_link` fails with `AlreadyExists` for a genuinely
-    /// existing event, unlike `rename`, which would silently replace it.
+    /// Commit one event atomically through the shared event-directory mechanics.
     fn commit(&mut self, event: HistoryEvent) -> Result<(), I11Fault> {
         let bytes = canonical(&event, self.effective)?;
         self.check_append(&event, bytes.len())?;
         self.validate_event(&event)?;
-        let name = self.next_name();
-        let final_path = self.root.join(&name);
-        let temp_path = self.root.join(temp_name(&name));
-        let written =
-            write_synced(&temp_path, &bytes).and_then(|()| fs::hard_link(&temp_path, &final_path));
-        if let Err(error) = written {
-            let _ = fs::remove_file(&temp_path);
-            return Err(I11Fault::Io(error));
-        }
-        // The event is now complete under its final name, so retain it even if the
-        // cleanup or directory sync below reports a fault.
-        self.documents.push(StoredDocument { name, bytes, event });
-        let _ = fs::remove_file(&temp_path);
-        File::open(&self.root)?.sync_all()?;
+        let index = self.documents.len();
+        let documents = &mut self.documents;
+        let retained = bytes.clone();
+        log::commit_event(&self.root, index, &bytes, |name| {
+            documents.push(StoredDocument {
+                name,
+                bytes: retained,
+                event,
+            });
+        })?;
         Ok(())
     }
-}
-
-/// Name of the unfinished-commit file for an event file name.
-fn temp_name(name: &str) -> String {
-    format!(".{name}.tmp")
-}
-
-fn is_stray_temp(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
-        .is_some_and(|name| name.starts_with('.') && name.ends_with(".json.tmp"))
-}
-
-/// Write all bytes to a (re)created file and sync it before returning.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// True when a retained key is already bound to different immutable inputs.
@@ -491,23 +418,10 @@ fn key_binding_conflict(initial: &I11Attempt, attempt: &I11Attempt) -> bool {
         || initial.manifest != attempt.manifest
 }
 
-pub(super) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, I11Fault> {
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(I11Fault::InvalidHistory);
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).map_err(|_| I11Fault::Limit(I11Limit::DocumentBytes))? > max_bytes
-    {
-        return Err(I11Fault::Limit(I11Limit::DocumentBytes));
-    }
-    Ok(bytes)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use ix_trace_rs::trace;
 
     use super::*;
