@@ -329,14 +329,12 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
             "ill_typed/type-mismatch"
         );
     }
-    assert_eq!(
-        *refusal.cause,
-        if nonzero {
-            CheckCause::Unproved(Obligation::Nonzero)
-        } else {
-            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
-        }
-    );
+    match (nonzero, refusal.cause.as_ref()) {
+        (true, CheckCause::Unproved(Obligation::Nonzero)) => {}
+        (false, CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)) => {}
+        (true, _) => panic!("nonzero refusal must identify the unproved Nonzero obligation"),
+        (false, _) => panic!("type refusal must identify ill_typed/type-mismatch"),
+    }
     let region = regions
         .refusal_region(refusal)
         .expect("original refused source region");
@@ -549,7 +547,7 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         source::accounting(&meter, &events, [1, 0, 0, work, work, 0]);
         assert_eq!(
             evaluation.location.as_ref(),
-            Some(checked.root().location())
+            Some(checked.term().body().root().location())
         );
     }
 }
