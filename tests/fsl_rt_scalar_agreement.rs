@@ -156,7 +156,11 @@ fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPac
     CheckedPackage::link(
         declarations
             .check(
-                filament_semantic_value::checking::CheckMode::Linked,
+                // These cases compare runtime scalar behavior, including zero
+                // divisors. Kernel mode leaves definedness obligations to
+                // evaluation; Linked mode correctly rejects an unproved
+                // nonzero divisor before the runtime path is exercised.
+                filament_semantic_value::checking::CheckMode::Kernel,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
             )
