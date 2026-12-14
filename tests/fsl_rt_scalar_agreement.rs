@@ -7,7 +7,7 @@ use filament_exact::{
     ScalarLimits, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::expression::CheckedPackageEvaluation;
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;

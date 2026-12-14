@@ -57,11 +57,13 @@ pub fn checked(
     )?;
     spine::check(
         parsed,
-        package_name.to_owned(),
-        models.value(),
-        &spine::DependencyInput::default(),
-        spine::SpineLimits::default(),
-        &cancel,
+        spine::UnitCheckOptions::new(
+            package_name.to_owned(),
+            models.value(),
+            &spine::DependencyInput::default(),
+            spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .map(|checked| checked.into_value())
 }
