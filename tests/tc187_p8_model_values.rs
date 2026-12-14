@@ -20,6 +20,7 @@ use filament_semantic_value::{
         QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
     },
 };
+use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
@@ -66,10 +67,10 @@ fn mismatch(body: &str, clock: bool, selected: &str) {
     let [refusal] = refusals.as_slice() else {
         panic!("one original refusal: {refusals:?}");
     };
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
     assert_eq!(
         refusal.cause.catalog_code().map(|code| code.to_string()),
         Some("ill_typed/type-mismatch".to_owned())
@@ -540,8 +541,7 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             Some(ratio.clone()),
             "original class root ratio {names:?}"
         );
-        let id = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&row.key))
-            .expect("actual row owner");
+        let id = serde_json::to_value(structural_id(&row.key)).expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");
         assert_eq!(id["path"][1], "dimension_equivalence");

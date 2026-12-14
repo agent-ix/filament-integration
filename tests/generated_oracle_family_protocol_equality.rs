@@ -107,7 +107,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         left: operand(0),
         right: operand(1),
     };
-    let acquisition = fsl_replay::compile_admitted(
+    let acquisition = fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
             package_name: "agent-ix/protocol-equality".to_owned(),
@@ -118,7 +118,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         &fsl_replay::DependencyInput::default(),
         Default::default(),
         Default::default(),
-    )
+    ))
     .expect("actual protocol source context");
     let lowered = package.lower(
         std::slice::from_ref(&item.node_id),
@@ -163,11 +163,11 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         .checked()
         .protocol("Inspect")
         .expect("original checked protocol");
-    let [slot] = protocol.slots.bodies.as_slice() else {
+    let [slot] = protocol.slots().bodies() else {
         panic!("one original finish body");
     };
-    let finish = protocol.finish.as_ref().expect("actual finish identity");
-    assert_eq!(slot.node, finish.0);
+    let (finish_node, _) = protocol.finish().expect("actual finish identity");
+    assert_eq!(slot.node(), finish_node);
     let correspondence = package
         .checked_term_data()
         .expect("original protocol term data")
@@ -192,7 +192,7 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
     assert!(correspondence.location.path.is_empty());
     match (
         &correspondence.location.origin,
-        &slot.body.root().location().origin,
+        &slot.body().root().location().origin,
     ) {
         (
             filament_contract_ir::CheckedProtocolLocationOrigin::TypeDeclaration { name: emitted },
@@ -200,21 +200,20 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         ) => assert_eq!(emitted.as_ref(), checked.as_str()),
         other => panic!("original protocol body location correspondence: {other:?}"),
     }
-    let input_slot = protocol
-        .slots
-        .binders
+    let scopes = protocol.slots().scopes();
+    let input_slot = scopes
+        .binders()
         .iter()
-        .position(|binder| binder.name == "input")
+        .position(|binder| binder.name() == "input")
         .expect("original model input binder");
     assert!(
-        protocol.slots.readers[input_slot].readers.is_empty(),
+        scopes.readers()[input_slot].1.is_empty(),
         "the compared finish does not read the unbound model input"
     );
-    let outcome_slot = protocol
-        .slots
-        .binders
+    let outcome_slot = scopes
+        .binders()
         .iter()
-        .position(|binder| binder.name == "outcome")
+        .position(|binder| binder.name() == "outcome")
         .expect("original outcome binder slot");
     let checker = checked.checker_record();
     let identity = checker
@@ -251,15 +250,13 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         ]
     ));
     let filament_exact::ValueType::Composite(owner_key) =
-        &protocol.slots.binders[outcome_slot].value_type
+        scopes.binders()[outcome_slot].value_type()
     else {
         panic!("original finish binder nominal owner");
     };
-    assert_eq!(composite.declaration(), owner_key);
-    assert!(protocol.slots.binders[outcome_slot]
-        .value_type
-        .admits(&input));
-    assert_eq!(slot.slot_names[outcome_slot], "outcome");
+    assert_eq!(*composite.declaration(), owner_key);
+    assert!(scopes.binders()[outcome_slot].value_type().admits(&input));
+    assert_eq!(slot.slot_names()[outcome_slot], "outcome");
     let mut expected = vec![format!("source input: {input:?}")];
     let mut driver = format!(
         r#"
@@ -297,7 +294,7 @@ let input=filament_exact::tuple(&shape,declaration.key().clone(),vec![Value::Boo
 println!("IT019_OBSERVATION source input: {:?}",input);
 "#);
     for work in [1024, 0, 1] {
-        let mut frame = vec![None; protocol.slots.binders.len()];
+        let mut frame = vec![None; scopes.binders().len()];
         frame[outcome_slot] = Some(input.clone());
         let mut meter = Meter::new(family_scalar_limits::limits(work));
         let current = fsl_semantics::model::object_environment::ObjectEnvironment::new(
