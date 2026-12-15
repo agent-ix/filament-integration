@@ -20,7 +20,7 @@ path = "src/lib.rs"
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
-filament-driver = { git = "https://github.com/agent-ix/filament-driver", rev = "b4db4a9a634694026cde654bf88292df641a3c88" }
+filament-driver = { git = "https://github.com/agent-ix/filament-driver", rev = "53a4f2be34b62bfc4cc21ef3afc544ac049c4fbf" }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6", features = ["test-support"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 # Native I11 integration is implemented by the official FSL qualification owner.
