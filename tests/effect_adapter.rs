@@ -1543,7 +1543,7 @@ fn review_recording_case(root: Value) -> fsl::Case {
 #[test]
 #[trace("FSpec-FR-182-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn assessed_root_is_admitted_before_lifecycle_matching() {
-    use filament_integration::effect::observation::assessed_root;
+    use filament_integration::effect::observation::{assessed_root, UnreadableReceiver};
     use filament_integration::effect::DocumentReference;
 
     let record = fsl::recommendation(&fsl::Case::example().analyze());
@@ -1553,6 +1553,8 @@ fn assessed_root_is_admitted_before_lifecycle_matching() {
     };
     let root = assessed_root(&record["receiver"], &observation).expect("FSL writes the root");
     let mut other = record["receiver"].clone();
+    other["identity"] = json!("6f7468657");
+    assert_eq!(assessed_root(&other, &observation), Err(UnreadableReceiver));
     other["identity"] = json!("6f74686572");
     let other_root = assessed_root(&other, &observation).expect("FSL writes another root");
 

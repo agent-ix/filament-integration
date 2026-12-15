@@ -193,9 +193,9 @@ impl IsolatedI11Facade {
 /// Actual native results in execution order, including the durable drop boundary.
 pub enum I11StepResult {
     /// Typed successful execution and actual attributed receipt/history.
-    Reconciled(I11Success),
+    Reconciled(Box<I11Success>),
     /// Typed policy refusal and actual history before any forbidden dispatch.
-    Refused(I11Refusal),
+    Refused(Box<I11Refusal>),
     /// Actual durable snapshot before dropping the caller and store.
     PendingDropped(I11HistorySnapshot),
 }
@@ -443,7 +443,7 @@ impl NativeI11Caller for IsolatedI11Facade {
                     match active_caller.authorize_pending_in(active, attempt, cancel)? {
                         Ok(authorized) => authorized,
                         Err(refusal) => {
-                            steps.push(I11StepResult::Refused(refusal));
+                            steps.push(I11StepResult::Refused(Box::new(refusal)));
                             break;
                         }
                     };
@@ -451,13 +451,12 @@ impl NativeI11Caller for IsolatedI11Facade {
                     let snapshot = active.snapshot()?;
                     drop(authorized);
                     drop(store.take());
-                    drop(caller.take());
+                    caller = None;
                     steps.push(I11StepResult::PendingDropped(snapshot));
                 } else {
                     check_cancel(cancel)?;
-                    steps.push(I11StepResult::Reconciled(
-                        active_caller.reconcile_in(active, authorized, cancel)?,
-                    ));
+                    let success = active_caller.reconcile_in(active, authorized, cancel)?;
+                    steps.push(I11StepResult::Reconciled(Box::new(success)));
                 }
             }
             Ok(())

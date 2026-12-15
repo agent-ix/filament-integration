@@ -6,8 +6,7 @@
 mod family_function_selection;
 #[path = "support/family_scalar_limits.rs"]
 mod family_scalar_limits;
-#[allow(dead_code)]
-#[path = "support/generated_oracle.rs"]
+#[path = "support/native_oracle.rs"]
 mod generated_oracle;
 #[allow(dead_code)]
 #[path = "support/oracle_observation.rs"]
@@ -203,7 +202,7 @@ let red = &members["Red"];
             let mut meter = Meter::new(family_scalar_limits::limits(work));
             meter.enable_charge_capture(64, 256);
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
-                &package,
+                package,
                 function.body(),
                 function.slots(),
                 Vec::new(),

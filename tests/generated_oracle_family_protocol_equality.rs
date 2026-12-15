@@ -2,7 +2,7 @@
 //! Original protocol-stage equality candidate, without function-body reconstruction.
 #[path = "support/family_scalar_limits.rs"]
 mod family_scalar_limits;
-#[path = "support/generated_oracle.rs"]
+#[path = "support/native_oracle.rs"]
 mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;

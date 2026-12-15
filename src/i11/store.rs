@@ -22,7 +22,7 @@ pub enum HistoryEvent {
     /// Complete binding durably committed before the first transport call.
     Pending {
         /// Exact supplied immutable binding and first dispatch instant.
-        attempt: I11Attempt,
+        attempt: Box<I11Attempt>,
     },
     /// An identical retry, measured by an actual reconciliation operation.
     Retry {
@@ -177,7 +177,7 @@ impl I11HistoryStore {
             })?;
         } else {
             self.commit(HistoryEvent::Pending {
-                attempt: attempt.clone(),
+                attempt: Box::new(attempt.clone()),
             })?;
         }
         Ok(Ok(AuthorizedRequest {
@@ -305,7 +305,7 @@ impl I11HistoryStore {
         self.documents
             .iter()
             .find_map(|document| match &document.event {
-                HistoryEvent::Pending { attempt } => Some(attempt),
+                HistoryEvent::Pending { attempt } => Some(attempt.as_ref()),
                 _ => None,
             })
     }
@@ -517,7 +517,9 @@ mod tests {
         // this otherwise valid request. The public path must consult the guard.
         let mut retained = original.clone();
         retained.effect_request.arguments.amount.value = "1199".to_owned();
-        let event = HistoryEvent::Pending { attempt: retained };
+        let event = HistoryEvent::Pending {
+            attempt: Box::new(retained),
+        };
         let bytes = canonical(&event, store.effective).expect("canonical retained event");
         fs::write(root.path().join("000000.json"), &bytes).expect("replace retained record");
         store.documents[0] = StoredDocument {

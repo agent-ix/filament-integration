@@ -165,8 +165,8 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
             let key = issue(&mut adapter, advice, effect, false);
             walk.take("attempt", |step| step["receiver"] == advice["receiver"]);
             log.add(walk.prefix.len()-1,json!({"kind":"attempt","node":format!("Review::Main::Apply{effect}"),"keys":{"attempt":key},"outcome":"successful"}));
-            let event = walk.take("event", |step| step.get("business_effect").is_some());
-            let occurrence = &event["business_effect"];
+            let event = walk.take("event", |step| step.get("effect_occurrence").is_some());
+            let occurrence = &event["effect_occurrence"];
             let ordinal: u64 = occurrence["ordinal"].as_str().unwrap().parse().unwrap();
             log.add(walk.prefix.len()-1,json!({
                 "kind":"effect","node":format!("Review::Main::{effect}"),
@@ -207,9 +207,10 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
                     "kind":"compensation-attempt","node":node,"keys":{"registration":effect,"compensation_attempt":key},
                     "record":{"n":0},"outcome":"successful","clocks":{"c":"1"},"evidence":{"definition":definition}
                 }));
+                let expected_balance = Value::String(balance.to_string());
                 walk.take("cend", |step| {
                     step["template"] == template
-                        && step["record"]["fields"][0]["value"]["value"] == balance.to_string()
+                        && step["record"]["fields"][0]["value"]["value"] == expected_balance
                 });
                 log.add(walk.prefix.len()-1,json!({
                     "kind":"recovery","node":node,"keys":{"registration":effect},
