@@ -780,7 +780,7 @@ fn qualify_population(
         Capture,
         authority::capture::Selection::new(
             id("trigger:refund-request"),
-            record.anchor.clone(),
+            record.anchor,
             qualified
                 .records()
                 .iter()
@@ -799,7 +799,7 @@ fn qualify_population(
         authority::progress::Selection::new(
             authority::clock::Selection::new(id("clock:event-time"), id("1")),
             vec![id("source:payments")],
-            boundary.clone(),
+            boundary,
             authority::OpenClosed::Closed,
             id("trigger:refund-request"),
             cutoff(),
@@ -813,7 +813,7 @@ fn qualify_population(
             id("clock:event-time"),
             id("1"),
             vec![id("source:payments")],
-            boundary.clone(),
+            boundary,
             authority::OpenClosed::Closed
         )
     );

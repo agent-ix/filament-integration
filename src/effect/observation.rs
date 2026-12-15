@@ -189,7 +189,7 @@ pub fn assessed_root(
 const ROOT_BYTES: u64 = 1024 * 1024;
 
 fn octets_of_hex(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0
+    if !hex.len().is_multiple_of(2)
         || !hex
             .bytes()
             .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))

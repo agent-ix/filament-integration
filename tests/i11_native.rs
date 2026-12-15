@@ -61,6 +61,12 @@ fn initial() -> I11Attempt {
     }
 }
 
+fn initial_pending() -> HistoryEvent {
+    HistoryEvent::Pending {
+        attempt: Box::new(initial()),
+    }
+}
+
 #[test]
 #[trace("FSpec-FR-182-AC-1", "FSpec-FR-329-AC-1", "FSpec-IT-078-SC-01")]
 fn pending_is_durable_before_actual_transport_and_receipt_attribution() {
@@ -74,9 +80,10 @@ fn pending_is_durable_before_actual_transport_and_receipt_attribution() {
     let pending = store.snapshot().expect("actual durable pending");
     assert_eq!(pending.usage.history_events, 1);
     assert_eq!(pending.usage.transport_calls, 0);
+    assert_eq!(pending.documents[0].event, initial_pending());
     assert_eq!(
-        pending.documents[0].event,
-        HistoryEvent::Pending { attempt: initial() }
+        pending.documents[0].bytes,
+        jcs(&serde_json::json!({"event": "pending", "attempt": attempt}))
     );
     assert_eq!(
         std::fs::read(root.path().join("000000.json")).expect("persistent bytes"),
@@ -95,7 +102,7 @@ fn pending_is_durable_before_actual_transport_and_receipt_attribution() {
             .map(|entry| &entry.event)
             .collect::<Vec<_>>(),
         vec![
-            &HistoryEvent::Pending { attempt: initial() },
+            &initial_pending(),
             &HistoryEvent::TransportCall {
                 request: initial().effect_request,
                 receipt: initial().transport_receipt
@@ -332,10 +339,7 @@ fn actual_transport_limit_fault_retains_durable_pending_and_zero_calls() {
     assert_eq!(history.effective_limits, configured.effective());
     assert_eq!(history.usage.history_events, 1);
     assert_eq!(history.usage.transport_calls, 0);
-    assert_eq!(
-        history.documents[0].event,
-        HistoryEvent::Pending { attempt: initial() }
-    );
+    assert_eq!(history.documents[0].event, initial_pending());
 }
 
 #[test]
@@ -714,10 +718,7 @@ fn facade_operational_fault_retains_native_business_context_pending_bytes_and_ac
         .expect("actual failure snapshot");
     assert_eq!(history.usage.history_events, 1);
     assert_eq!(history.usage.transport_calls, 0);
-    assert_eq!(
-        history.documents[0].event,
-        HistoryEvent::Pending { attempt: initial() }
-    );
+    assert_eq!(history.documents[0].event, initial_pending());
 }
 
 #[test]
