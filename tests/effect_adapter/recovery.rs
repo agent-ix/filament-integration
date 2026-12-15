@@ -207,9 +207,10 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
                     "kind":"compensation-attempt","node":node,"keys":{"registration":effect,"compensation_attempt":key},
                     "record":{"n":0},"outcome":"successful","clocks":{"c":"1"},"evidence":{"definition":definition}
                 }));
+                let expected_balance = Value::String(balance.to_string());
                 walk.take("cend", |step| {
                     step["template"] == template
-                        && step["record"]["fields"][0]["value"]["value"] == balance.to_string()
+                        && step["record"]["fields"][0]["value"]["value"] == expected_balance
                 });
                 log.add(walk.prefix.len()-1,json!({
                     "kind":"recovery","node":node,"keys":{"registration":effect},
