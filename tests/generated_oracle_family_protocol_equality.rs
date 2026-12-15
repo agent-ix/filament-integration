@@ -120,6 +120,26 @@ fn compare_protocol_finish(operator: EqualityOperatorKind, syntax: &str, answer:
         Default::default(),
     ))
     .expect("actual protocol source context");
+    assert!(package
+        .type_invariant_form_rows()
+        .is_some_and(<[_]>::is_empty));
+    assert_eq!(
+        acquisition.package().bytes(),
+        emitted.package().bytes(),
+        "independent original acquisition retains the genuine emission"
+    );
+    for original in [
+        filament_contract_codegen::core::ir::original_encoding::encode_original_package_bytes(
+            &package,
+        )
+        .expect("complete original core encoding"),
+        filament_contract_codegen::oracle::equality::encode_original_package(&package)
+            .expect("complete original equality encoding")
+            .into_bytes(),
+    ] {
+        assert_eq!(original.as_slice(), emitted.package().bytes());
+        assert_eq!(original.as_slice(), acquisition.context().package_bytes());
+    }
     let lowered = package.lower(
         std::slice::from_ref(&item.node_id),
         &filament_contract_codegen::routed_contract_lowering_profile(),
@@ -267,7 +287,8 @@ fn lift(outcome: Outcome<bool>)->Outcome<Value> {{ match outcome {{ Outcome::Com
 fn observe() {{
 let model: &[u8]=&{model:?};
 let source={source:?};
-let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},[model],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
+let models=fsl_model_intake::package_input([model]).expect("original model input");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","protocol-equality"), package_name:"agent-ix/protocol-equality".to_owned(),path:"protocol-equality.native",bytes:source.as_bytes()}},&models,&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source constructor acquisition");
 "#
     );
     // The native input is the same original source constructor result transported
@@ -317,6 +338,30 @@ println!("IT019_OBSERVATION source input: {:?}",input);
                 matches!(outcome, Outcome::Completed(Value::Boolean(actual)) if actual == answer)
             );
             assert!(evaluation.location.is_none());
+            assert_eq!(
+                meter
+                    .admitted_charges()
+                    .iter()
+                    .map(|charge| charge.point)
+                    .collect::<Vec<_>>(),
+                [
+                    ChargePoint::EqualityPlanForm,
+                    ChargePoint::EqualityPlan,
+                    ChargePoint::EqualityPair,
+                    ChargePoint::EqualityPair,
+                    ChargePoint::EqualityPair,
+                    ChargePoint::EqualityResultRetain,
+                ]
+            );
+            for kind in LimitKind::ALL {
+                let expected = match kind {
+                    LimitKind::WorkUnits => 11,
+                    LimitKind::ValueOccurrences => 3,
+                    LimitKind::ResultUnits => 1,
+                    _ => 0,
+                };
+                assert_eq!(meter.consumed(kind), expected, "{kind:?}");
+            }
         } else {
             assert!(
                 matches!(&outcome, Outcome::Incomplete(stop) if stop.limit_kind == LimitKind::WorkUnits && stop.limit == work && stop.consumed == 0 && stop.next_charge == Integer::from(6_u64) && stop.charge_point == ChargePoint::EqualityPlanForm),
@@ -340,7 +385,14 @@ println!("IT019_OBSERVATION source input: {:?}",input);
     }
     driver.push('}');
     assert_eq!(
-        generated_oracle::execute(&output.artifacts, &driver),
+        generated_oracle::execute_with(
+            &output.artifacts,
+            &driver,
+            &format!(
+                "fsl-model-intake = {{ {} }}\n",
+                filament_contract_codegen::FSL_REPLAY_DEPENDENCY_SOURCE
+            ),
+        ),
         expected
     );
 }

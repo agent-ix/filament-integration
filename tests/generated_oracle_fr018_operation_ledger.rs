@@ -291,7 +291,7 @@ fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
 #[test]
 fn observe() {{
 let source={SOURCE:?};
-let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},&fsl_replay::ModelPackageInput::default(),&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
 let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
 let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};
@@ -305,7 +305,7 @@ let construct=|name:&str| -> Value {{
     let environment=fsl_replay::ApplicationEnvironment::new(filament_semantic_value::object_closure::ObjectClosure::default());
     let mut registry=handle.registry();
     let mut meter=Meter::new({ample:?});
-    let evaluation=registry.begin_call(&selected,Vec::new(),&environment,&mut meter).expect("constructor admission").run().expect("constructor evaluation");
+    let evaluation=registry.begin_call_default(&selected,Vec::new(),&environment,&mut meter).expect("constructor admission").run().expect("constructor evaluation");
     match evaluation.outcome {{ filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value))=>value, _=>panic!("constructor completes") }}
 }};
 "#,
@@ -449,7 +449,10 @@ println!("IT019_OBSERVATION {{}}",oracle_observation::ledger_snapshot(&actual,&a
         generated_oracle::execute_with(
             &output.artifacts,
             &driver,
-            "filament-eval = { git = \"https://github.com/agent-ix/filament-eval\", branch = \"main\", default-features = false }\n",
+            &format!(
+                "filament-eval = {{ {}, default-features = false }}\n",
+                filament_contract_codegen::EVAL_DEPENDENCY_SOURCE
+            ),
         ),
         expected
     );
