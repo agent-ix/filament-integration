@@ -165,8 +165,8 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
             let key = issue(&mut adapter, advice, effect, false);
             walk.take("attempt", |step| step["receiver"] == advice["receiver"]);
             log.add(walk.prefix.len()-1,json!({"kind":"attempt","node":format!("Review::Main::Apply{effect}"),"keys":{"attempt":key},"outcome":"successful"}));
-            let event = walk.take("event", |step| step.get("business_effect").is_some());
-            let occurrence = &event["business_effect"];
+            let event = walk.take("event", |step| step.get("effect_occurrence").is_some());
+            let occurrence = &event["effect_occurrence"];
             let ordinal: u64 = occurrence["ordinal"].as_str().unwrap().parse().unwrap();
             log.add(walk.prefix.len()-1,json!({
                 "kind":"effect","node":format!("Review::Main::{effect}"),
