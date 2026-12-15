@@ -188,6 +188,7 @@ pub fn assessed_root(
 /// Byte and work ceiling for writing one object root.
 const ROOT_BYTES: u64 = 1024 * 1024;
 
+#[implements("FSpec-FR-182-AC-12")]
 fn octets_of_hex(hex: &str) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2)
         || !hex
