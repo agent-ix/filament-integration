@@ -202,7 +202,7 @@ let red = &members["Red"];
             let mut meter = Meter::new(family_scalar_limits::limits(work));
             meter.enable_charge_capture(64, 256);
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
-                &package,
+                package,
                 function.body(),
                 function.slots(),
                 Vec::new(),
