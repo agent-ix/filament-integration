@@ -291,7 +291,7 @@ fn lift(outcome: Outcome<bool>) -> Outcome<Value> {{
 #[test]
 fn observe() {{
 let source={SOURCE:?};
-let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},[],&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
+let acquired=fsl_replay::acquire_checked_closure(fsl_replay::CompileUnit {{source:fsl_replay::SourceIdentity::new("agent-ix","fr018-ledger"),package_name:"fr018-ledger".to_owned(),path:"fr018-ledger.native",bytes:source.as_bytes()}},&fsl_replay::ModelPackageInput::default(),&fsl_replay::DependencyInput::default(),Default::default(),Default::default()).expect("original source acquisition");
 let mut evidence=filament_contract_model::CheckedPackageEvidence::new();
 evidence.support_feature("filament.value.complete/v1");
 let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package)=filament_contract_model::CheckedPackageV2::read(acquired.package().package().bytes(),filament_contract_model::CheckedPackageReadLimits::bounded(),&evidence) else {{panic!("source package");}};

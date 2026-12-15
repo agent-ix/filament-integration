@@ -1260,7 +1260,7 @@ mod fsl {
                     document: result.value.as_value().clone(),
                 },
                 Err(error) => {
-                    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+                    let document = error.outcome_document();
                     let bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
                         .expect("outcome bytes");
                     Outcome {
