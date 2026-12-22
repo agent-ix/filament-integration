@@ -114,7 +114,7 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|facts| {
             fsl_package::UseEmissionBudget::selection(
-                graph.source().clone(),
+                graph.source().reference().clone(),
                 facts.span(),
                 if profile.contains("fixed-sample") {
                     ClockConfiguration::FixedSample {
@@ -138,17 +138,15 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             )
         })
         .collect();
-    let emitted =
-        fsl_replay::spine::package_with_temporal_selections::<fsl_package::UseEmissionBudget>(
-            &graph,
-            &selections,
-            fsl_replay::spine::PackageEmissionLimits::default()
-                .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
-            &owner.cancel,
-        )
-        .expect("the producer emits the temporal package")
-        .into_value();
-    assert!(emitted.package().omitted().is_empty());
+    let emitted = fsl_replay::spine::package_with_temporal_selections(
+        &graph,
+        &selections,
+        fsl_replay::spine::PackageEmissionLimits::default()
+            .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &owner.cancel,
+    )
+    .expect("the producer emits the temporal package")
+    .into_value();
     let bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emitted JSON");
     let mut evidence = CheckedPackageEvidence::new();
@@ -182,12 +180,12 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
     (first, second, clause.clone())
 }
 
-fn subject<'a>(
+fn admit_subject<'a>(
     package: &'a CheckedPackageV2,
     clause: &'a CheckedNodeId,
     owner: &support::request_owner::RequestOwner,
 ) -> Result<TemporalSubjectView<'a>, fsl_package::checked_views::ViewRefusal> {
-    admitted_temporal_subject(package, clause, &owner.bounds, &owner.workspace)
+    admitted_temporal_subject(package, clause, &owner.bounds, &owner.workspace)?
 }
 
 fn construct(
@@ -208,7 +206,7 @@ const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 fn component(formula: &str, profile: &str, closure: Closure) -> TlFormulaComponent {
     let (package, _, clause) = packages(formula, profile);
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, closure).expect("classification");
     let result = construct(
         &package,
@@ -247,7 +245,7 @@ fn asymmetric_postorder_preserves_repeated_checked_leaf_occurrences() {
         EVENT,
     );
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let result = construct(
         &package,
@@ -449,7 +447,7 @@ fn every_bounded_past_operator_and_previous_retains_history_premises() {
 fn binding_and_unsupported_stops_never_produce_a_component() {
     let (package, foreign, clause) = packages("eventually[0,2] holds(true)", EVENT);
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     assert!(matches!(
         construct(
@@ -493,7 +491,7 @@ fn binding_and_unsupported_stops_never_produce_a_component() {
         ))
     ));
     let (package, _, clause) = packages("eventually[0,2] (once[0,1] holds(true))", EVENT);
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct(
         &package,
@@ -521,7 +519,7 @@ fn binding_and_unsupported_stops_never_produce_a_component() {
 fn exact_node_and_canonical_byte_settings_admit_and_first_excess_stops() {
     let (package, _, clause) = packages("holds(true) and holds(false)", EVENT);
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let run = |limits| {
         construct(
@@ -595,7 +593,7 @@ fn unbounded_source_retains_original_infinite_trace_classification_and_codes_rou
         "filament.temporal.infinite-trace/v1",
     );
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct(
         &package,
@@ -631,7 +629,7 @@ fn finite_formula_bridge_retains_the_supported_infinite_target_without_emitting_
         "filament.temporal.infinite-trace/v1",
     );
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("original infinite subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("original infinite subject");
     let classification =
         mapping_support(&subject, Closure::Complete).expect("owner classification");
     assert!(matches!(
@@ -665,7 +663,7 @@ fn all_owner_unsupported_dimensions_are_retained_in_order() {
         "filament.temporal.timestamped-event.finite-window/v1",
     );
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct(
         &package,
@@ -705,7 +703,7 @@ fn bounded_endpoint_conversion_is_exact_and_out_of_owner_range_refuses() {
     );
     let (package, _, clause) = packages("eventually[4294967296,4294967296] holds(true)", EVENT);
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct(
         &package,
@@ -754,7 +752,7 @@ fn an_aggregate_atom_is_a_representation_refusal() {
         EVENT,
     );
     let owner = support::request_owner::RequestOwner::new();
-    let subject = subject(&package, &clause, &owner).expect("aggregate is a readable atom");
+    let subject = admit_subject(&package, &clause, &owner).expect("aggregate is a readable atom");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let error = construct(
         &package,

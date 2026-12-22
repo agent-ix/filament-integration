@@ -463,8 +463,12 @@ fn primitive_composite_equality_cases_match_checked_fsl_bodies() {
         let owner = support::request_owner::RequestOwner::new();
         let evaluation = authority
             .call(
-                &QualifiedName::unqualified(format!("equality{index}"))
-                    .expect("checked equality name"),
+                &QualifiedName::unqualified(
+                    format!("equality{index}"),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("checked equality name"),
                 Vec::new(),
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut owner.eval_context(),
@@ -499,7 +503,12 @@ fn wrong_typed_equality_input_refuses_and_leaves_healthy_sibling_usable() {
     let wrong_owner = support::request_owner::RequestOwner::new();
     assert!(matches!(
         checked.call(
-            &QualifiedName::unqualified("integer_eq".to_owned()).unwrap(),
+            &QualifiedName::unqualified(
+                "integer_eq".to_owned(),
+                &wrong_owner.bounds,
+                &wrong_owner.workspace,
+            )
+            .unwrap(),
             vec![Value::Boolean(true), Value::Integer(Integer::one())],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut wrong_owner.eval_context(),
@@ -512,7 +521,12 @@ fn wrong_typed_equality_input_refuses_and_leaves_healthy_sibling_usable() {
     let sibling = support::request_owner::RequestOwner::new();
     let result = checked
         .call(
-            &QualifiedName::unqualified("boolean_eq".to_owned()).unwrap(),
+            &QualifiedName::unqualified(
+                "boolean_eq".to_owned(),
+                &sibling.bounds,
+                &sibling.workspace,
+            )
+            .unwrap(),
             vec![Value::Boolean(true), Value::Boolean(true)],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut sibling.eval_context(),

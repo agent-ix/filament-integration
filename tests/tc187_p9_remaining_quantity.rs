@@ -15,7 +15,7 @@ mod source;
 #[path = "support/mod.rs"]
 mod support;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, LimitKind, Outcome, Stop, Value, ValueLimits};
+use filament_exact::{Integer, LimitKind, Outcome, Rational, Stop, Value, ValueLimits};
 use ix_trace_rs::trace;
 const EXTRA:&str="unit inch : Distance = rational(127,5000) * m;
  dimension Area = Distance ^ 2; unit m2 : Area = rational(1,1); unit cm2 : Area = rational(1,10000) * m2;
@@ -182,12 +182,15 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
             _ => None,
         })
         .expect("original refused body");
+    let request_owner = support::request_owner::RequestOwner::new();
     let declarations = PackageDeclarations::assemble(
         reference.clone(),
         "agent-ix/quantity-operations".to_owned(),
         forms,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        &request_owner.bounds,
+        &request_owner.workspace,
     )
     .expect("original refusal declarations assemble");
     let regions = declarations.regions();
@@ -482,7 +485,8 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
             &owner.bounds,
             &owner.workspace,
         )
-        .expect("compound identity");
+        .expect("compound identity")
+        .expect("compound identity admitted");
     let area_magnitude = Rational::from_parts(
         &Integer::from(4_i64),
         &Integer::from(1_i64),

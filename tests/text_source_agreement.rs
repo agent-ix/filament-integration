@@ -3,8 +3,9 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    ComparisonOperator, IllTyped, IllTypedCause, LimitKind, Outcome, Refusal, Text, TextPayload,
-    TextProfile, TextProvenance, TextType, Value, ValueLimits, admit_text, compare_text,
+    ComparisonOperator, IllTyped, IllTypedCause, LimitKind, Outcome, Refusal, SemanticStop, Stop,
+    Text, TextProfile, TextProvenance, TextType, Value, ValueLimits, admit_text, compare_text,
+    text_from_str,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{QualificationVector, TestCase, vectors_of};
@@ -24,6 +25,13 @@ fn owner(limits: ValueLimits) -> support::request_owner::RequestOwner {
 
 fn limits() -> ValueLimits {
     support::request_owner::test_value_limits()
+}
+
+fn text_length(text: &Text, owner: &support::request_owner::RequestOwner) -> u64 {
+    text.text_type()
+        .profile()
+        .length(text.retained(), &owner.bounds, &owner.workspace)
+        .expect("retained text length fits owner")
 }
 
 fn selected_vector(id: &str) -> &'static QualificationVector {
@@ -62,8 +70,8 @@ fn codepoint_sequence(text: &str) -> String {
 
 fn text(payload: &str, profile: TextProfile) -> Text {
     let owner = support::request_owner::RequestOwner::new();
-    admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+    text_from_str(
+        payload,
         &TextType::new(0, 16, profile).expect("valid text bounds"),
         &owner.bounds,
         &owner.workspace,
@@ -78,8 +86,8 @@ fn admit(
     profile: TextProfile,
     owner: &support::request_owner::RequestOwner,
 ) -> Outcome<Text> {
-    admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+    text_from_str(
+        payload,
         &TextType::new(bounds.0, bounds.1, profile).expect("valid text bounds"),
         &owner.bounds,
         &owner.workspace,
@@ -122,12 +130,15 @@ fn checked_text_literal(
     .expect("S1 parses bounded Text");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds bounded Text");
+    let request = support::request_owner::RequestOwner::new();
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &request.bounds,
+        &request.workspace,
     )
     .expect("S3 assembles bounded Text");
     let checked = declarations
@@ -141,11 +152,11 @@ fn checked_text_literal(
             *refusals.remove(0).cause
         })?;
     let package = CheckedPackage::link(checked);
-    let request = support::request_owner::RequestOwner::new();
     let mut context = request.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("literal").expect("literal is an identifier"),
+            &QualifiedName::unqualified("literal", &request.bounds, &request.workspace)
+                .expect("literal is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut context,
@@ -224,6 +235,7 @@ fn checked_compare_with_limits(
     .expect("S1 parses the text source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the text source");
+    let request = owner(limits);
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
@@ -231,6 +243,8 @@ fn checked_compare_with_limits(
             unit,
             SelectedModels::default(),
             Vec::new(),
+            &request.bounds,
+            &request.workspace,
         )
         .expect("S3 assembles the text source")
         .check(
@@ -240,12 +254,33 @@ fn checked_compare_with_limits(
         )
         .expect("S4 checks the text source"),
     );
-    let request = owner(limits);
     let mut context = request.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("equal").expect("equal is an identifier"),
-            vec![Value::Text(left.clone()), Value::Text(right.clone())],
+            &QualifiedName::unqualified("equal", &request.bounds, &request.workspace)
+                .expect("equal is an identifier"),
+            vec![
+                Value::Text(
+                    admit_text(
+                        left.payload(),
+                        left.text_type(),
+                        &request.bounds,
+                        &request.workspace,
+                    )
+                    .completed()
+                    .expect("left Text fits owner"),
+                ),
+                Value::Text(
+                    admit_text(
+                        right.payload(),
+                        right.text_type(),
+                        &request.bounds,
+                        &request.workspace,
+                    )
+                    .completed()
+                    .expect("right Text fits owner"),
+                ),
+            ],
             &ObjectEnvironment::default(),
             &mut context,
         )
@@ -410,9 +445,9 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
     )
     .expect_err("S1 rejects invalid UTF-8 before source parsing");
     assert_eq!(source_refusal.code, fsl_foundation::Code::InvalidUtf8);
-    let runtime_refusal = TextPayload::from_utf8(&bytes)
+    let runtime_refusal = std::str::from_utf8(&bytes)
         .expect_err("runtime payload reader rejects invalid UTF-8 before text admission");
-    assert_eq!(runtime_refusal.valid_up_to, 0);
+    assert_eq!(runtime_refusal.valid_up_to(), 0);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
@@ -429,12 +464,15 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
     let qsl_nfc = checked_text_literal((1, 1), TextProfile::Nfc, &composed_literal)
         .expect("S4 and S6a admit one normalized scalar");
     assert_eq!(qsl_nfc.retained(), composed);
-    assert_eq!(qsl_nfc.length(), 1);
+    let qsl_owner = support::request_owner::RequestOwner::new();
+    assert_eq!(text_length(&qsl_nfc, &qsl_owner), 1);
     assert_checked_text_literal_refusal((1, 1), TextProfile::BinaryUtf8, &composed, 2);
     assert_eq!(
         checked_text_literal((0, 0), TextProfile::Nfc, "\"\"")
             .expect("S4 and S6a admit empty Text")
-            .length(),
+            .retained()
+            .chars()
+            .count(),
         0
     );
     assert_checked_text_literal_refusal((0, 0), TextProfile::Nfc, "a", 1);
@@ -448,7 +486,7 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
     let admitted = admit(&composed, (1, 1), TextProfile::Nfc, &request)
         .completed()
         .expect("one normalized scalar admits");
-    assert_eq!(admitted.length(), 1);
+    assert_eq!(text_length(&admitted, &request), 1);
     assert!(matches!(
         admit(
             &composed,
@@ -456,7 +494,9 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
             TextProfile::BinaryUtf8,
             &support::request_owner::RequestOwner::new()
         ),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
         admit(
@@ -467,7 +507,9 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
         )
         .completed()
         .expect("empty text admits")
-        .length(),
+        .retained()
+        .chars()
+        .count(),
         0
     );
     assert!(matches!(
@@ -477,7 +519,9 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
             TextProfile::Nfc,
             &support::request_owner::RequestOwner::new()
         ),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
         admit(
@@ -488,7 +532,9 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
         )
         .completed()
         .expect("exact bound admits")
-        .length(),
+        .retained()
+        .chars()
+        .count(),
         1
     );
 }
@@ -512,12 +558,15 @@ fn tc186_t06b_checked_text_values_agree_with_runtime_bytes() {
         .expect("S4 and S6a admit raw source Text");
     let escaped = checked_text_literal((2, 2), TextProfile::BinaryUtf8, escaped_spelling)
         .expect("S4 and S6a admit escaped source Text");
-    let runtime_payload = TextPayload::from_utf8(&[0xc3, 0xa9]).expect("valid runtime bytes");
-    let ty = TextType::new(2, 2, TextProfile::BinaryUtf8).expect("valid bounds");
     let request = support::request_owner::RequestOwner::new();
-    let runtime = admit_text(&runtime_payload, &ty, &request.bounds, &request.workspace)
-        .completed()
-        .expect("runtime bytes admit");
+    let runtime = text_from_str(
+        "é",
+        &TextType::new(2, 2, TextProfile::BinaryUtf8).expect("valid bounds"),
+        &request.bounds,
+        &request.workspace,
+    )
+    .completed()
+    .expect("runtime bytes admit");
     assert_eq!(
         raw.payload().provenance(),
         &TextProvenance::SourceLiteral(raw_spelling.into())
@@ -588,12 +637,15 @@ fn tc186_t10_distinct_text_profiles_refuse() {
     .expect("S1 parses mixed profiles");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds mixed profiles");
+    let request = support::request_owner::RequestOwner::new();
     let refusals = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &request.bounds,
+        &request.workspace,
     )
     .expect("S3 assembles mixed profiles")
     .check(
@@ -773,7 +825,9 @@ fn tc186_t13_normalized_length_controls_admission() {
         )
         .completed()
         .expect("NFC normalizes to one scalar")
-        .length(),
+        .retained()
+        .chars()
+        .count(),
         1
     );
     for profile in [TextProfile::Nfd, TextProfile::UnicodeScalars] {
@@ -784,7 +838,9 @@ fn tc186_t13_normalized_length_controls_admission() {
                 profile,
                 &support::request_owner::RequestOwner::new()
             ),
-            Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::TextLengthOutOfDomain { .. }
+            )))
         ));
     }
     let nfd = admit(
@@ -795,7 +851,8 @@ fn tc186_t13_normalized_length_controls_admission() {
     )
     .completed()
     .expect("NFD normalizes to two scalars");
-    assert_eq!(nfd.length(), 2);
+    let length_owner = support::request_owner::RequestOwner::new();
+    assert_eq!(text_length(&nfd, &length_owner), 2);
     assert_eq!(nfd.retained(), decomposed);
 }
 
@@ -913,12 +970,15 @@ mod enum_rows {
         .expect("S1 parses enum source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds enum source");
+        let owner = request();
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             package_name.to_owned(),
             unit,
             SelectedModels::default(),
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("S3 assembles enum source")
     }
@@ -949,7 +1009,8 @@ mod enum_rows {
         let mut context = owner.eval_context();
         let evaluation = package
             .call(
-                &QualifiedName::unqualified("compare").expect("compare is an identifier"),
+                &QualifiedName::unqualified("compare", &owner.bounds, &owner.workspace)
+                    .expect("compare is an identifier"),
                 Vec::new(),
                 &ObjectEnvironment::default(),
                 &mut context,
@@ -1172,10 +1233,10 @@ fn t_route(id: &str) -> fn() {
         "T08" => enum_rows::tc186_t08_ordered_members_agree_and_unordered_order_refuses,
         "T09" => enum_rows::tc186_t09_changed_declaration_has_distinct_identity,
         "T10" => tc186_t10_distinct_text_profiles_refuse,
-        "T11" => tc186_t11_nfc_exact_limits_and_named_denials_agree,
+        "T11" => tc186_t11_nfc_normalization_and_bounded_comparison_agree,
         "T12" => tc186_t12_scalar_and_unsigned_utf8_order_agree,
         "T13" => tc186_t13_normalized_length_controls_admission,
-        "T14" => tc186_t14_non_normalizing_comparison_and_one_under_agree,
+        "T14" => tc186_t14_non_normalizing_comparison_and_size_stop_agree,
         "T15" => enum_rows::tc186_t15_precedence_is_ill_typed_before_value_bounds,
         "T16" => tc186_t16_admission_limit_precedence_is_exact,
         other => panic!("unrouted FSpec TC-186 T vector {other}"),

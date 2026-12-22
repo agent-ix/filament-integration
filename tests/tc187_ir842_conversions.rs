@@ -65,8 +65,13 @@ fn assert_value(
     };
     assert_eq!(
         quantity.magnitude(),
-        &Rational::new(Integer::from(magnitude.0), Integer::from(magnitude.1))
-            .expect("authored magnitude"),
+        &Rational::from_parts(
+            &Integer::from(magnitude.0),
+            &Integer::from(magnitude.1),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("authored magnitude admits"),
         "{name}"
     );
     if let Some(unit) = unit {

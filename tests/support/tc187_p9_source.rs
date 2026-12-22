@@ -137,7 +137,7 @@ pub fn evaluate(
     .expect("original closed body evaluates")
 }
 
-fn source_text(extra: &str, functions: &str) -> String {
+pub(crate) fn source_text(extra: &str, functions: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{UNITS}\n{extra}\n{functions}"
     )
