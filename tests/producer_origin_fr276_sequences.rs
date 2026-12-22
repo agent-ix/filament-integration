@@ -94,7 +94,12 @@ fn producer_sequence_map_and_fold_stops_keep_source_sites_and_retry_lexically() 
     let args_owner = support::request_owner::RequestOwner::new();
     let argument = sequence(&args_owner);
     for function in ["sequence_route", "map_route", "fold_route"] {
-        let name = QualifiedName::unqualified(function.to_owned()).unwrap();
+        let name = QualifiedName::unqualified(
+            function.to_owned(),
+            &args_owner.bounds,
+            &args_owner.workspace,
+        )
+        .unwrap();
         let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Requested);
         let stopped = checked
             .call(
