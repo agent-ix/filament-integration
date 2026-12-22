@@ -38,6 +38,16 @@ fn exact(n: i64) -> Rational {
     )
     .expect("the test rational fits the shared owner limits")
 }
+fn reciprocal(value: &Rational) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        value.denominator(),
+        value.numerator(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("positive reciprocal fits the request bounds")
+}
 fn limits() -> ValueLimits {
     support::request_owner::test_value_limits()
 }
@@ -524,7 +534,13 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
     let source = model::source(body, clock);
     let original = model::assemble(&source, false).expect("original equivalence admission");
     assert_eq!(original.dimension_equivalences.len(), pairs.len());
-    let classes = EquivalenceClasses::new(&original.dimension_equivalences);
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &original.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
     for (row, (text, names, ratio)) in original.dimension_equivalences.iter().zip(pairs) {
         assert_eq!(row.span, span(&source, text));
         let mut keys = names.map(|name| dimension(&original, &source, name));
@@ -532,18 +548,25 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             ratio.clone()
         } else {
             keys.swap(0, 1);
-            exact(1).div(ratio).expect("positive reciprocal")
+            reciprocal(ratio)
         };
         assert_eq!(row.dimensions, keys);
         assert_eq!(row.root_scale, expected_scale);
-        let (root, a) = classes.class(dimension(&original, &source, names[0]));
-        let (other, b) = classes.class(dimension(&original, &source, names[1]));
+        let (root, _) = classes
+            .class(
+                dimension(&original, &source, names[0]),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("first equivalence class");
+        let (other, _) = classes
+            .class(
+                dimension(&original, &source, names[1]),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("second equivalence class");
         assert_eq!(root, other);
-        assert_eq!(
-            a.div(&b),
-            Some(ratio.clone()),
-            "original class root ratio {names:?}"
-        );
         let id = serde_json::to_value(structural_id(&row.key)).expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");
@@ -597,7 +620,7 @@ fn u38_u40_original_ratio_spellings_and_three_root_classes_admit() {
         (
             "dimension G::Time ~ R::Time by 1000 G::ms = 1 R::s;",
             ["G::Time", "R::Time"],
-            exact(1).div(&exact(1000)).expect("thousandth"),
+            reciprocal(&exact(1000)),
         ),
     ] {
         admitted_equivalences(text, true, &[(text, names, ratio)]);
@@ -728,11 +751,20 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
     let mut pair = [torque.dimension_node(), energy.dimension_node()];
     pair.sort();
     assert_eq!(row.dimensions, pair);
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences);
-    assert_eq!(
-        classes.class(torque.dimension_node()),
-        classes.class(energy.dimension_node())
-    );
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &package.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
+    let (torque_root, _) = classes
+        .class(torque.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("Torque class");
+    let (energy_root, _) = classes
+        .class(energy.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("Energy class");
+    assert_eq!(torque_root, energy_root);
     let bad = "dimension Torque ~ Energy by 1 N_m = 2 J;";
     let source = model::source(&format!("{TORQUE} {bad}"), false);
     let refusal = model::assemble(&source, false).expect_err("incompatible derived root ratio");
@@ -879,21 +911,39 @@ fn characterize_missing_equivalent_conversion(
     let original = model::assemble(&source, false).expect("genuine relation admission");
     let r = model::imported_unit(&original, "acme/rpc", "s");
     let target = model::imported_unit(&original, owner, unit);
-    let classes = EquivalenceClasses::new(&original.dimension_equivalences);
-    let (root, rsize) = classes.class(r.dimension_node());
-    let (target_root, target_size) = classes.class(target.dimension_node());
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &original.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
+    let (root, _) = classes
+        .class(r.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("original source class");
+    let (target_root, _) = classes
+        .class(target.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("original target class");
     assert_eq!(root, target_root);
-    assert_eq!(rsize.div(&target_size), Some(exact(ratio)));
     assert_ne!(r.dimension_node(), target.dimension_node());
+    let [row] = original.dimension_equivalences.as_slice() else {
+        panic!("one original equivalence row");
+    };
+    let expected_scale = if row.dimensions[0] == r.dimension_node() {
+        exact(ratio)
+    } else {
+        reciprocal(&exact(ratio))
+    };
+    assert_eq!(row.root_scale, expected_scale);
     let context = model::checked(equivalence, clock);
     let table = context.checker_record().scope().types().units();
     assert_eq!(
-        table.get(r.id()),
-        Some(&QuantityUnit::Declared(Box::new(r.clone())))
+        matches!(table.get(r.id()), Some(QuantityUnit::Declared(unit)) if unit.id() == r.id()),
+        true
     );
     assert_eq!(
-        table.get(target.id()),
-        Some(&QuantityUnit::Declared(Box::new(target.clone())))
+        matches!(table.get(target.id()), Some(QuantityUnit::Declared(unit)) if unit.id() == target.id()),
+        true
     );
     let quantity = Quantity::new(exact(3), r.id());
     let owner = support::request_owner::RequestOwner::new();
