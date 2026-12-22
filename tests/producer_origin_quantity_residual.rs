@@ -24,7 +24,6 @@ use filament_semantic_value::{
         evaluate_quantity as bounded_evaluate_quantity, Conversion, ConvertedValue, HandoffRefusal,
         QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope, UnitTable,
     },
-    stop::Stop,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
 use fsl_foundation::node_wire::node_key_from_json;
@@ -124,7 +123,14 @@ fn integer(value: i64) -> Integer {
 }
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(integer(numerator), integer(denominator)).expect("nonzero denominator")
+    let owner = owner();
+    Rational::from_parts(
+        &integer(numerator),
+        &integer(denominator),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("nonzero denominator admits")
 }
 
 /// A package is emitted by the Cargo-lock-selected FSL binary and admitted
@@ -169,11 +175,14 @@ fn declaration(name: &str) -> &'static CheckedSemanticNodeV2 {
 }
 
 fn key(id: &CheckedNodeId) -> NodeKey {
+    let owner = owner();
     let structural = admitted()
         .structural_key(id)
         .expect("admitted structural key");
     node_key_from_json(
         &serde_json::to_value(structural).expect("admitted structural key serializes"),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("admitted structural ID decodes")
 }
@@ -200,17 +209,27 @@ fn body_key(body: &Value, field: &str) -> NodeKey {
 fn body_rational(body: &Value, field: &str) -> Rational {
     let number = &body[field];
     let parse = |part: &str| {
-        number[part]
+        let spelling = number[part]
             .as_str()
-            .unwrap_or_else(|| panic!("{field}.{part} is an integer"))
-            .parse::<Integer>()
-            .unwrap_or_else(|error| panic!("{field}.{part}: {error}"))
+            .unwrap_or_else(|| panic!("{field}.{part} is an integer"));
+        Integer::from(
+            spelling
+                .parse::<i64>()
+                .unwrap_or_else(|error| panic!("{field}.{part}: {error}")),
+        )
     };
-    Rational::new(parse("numerator"), parse("denominator"))
-        .expect("admitted rational denominator is nonzero")
+    let owner = owner();
+    Rational::from_parts(
+        &parse("numerator"),
+        &parse("denominator"),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("admitted rational denominator is nonzero")
 }
 
 fn graph() -> UnitGraph {
+    let owner = owner();
     let dimensions = [
         "Length",
         "Area",
@@ -233,7 +252,8 @@ fn graph() -> UnitGraph {
                 let exponent = term["exponent"]
                     .as_str()
                     .expect("canonical exponent")
-                    .parse::<Integer>()
+                    .parse::<i64>()
+                    .map(Integer::from)
                     .expect("admitted integer exponent");
                 (body_key(term, "dimension_node_id"), exponent)
             })
@@ -267,21 +287,53 @@ fn graph() -> UnitGraph {
             (named_key(name), unit)
         })
         .collect::<BTreeMap<_, _>>();
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("FSL's unit topology admits")
+    UnitGraph::from_checked_nodes(&dimensions, &units, &owner.bounds, &owner.workspace)
+        .expect("FSL's unit topology admits")
+}
+
+fn unit_table(graph: &UnitGraph) -> UnitTable {
+    let owner = owner();
+    UnitTable::declared(graph, &owner.bounds, &owner.workspace)
+        .expect("producer unit table admits")
+}
+
+fn unit_id(name: &str) -> UnitId {
+    let graph = graph();
+    let owner = owner();
+    graph
+        .declared_unit_id(named_key(name))
+        .expect("producer declaration is a unit")
+}
+
+fn compound_unit(graph: &UnitGraph, terms: &[(NodeKey, Integer)]) -> filament_semantic_value::unit::CompoundUnit {
+    let owner = owner();
+    graph
+        .compound_unit(terms, &owner.bounds, &owner.workspace)
+        .expect("producer roots form a canonical compound unit")
+}
+
+fn identified(
+    conversion: &Conversion,
+) -> Result<(Quantity, filament_semantic_value::quantity::IdentifiedUnit), HandoffRefusal> {
+    let owner = owner();
+    conversion
+        .identified_quantity(
+            filament_exact::Limits::default(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("quantity identity admission stays within the request bounds")
 }
 
 fn quantity(unit: &str, numerator: i64, denominator: i64) -> Quantity {
-    Quantity::new(
-        rational(numerator, denominator),
-        UnitId::declared(named_key(unit)),
-    )
+    Quantity::new(rational(numerator, denominator), unit_id(unit))
 }
 
 #[test]
 #[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
 fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("N_m", 1, 1);
     let mut terms = [
         (named_key("kg"), integer(1)),
@@ -342,7 +394,7 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
 #[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
 fn admitted_integer_conversion_refuses_exact_quantity_handoff() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("N_m", 1, 1);
     let mut charged = owner();
     let Outcome::Completed(converted) = convert_quantity(
@@ -369,7 +421,7 @@ fn admitted_integer_conversion_refuses_exact_quantity_handoff() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-034", "FR-007-AC-12")]
 fn admitted_quantity_operations_report_the_first_typed_cause() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let metre = quantity("m", 1, 1);
     let kilometre = quantity("km", 1, 1);
     let kelvin = quantity("K", 1, 1);
@@ -431,7 +483,7 @@ fn admitted_quantity_operations_report_the_first_typed_cause() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-032", "FR-011-AC-6")]
 fn admitted_quantity_huge_power_stops_at_the_integer_bit_bound() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let base = quantity("m", 2, 1);
     let exponent = Integer::from(18_446_744_073_709_551_616_i128);
     let charged = support::request_owner::RequestOwner::with_limits(ValueLimits {
@@ -470,7 +522,7 @@ fn admitted_quantity_huge_power_stops_at_the_integer_bit_bound() {
 )]
 fn admitted_noncommuting_multiedge_conversion_keeps_ordered_values() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     for (source, target, expected) in [
         (
             quantity("source_leaf", 2, 1),
@@ -503,7 +555,7 @@ fn admitted_noncommuting_multiedge_conversion_keeps_ordered_values() {
 #[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
 fn admitted_quantity_conversion_cancellation_retries_with_a_fresh_owner() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("cm", 250, 1);
     let target = table
         .get(UnitId::declared(named_key("m")))
@@ -538,7 +590,7 @@ fn admitted_quantity_conversion_cancellation_retries_with_a_fresh_owner() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
 fn admitted_quantity_multiedge_and_affine_conversions_keep_values() {
     let graph = graph();
-    let mut table = UnitTable::declared(&graph);
+    let mut table = unit_table(&graph);
     let square_id = table
         .insert(QuantityUnit::Compound(
             graph
@@ -580,7 +632,7 @@ fn admitted_quantity_multiedge_and_affine_conversions_keep_values() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
 fn admitted_inch_conversion_reports_integer_bit_stops() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("inch", 1, 1);
     for budget in [13, 14] {
         let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
@@ -606,7 +658,7 @@ fn admitted_inch_conversion_reports_integer_bit_stops() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-24")]
 fn admitted_affine_units_refuse_arithmetic() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let c1 = quantity("C", 1, 1);
     let c2 = quantity("C", 2, 1);
     let u1 = quantity("u1", 1, 1);
@@ -657,7 +709,7 @@ fn admitted_affine_units_refuse_arithmetic() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-25")]
 fn admitted_conversion_denials_keep_typed_value_and_storage_stops() {
     let graph = graph();
-    let mut table = UnitTable::declared(&graph);
+    let mut table = unit_table(&graph);
     let square_id = table
         .insert(QuantityUnit::Compound(
             graph

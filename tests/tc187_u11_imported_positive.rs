@@ -91,10 +91,14 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("U11r source forms");
     let document = selected_model_document();
+    let owner = support::request_owner::RequestOwner::new();
     let models = admit_unit(
         &unit.selections().models,
-        &package_input([document.as_slice()]).expect("selected model package identity"),
+        &package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+            .expect("selected model package identity"),
         ModelNormalizationLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the model dimension and unit admit");
     let assembled = PackageDeclarations::assemble(
@@ -103,6 +107,8 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
         unit,
         models,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the imported root and local cm assemble");
     let cm_keys = assembled
@@ -118,12 +124,23 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
         .units
         .unit(cm_key.clone())
         .expect("the admitted local cm unit");
-    let one_hundredth = Rational::new(Integer::from(1_i64), Integer::from(100_i64))
-        .expect("a positive denominator");
+    let one_hundredth = Rational::from_parts(
+        &Integer::from(1_i64),
+        &Integer::from(100_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("a positive denominator");
     assert_eq!(cm.canonical().scale(), &one_hundredth);
     assert_eq!(
         cm.canonical().offset(),
-        &Rational::from_integer(Integer::zero())
+        &Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded zero offset")
     );
     assert_eq!(cm.path().len(), 1, "one local edge to the imported root");
     let root_key = cm.root();
@@ -134,6 +151,8 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
             filament_semantic_value::checking::CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("the imported unit and its using function check");
     let graph_nodes = checked.semantic_graph().nodes().collect::<Vec<_>>();
@@ -168,7 +187,13 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
     assert_eq!(cm_payload.factor(), &one_hundredth);
     assert_eq!(
         cm_payload.offset(),
-        &Rational::from_integer(Integer::zero())
+        &Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded zero offset")
     );
 
     let emission = emit(

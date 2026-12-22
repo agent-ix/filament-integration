@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original source lifecycle helpers for the namespace and emission tests.
 
+use crate::support::request_owner::RequestOwner;
 use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
@@ -29,6 +30,7 @@ pub fn vector(id: &str, input: &str, expected: &str) {
 
 /// Parse and form an original source document, retaining its source identity.
 pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
+    let owner = RequestOwner::new();
     spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", name),
@@ -36,7 +38,7 @@ pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
             bytes: text.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &fsl_replay::Cancel::new(),
+        &owner.cancel,
     )
     .expect("source intake succeeds")
     .into_value()
@@ -48,12 +50,13 @@ pub fn checked(
     package_name: &str,
     input: &fsl_model_intake::ModelPackageInput,
 ) -> Result<CheckedUnit, FrontEndFailure> {
-    let cancel = fsl_replay::Cancel::new();
+    let owner = RequestOwner::new();
     let models = spine::select(
         parsed,
         input,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )?;
     spine::check(
         parsed,
@@ -62,7 +65,8 @@ pub fn checked(
             models.value(),
             &spine::DependencyInput::default(),
             spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .map(|checked| checked.into_value())
@@ -70,10 +74,11 @@ pub fn checked(
 
 /// Link and emit the original checked graph, then strictly admit its bytes.
 pub fn emitted(checked: &CheckedUnit, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
+    let owner = RequestOwner::new();
     let emission = spine::package(
         checked,
         spine::PackageEmissionLimits::default(),
-        &fsl_replay::Cancel::new(),
+        &owner.cancel,
     )
     .expect("checked source emits");
     assert!(
