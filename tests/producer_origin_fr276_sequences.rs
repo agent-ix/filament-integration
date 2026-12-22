@@ -24,7 +24,7 @@ function fold_route using v(s: Sequence<Small>[1, 2]): Total pure { fold<Total>(
 fn checked_source() -> fsl_replay::spine::CheckedUnit {
     use fsl_replay::spine;
 
-    let cancel = fsl_replay::Cancel::new();
+    let owner = support::request_owner::RequestOwner::new();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("local", "source:fr276-sequences.native"),
@@ -32,14 +32,15 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
             bytes: SOURCE.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("producer sequence/map/fold source parses");
     let models = spine::select(
         parsed.value(),
         &fsl_model_intake::ModelPackageInput::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("source model selection admits");
     spine::check(
@@ -49,7 +50,8 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
             models.value(),
             &spine::DependencyInput::default(),
             spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("producer sequence/map/fold functions check")
@@ -57,8 +59,15 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
 }
 
 fn sequence(owner: &support::request_owner::RequestOwner) -> Value {
-    let element =
-        ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(3_u64)).unwrap());
+    let element = ValueType::Int(
+        IntegerInterval::construct(
+            Integer::zero(),
+            Integer::from(3_u64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("authored integer interval admits"),
+    );
     let collection = CollectionType::new(
         CollectionKind::Sequence,
         element,
@@ -90,7 +99,11 @@ fn producer_sequence_map_and_fold_stops_keep_source_sites_and_retry_lexically() 
         let stopped = checked
             .call(
                 &name,
-                vec![argument.clone()],
+                vec![
+                    argument
+                        .checked_copy(&args_owner.bounds, &args_owner.workspace)
+                        .expect("cancelled-call input copies under its owner"),
+                ],
                 &ObjectEnvironment::default(),
                 &mut cancelled.eval_context(),
             )
@@ -115,7 +128,11 @@ fn producer_sequence_map_and_fold_stops_keep_source_sites_and_retry_lexically() 
         let completed = checked
             .call(
                 &name,
-                vec![argument.clone()],
+                vec![
+                    argument
+                        .checked_copy(&args_owner.bounds, &args_owner.workspace)
+                        .expect("retry input copies under its owner"),
+                ],
                 &ObjectEnvironment::default(),
                 &mut retry.eval_context(),
             )
