@@ -324,7 +324,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             );
             let refused = joined.expect_err("a missing native witness yields no partial view");
             assert_eq!(refused.code, SelectedFactsErrorCode::Equality);
-            assert_eq!(Some(&refused.at), native.at.as_ref());
+            assert_eq!(refused.at.as_ref(), native.at.as_ref());
             assert_eq!(refused.occurrence.as_ref(), Some(&equality.occurrence));
             assert!(refused.exact.is_none() && refused.exact_code.is_none());
             let cause = refused.equality.expect("retain the native equality cause");
