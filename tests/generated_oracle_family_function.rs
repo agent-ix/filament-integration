@@ -5,6 +5,8 @@
 mod family_function_selection;
 #[path = "support/generated_oracle.rs"]
 mod generated_oracle;
+#[path = "support/mod.rs"]
+mod support;
 
 use family_function_selection::{body, declared};
 
@@ -15,9 +17,8 @@ use filament_contract_codegen::{
     generate_exact_function_oracles, routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedTerm, ContractDependencies, ContractPackageReadResult,
-    ContractPackageWireV1,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedTerm, ContractDependencies, ContractPackageReadResult, ContractPackageWireV1,
 };
 use fsl_replay::{
     CompileUnit, DependencyInput, ReplayLimits, SourceIdentity, StageLimits,
@@ -39,6 +40,8 @@ const SOURCE: &str = concat!(
 #[trace("TC-103", "IT-019-SC-05")]
 #[test]
 fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
+    let owner = support::request_owner::RequestOwner::new();
+    let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "family-functions"),
@@ -50,6 +53,7 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &exec,
     )
     .expect("the original source is checked and emitted by FSL");
     let mut evidence = CheckedPackageEvidence::new();
@@ -93,7 +97,14 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
     );
     let mut requested = bodies.clone();
     requested.extend(calls.iter().cloned());
-    let lowered = package.lower(&requested, &routed_contract_lowering_profile());
+    let lowered = package
+        .lower(
+            &requested,
+            &routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("requested function nodes lower under request bounds");
     let contract = match ContractPackageWireV1::read_with_source(
         lowered
             .package
@@ -161,6 +172,8 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
         &functions,
         &[3, 4, 5],
         &items,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the selected original function rows generate");
     assert_eq!(output.claim_map.items.len(), names.len());

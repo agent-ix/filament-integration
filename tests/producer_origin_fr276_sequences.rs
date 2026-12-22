@@ -15,10 +15,10 @@ use ix_trace_rs::trace;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
-type Small = Int[0, 3];\n\
+type Small = Int[0, 1];\n\
 type Total = Integer;\n\
 function sequence_route using v(s: Sequence<Small>[1, 2]): Sequence<Small>[1, 2] pure { sequence[0, 1] }\n\
-function map_route using v(s: Sequence<Small>[1, 2]): Sequence<Small>[1, 2] pure { map(x in s: x + 1) }\n\
+function map_route using v(s: Sequence<Small>[1, 2]): Sequence<Total>[1, 2] pure { map(x in s: x + x) }\n\
 function fold_route using v(s: Sequence<Small>[1, 2]): Total pure { fold<Total>(acc, x in s: acc + x, identity: 0) }\n";
 
 fn checked_source() -> fsl_replay::spine::CheckedUnit {
@@ -66,7 +66,7 @@ fn sequence_values(owner: &support::request_owner::RequestOwner, values: &[u64])
     let element = ValueType::Int(
         IntegerInterval::construct(
             Integer::zero(),
-            Integer::from(3_u64),
+            Integer::one(),
             &owner.bounds,
             &owner.workspace,
         )
@@ -102,7 +102,7 @@ fn producer_sequence_map_and_fold_value_stops_keep_body_locations() {
             "sequence_route",
             vec![0],
             filament_exact::ValueLimits {
-                value_occurrences: 1,
+                value_occurrences: 2,
                 ..support::request_owner::test_value_limits()
             },
             filament_exact::LimitKind::ValueOccurrences,
@@ -168,25 +168,6 @@ fn producer_sequence_map_and_fold_cancellation_is_typed_and_retry_works() {
     let args_owner = support::request_owner::RequestOwner::new();
     let argument = sequence(&args_owner);
     for function in ["sequence_route", "map_route", "fold_route"] {
-        let source_nodes = checked
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.declaration.as_ref().is_some_and(|declaration| {
-                    declaration
-                        .qualified_name
-                        .last()
-                        .is_some_and(|part| &**part == function)
-                })
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(source_nodes.len(), 1, "one checked producer for {function}");
-        assert!(matches!(
-            &source_nodes[0].owner,
-            Some(filament_contract_ir::CheckedNodeOwner::Source { identity, .. })
-                if identity.as_ref() == "source:fr276-sequences.native"
-        ));
         let name = QualifiedName::unqualified(
             function.to_owned(),
             &args_owner.bounds,

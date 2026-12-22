@@ -1276,7 +1276,7 @@ fn with_progress_correction(
         2,
         |advanced| {
             let owner = support::request_owner::RequestOwner::new();
-            let request = actual_correction_request(original, prior, advanced);
+            let request = actual_correction_request(original, prior, advanced.clone());
             let input = original.native();
             let mut unchanged = request.clone();
             unchanged.decision_progress = input.request.decision_progress;

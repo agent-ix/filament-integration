@@ -926,13 +926,14 @@ fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
             &owner.bounds,
             &owner.workspace,
         )
+        .map(|_| ())
     };
     let refusal = |result, cause| {
         assert!(matches!(
             result,
             Err(Stop::Semantic(filament_exact::SemanticStop::Refused(
                 Refusal::CheckedInvariant { cause: actual },
-            ))) if *actual == cause
+            ))) if actual == cause
         ));
     };
     refusal(
@@ -1078,9 +1079,10 @@ fn admitted_scalar_equality_conversion_rows_preserve_exact_values() {
         ),
     ];
     for (source, target, input, expected) in cases {
+        let label = format!("{source:?} -> {target:?}");
         assert!(
             admits_conversion(&source, &target, &scope),
-            "{source:?} -> {target:?}"
+            "{label}"
         );
         let owner = owner();
         let converted = operand_value(
@@ -1091,21 +1093,21 @@ fn admitted_scalar_equality_conversion_rows_preserve_exact_values() {
             &owner.bounds,
             &owner.workspace,
         )
-        .unwrap_or_else(|error| panic!("{source:?} -> {target:?}: {error:?}"));
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
         match (converted.as_value(), expected) {
             (ExactValue::Boolean(actual), ExactValue::Boolean(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Integer(actual), ExactValue::Integer(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Rational(actual), ExactValue::Rational(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Decimal(actual), ExactValue::Decimal(expected)) => {
                 assert_eq!(actual.representation(), expected.representation())
             }
-            (actual, expected) => panic!("{source:?} -> {target:?}: {actual:?} != {expected:?}"),
+            (actual, expected) => panic!("{label}: {actual:?} != {expected:?}"),
         }
     }
     assert!(!admits_conversion(

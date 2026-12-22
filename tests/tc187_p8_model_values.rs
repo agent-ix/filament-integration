@@ -51,6 +51,13 @@ fn reciprocal(value: &Rational) -> Rational {
 fn limits() -> ValueLimits {
     support::request_owner::test_value_limits()
 }
+fn integer_text(value: &Integer, owner: &support::request_owner::RequestOwner) -> String {
+    value
+        .to_decimal_text(&owner.bounds, &owner.workspace)
+        .expect("exact integer spelling admits")
+        .as_str()
+        .to_owned()
+}
 fn mismatch(body: &str, clock: bool, selected: &str) {
     let source = model::source(body, clock);
     let package = model::assemble(&source, false).expect("original quantity declarations assemble");
@@ -285,7 +292,11 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
     assert!(evaluation.location.is_none());
     assert!(evaluation.losses.is_empty());
     let actual = match native {
-        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(value.clone())),
+        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(
+            value
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("typed quantity copy admits"),
+        )),
         Outcome::Stopped(reason) => Outcome::Stopped(reason.clone()),
     };
     let Outcome::Completed(Value::Quantity(quantity)) = &outcome else {
@@ -293,7 +304,11 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
     };
     assert_eq!(
         native,
-        &Outcome::Completed(quantity.clone()),
+        &Outcome::Completed(
+            quantity
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("typed quantity copy admits")
+        ),
         "entire typed quantity outcome"
     );
     assert_eq!(outcome, actual, "typed source/native value outcome");
@@ -376,30 +391,30 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
         let QuantityUnit::Compound(compound) = unit.unit() else {
             panic!("canonical compound");
         };
-        let expected_dimensions: BTreeMap<_, Integer> = dimension_terms
+        let expected_dimensions: BTreeMap<_, String> = dimension_terms
             .into_iter()
-            .map(|(key, exponent)| (key, Integer::from(i64::from(exponent))))
+            .map(|(key, exponent)| (key, exponent.to_string()))
             .collect();
-        let expected_units: BTreeMap<_, Integer> = unit_terms
+        let expected_units: BTreeMap<_, String> = unit_terms
             .into_iter()
-            .map(|(key, exponent)| (key, Integer::from(i64::from(exponent))))
+            .map(|(key, exponent)| (key, exponent.to_string()))
             .collect();
         assert_eq!(
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, n)| (key, n.to_owned()))
+                .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
                 .collect::<BTreeMap<_, _>>(),
             expected_dimensions
         );
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, n)| (key, n.to_owned()))
+                .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
                 .collect::<BTreeMap<_, _>>(),
             expected_units
         );
-        agree(&package, false, &Outcome::Completed(quantity.clone()));
+        agree(&package, false, &Outcome::Completed(quantity));
         if !divide {
             products.push(unit);
         }
@@ -473,17 +488,17 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     assert_eq!(
         compound
             .terms()
-            .map(|(key, n)| (key, n.to_owned()))
+            .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
             .collect::<Vec<_>>(),
-        [(r.root(), Integer::from(1_i64))]
+        [(r.root(), "1".to_owned())]
     );
     assert_eq!(
         compound
             .dimension()
             .exponents()
-            .map(|(key, n)| (key, n.to_owned()))
+            .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
             .collect::<Vec<_>>(),
-        [(r.dimension_node(), Integer::from(1_i64))]
+        [(r.dimension_node(), "1".to_owned())]
     );
     scope
         .form(bound_unit, &owner.bounds, &owner.workspace)
@@ -545,7 +560,9 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
         assert_eq!(row.span, span(&source, text));
         let mut keys = names.map(|name| dimension(&original, &source, name));
         let expected_scale = if keys[0] < keys[1] {
-            ratio.clone()
+            ratio
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("expected equivalence scale copy admits")
         } else {
             keys.swap(0, 1);
             reciprocal(ratio)

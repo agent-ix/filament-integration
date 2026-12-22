@@ -9,10 +9,10 @@ mod request_support;
 use family_function_selection::body;
 
 use filament_contract_codegen::{
-    generate_composite_equality_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    CompositeEqualityItem, CompositeEqualityRefusal, CompositeOperationProvenance,
-    ContractDriverResultSelection, ContractRequestPosition, EqualityOperandDescriptor,
-    EqualityOperatorKind, UpstreamBlocker,
+    ClaimDisposition, CompositeEqualityItem, CompositeEqualityRefusal,
+    CompositeOperationProvenance, ContractDriverResultSelection, ContractRequestPosition,
+    EqualityOperandDescriptor, EqualityOperatorKind, UpstreamBlocker,
+    generate_composite_equality_oracles, routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -24,8 +24,8 @@ use filament_exact::{Outcome, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::{
-    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
-    SourceIdentity, StageLimits,
+    CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits, acquire_checked_closure,
 };
 use ix_trace_rs::trace;
 
@@ -113,7 +113,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
             path: "fr018-ledger.native",
             bytes: SOURCE.as_bytes(),
         },
-        &[],
+        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

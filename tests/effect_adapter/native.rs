@@ -155,12 +155,12 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
         capacities: vec![],
         memory: Default::default(),
     };
-    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), &owner.cancel)
+    let mut context = owner.eval_context();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut context)
         .expect("admit Counter");
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut context)
         .expect("native Review")
         .with_identity_limits(identity);
-    let mut context = owner.eval_context();
     let state = system
         .initial_iter()
         .next_with(&mut context)

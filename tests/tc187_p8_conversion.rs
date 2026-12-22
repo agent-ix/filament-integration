@@ -13,6 +13,8 @@ use ix_trace_rs::trace;
 
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;
+#[path = "support/mod.rs"]
+mod support;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\";";
@@ -31,35 +33,45 @@ fn bind(id: &str, input: &str, expected: &str) {
 }
 
 fn rational(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero denominator")
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        &Integer::from(n),
+        &Integer::from(d),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("nonzero denominator")
 }
 
 fn admitted(source: &str) -> AdmittedContext {
-    fsl_replay::compile_admitted(CompileRequest::new(
-        CompileUnit {
-            source: fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
-            package_name: "agent-ix/scalar-operations".to_owned(),
-            path: "scalar-operations.native",
-            bytes: source.as_bytes(),
-        },
-        &fsl_model_intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let owner = support::request_owner::RequestOwner::new();
+    fsl_replay::compile_admitted(
+        CompileRequest::new(
+            CompileUnit {
+                source: fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
+                package_name: "agent-ix/scalar-operations".to_owned(),
+                path: "scalar-operations.native",
+                bytes: source.as_bytes(),
+            },
+            &fsl_model_intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &owner.fsl_exec(),
+    )
     .expect("identical original source admits")
     .into_parts()
     .1
 }
 
 fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
+    let owner = support::request_owner::RequestOwner::new();
+    let name = fsl_replay::Identifier::construct(name.to_owned(), &owner.bounds, &owner.workspace)
+        .expect("authored unit name");
     let matches = context
         .units()
-        .filter(|unit| {
-            unit.qualified_name()
-                .iter()
-                .eq([&fsl_replay::Identifier::new(name).expect("authored unit name")])
-        })
+        .filter(|unit| unit.qualified_name().iter().eq([&name]))
         .collect::<Vec<_>>();
     let [unit] = matches.as_slice() else {
         panic!("one original declared unit {name}");
@@ -75,8 +87,6 @@ fn lift<T>(outcome: Outcome<T>, completed: impl FnOnce(T) -> Value) -> Outcome<V
     match outcome {
         Outcome::Completed(value) => Outcome::Completed(completed(value)),
         Outcome::Stopped(stop) => Outcome::Stopped(stop),
-        Outcome::Undefined(stop) => Outcome::Undefined(stop),
-        Outcome::Refused(stop) => Outcome::Refused(stop),
     }
 }
 
@@ -129,7 +139,6 @@ fn conversion(
         Outcome::Stopped(_) => {
             assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
-        other => panic!("conversion completion or metered stop: {other:?}"),
     }
     let quantity = Quantity::new(rational(n, 1), unit(&context, source_unit).id());
     assert_ne!(
@@ -137,6 +146,7 @@ fn conversion(
         &unit(&context, target).id(),
         "original source/target identities stay distinct"
     );
+    let mut owner = support::request_owner::RequestOwner::with_limits(limits);
     let native = convert_quantity(
         context
             .unit_table()
@@ -150,7 +160,11 @@ fn conversion(
     .expect("same admitted dimension");
     let native_outcome = lift(native, |conversion| {
         let (quantity, identified) = conversion
-            .identified_quantity()
+            .identified_quantity(
+                filament_canonical::Limits::default(),
+                &owner.bounds,
+                &owner.workspace,
+            )
             .expect("exact native handoff");
         assert_eq!(identified.id(), unit(&context, target).id());
         Value::Quantity(quantity)
@@ -159,10 +173,6 @@ fn conversion(
         format!("{source_outcome:?}"),
         format!("{native_outcome:?}"),
         "complete typed source/native outcome"
-    );
-    assert_eq!(
-        source_outcome, native_outcome,
-        "typed source/native outcome"
     );
     (source_outcome, context)
 }
@@ -283,9 +293,14 @@ fn native_normalization_uses_original_admitted_dimension_maps() {
         "{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(a: Quantity<m>, b: Quantity<s>): Boolean pure {{ true }}"
     );
     let context = admitted(&source);
+    let owner = support::request_owner::RequestOwner::new();
     let l = unit(&context, "m").quantity_unit().dimension();
     let t = unit(&context, "s").quantity_unit().dimension();
-    let normalized = l.multiply(t).divide(t);
+    let normalized = l
+        .multiply(t, &owner.bounds, &owner.workspace)
+        .expect("dimension product")
+        .divide(t, &owner.bounds, &owner.workspace)
+        .expect("dimension quotient");
     assert_eq!(&normalized, l);
     assert_eq!(
         normalized.exponents().collect::<Vec<_>>(),
@@ -296,7 +311,9 @@ fn native_normalization_uses_original_admitted_dimension_maps() {
             .exponents()
             .all(|(_, exponent)| exponent != &Integer::from(0_i64))
     );
-    let empty = l.power(&Integer::from(0_i64));
+    let empty = l
+        .power(&Integer::from(0_i64), &owner.bounds, &owner.workspace)
+        .expect("zero dimension power");
     assert!(empty.is_dimensionless());
     assert_eq!(empty.exponents().count(), 0);
 }
@@ -378,44 +395,66 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
             assert!(evaluation.losses.is_empty());
             let mut scope = UnitScope::new(context.unit_table());
             let (native, identified) = if is_power {
-                evaluate_quantity_unit(
+                match evaluate_quantity_unit(
                     QuantityOperation::Power(
                         scope.resolve(&metre).expect("admitted metre"),
                         &Integer::from(0_i64),
                     ),
+                    filament_canonical::Limits::default(),
                     &owner.bounds,
                     &owner.workspace,
                 )
                 .expect("native power")
+                {
+                    Outcome::Completed((quantity, unit)) => {
+                        (Outcome::Completed(quantity), Some(unit))
+                    }
+                    Outcome::Stopped(stop) => (Outcome::Stopped(stop), None),
+                }
             } else {
-                let (product, product_unit) = evaluate_quantity_unit(
+                match evaluate_quantity_unit(
                     QuantityOperation::Multiply(
                         scope.resolve(&metre).expect("admitted metre"),
                         scope.resolve(&second).expect("admitted second"),
                     ),
+                    filament_canonical::Limits::default(),
                     &owner.bounds,
                     &owner.workspace,
                 )
-                .expect("native product");
-                scope.form(product_unit.clone());
-                match product {
-                    Outcome::Completed(quantity) => evaluate_quantity_unit(
-                        QuantityOperation::Divide(
-                            scope
-                                .resolve(&quantity)
-                                .expect("genuine returned product unit"),
-                            scope.resolve(&second).expect("admitted second"),
-                        ),
-                        &owner.bounds,
-                        &owner.workspace,
-                    )
-                    .expect("native quotient"),
-                    Outcome::Stopped(stop) => (Outcome::Stopped(stop), product_unit),
-                    other => panic!("product completion or stop: {other:?}"),
+                .expect("native product")
+                {
+                    Outcome::Completed((quantity, product_unit)) => {
+                        scope
+                            .form(product_unit, &owner.bounds, &owner.workspace)
+                            .expect("form product unit");
+                        match evaluate_quantity_unit(
+                            QuantityOperation::Divide(
+                                scope
+                                    .resolve(&quantity)
+                                    .expect("genuine returned product unit"),
+                                scope.resolve(&second).expect("admitted second"),
+                            ),
+                            filament_canonical::Limits::default(),
+                            &owner.bounds,
+                            &owner.workspace,
+                        )
+                        .expect("native quotient")
+                        {
+                            Outcome::Completed((quantity, unit)) => {
+                                (Outcome::Completed(quantity), Some(unit))
+                            }
+                            Outcome::Stopped(stop) => (Outcome::Stopped(stop), None),
+                        }
+                    }
+                    Outcome::Stopped(stop) => (Outcome::Stopped(stop), None),
                 }
             };
             let native = lift(native, Value::Quantity);
-            assert_eq!(actual, native, "{expression} typed source/native outcome");
+            assert_eq!(
+                format!("{actual:?}"),
+                format!("{native:?}"),
+                "{expression} typed source/native outcome"
+            );
             if !bounded {
                 let Outcome::Completed(Value::Quantity(quantity)) = actual else {
                     panic!("healthy subtree completes");
@@ -427,7 +466,10 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     original_unit,
                     "genuine original static compound identity"
                 );
-                assert_eq!(quantity.unit(), &identified.id());
+                assert_eq!(
+                    quantity.unit(),
+                    &identified.expect("completed native unit").id()
+                );
                 let terms = quantity
                     .unit()
                     .compound_terms()

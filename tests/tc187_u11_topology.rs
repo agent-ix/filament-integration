@@ -6,6 +6,8 @@ use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyFault, To
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
 
+mod support;
+
 fn assemble(
     declarations: &str,
 ) -> (
@@ -26,12 +28,15 @@ fn assemble(
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let assembled = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-topology".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (source, assembled)
 }

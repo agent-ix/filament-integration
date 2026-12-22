@@ -22,9 +22,12 @@ fn limits() -> ValueLimits {
     support::request_owner::test_value_limits()
 }
 
-fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
-    let owner = support::request_owner::RequestOwner::new();
-    let mut declarations = assembled_source(source, &owner);
+fn checked_package(
+    source: &str,
+    profile: Option<DivisionProfile>,
+    owner: &support::request_owner::RequestOwner,
+) -> CheckedPackage {
+    let mut declarations = assembled_source(source, owner);
     if let Some(profile) = profile {
         use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
         let role = match profile {
@@ -85,8 +88,8 @@ fn run(
     arguments: &[i64],
     bounds: ValueLimits,
 ) -> filament_eval::Evaluation {
-    let package = checked_package(source, profile);
     let owner = support::request_owner::RequestOwner::with_limits(bounds);
+    let package = checked_package(source, profile, &owner);
     let mut context = owner.eval_context();
     package
         .call(
@@ -376,11 +379,12 @@ fn integer_division_definition_admission_precedes_evaluation() {
         PackageRefusal::invalid_package(PackageCause::IncompatibleDefinition)
     );
     assert!(admit_integer_division(&[truncating], Some(&euclidean)).is_ok());
+    let owner = support::request_owner::RequestOwner::new();
     let package = checked_package(
         "function op using v(a: Integer,b: Integer): Integer pure { a div b }",
         None,
+        &owner,
     );
-    let owner = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     let result = package.call(
         &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
@@ -400,11 +404,12 @@ fn integer_division_definition_admission_precedes_evaluation() {
 #[test]
 fn division_source_precedence_matches_selected_law() {
     assert_fspec_row("DIV-17");
+    let owner = support::request_owner::RequestOwner::new();
     let package = checked_package(
         "function op using v(): Integer pure { 1 + 7 div 3 * 2 }",
         Some(DivisionProfile::Truncating),
+        &owner,
     );
-    let owner = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     let result = package
         .call(
@@ -417,8 +422,12 @@ fn division_source_precedence_matches_selected_law() {
     assert!(
         matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(5_i64))
     );
-    let literal = checked_package("function op using v(): Integer pure { -7 mod 3 }", None);
     let owner = support::request_owner::RequestOwner::new();
+    let literal = checked_package(
+        "function op using v(): Integer pure { -7 mod 3 }",
+        None,
+        &owner,
+    );
     let mut context = owner.eval_context();
     let literal = literal
         .call(
@@ -464,11 +473,12 @@ fn rational_slash_never_becomes_integer_division() {
             )
             .is_err()
     );
+    let owner = support::request_owner::RequestOwner::new();
     let package = checked_package(
         "function op using v(): Rational[0,7;1,3] pure { 7 / 3 }",
         None,
+        &owner,
     );
-    let owner = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     let result = package
         .call(
