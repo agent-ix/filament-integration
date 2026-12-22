@@ -121,7 +121,8 @@ fn declaration_key(package: &CheckedPackageV2, name: &str) -> filament_exact::No
 fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_frame() {
     let admitted = producer_package();
     let increment_key = declaration_key(&admitted, "increment");
-    let checked = checked_source().package();
+    let checked_source = checked_source();
+    let checked = checked_source.package();
 
     let narrow_limits = ValueLimits {
         integer_bits: 2,
@@ -203,8 +204,9 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
 #[trace("FR-276", "TC-098")]
 #[test]
 fn producer_call_observes_cancel_cause_and_fresh_request_retries_same_lexical_call() {
-    let checked = checked_source().package();
-    let mut cancelled = support::request_owner::RequestOwner::new();
+    let checked_source = checked_source();
+    let checked = checked_source.package();
+    let cancelled = support::request_owner::RequestOwner::new();
     let name =
         QualifiedName::unqualified("step".to_owned(), &cancelled.bounds, &cancelled.workspace)
             .unwrap();
