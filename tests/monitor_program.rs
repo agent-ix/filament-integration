@@ -4,39 +4,70 @@
 
 use filament_contract_runtime::exact::CheckCause;
 use filament_contract_runtime::monitor::{
-    build, Buffer, BuildPlan, Entries, Expression, ExpressionId, Function, FunctionId, Layout,
-    LocalId, MonitorFailureCode, Operation, Program, ProgramParts, ProgramRefusalCode, StepBudget,
-    StepResource, TypeBinding,
+    Buffer, BuildPlan, Entries, Expression, ExpressionId, Function, FunctionId, Layout, LocalId,
+    MonitorFailureCode, Operation, Program, ProgramParts, ProgramRefusalCode, StepBudget,
+    StepResource, TypeBinding, build,
 };
 use filament_exact::{
     Bounds, Cancel, CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth,
-    Integer, IntegerInterval, MemberId, MemberOwner, NodeKey, OrderingOperator, PhysicalStop,
-    Presence, Rational, ScalarLimits, StorageBudget, StorageClass, Stop, TextProfile, TextType,
-    UnionMember, Value, ValueLimits, ValueType,
+    Integer, IntegerInterval, LimitKind, MemberId, MemberOwner, Needed, NodeKey, OrderingOperator,
+    PhysicalStop, Presence, Rational, Stop, StorageBudget, StorageClass, TextProfile, TextType,
+    UnionMember, Value, ValueArc, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     declaration::{
-        CompositeDeclaration, CompositeShape, EnvironmentFailure, EqualityOperand,
-        EqualityOperator, FieldDeclaration, StorageRequest, StorageUnit, TypeCheckError,
-        TypeEnvironment, UnionMemberDeclaration,
+        CompositeDeclaration, CompositeShape, EnvironmentError, EqualityOperand, EqualityOperator,
+        FieldDeclaration, TypeCheckError, TypeEnvironment, UnionMemberDeclaration,
     },
     enumeration::EnumMemberIndex,
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsv_failing_allocator::{FailingAllocator, arm, disarm};
 use ix_trace_rs::{string_edge, trace};
-use std::{collections::BTreeMap, rc::Rc};
+use std::collections::BTreeMap;
+
+#[path = "support/mod.rs"]
+mod support;
+
+fn request_owner() -> support::request_owner::RequestOwner {
+    support::request_owner::RequestOwner::new()
+}
+
+fn program(
+    parts: ProgramParts,
+) -> Result<ValueArc<Program>, filament_contract_runtime::monitor::ProgramRefusal> {
+    let owner = request_owner();
+    Program::try_new(parts, &owner.bounds, &owner.workspace)
+}
+
+fn form_collection(collection_type: &CollectionType, values: Vec<Value>) -> Value {
+    let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
+        value_occurrences: 10_000,
+        ..support::request_owner::test_value_limits()
+    });
+    filament_exact::form_collection(collection_type, values, &owner.bounds, &owner.workspace)
+        .completed()
+        .expect("authored collection admits under request bounds")
+}
+
+fn assert_value_limit(stop: &Stop, kind: LimitKind, bound: u64, needed: u64) {
+    assert!(
+        matches!(stop, Stop::ValueLimit { limit, bound: actual_bound, needed: Needed::Exact(actual_needed) } if *limit == kind && *actual_bound == bound && *actual_needed == needed)
+    );
+}
 
 #[global_allocator]
 static ALLOCATOR: FailingAllocator = FailingAllocator;
 
 fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
+    let owner = request_owner();
     let structural = admitted()
         .structural_key(id)
         .expect("node ID belongs to the admitted package");
     let wire = serde_json::to_value(structural).expect("structural key serializes");
-    fsl_foundation::node_wire::node_key_from_json(&wire).expect("structural key is a NodeKey")
+    fsl_foundation::node_wire::node_key_from_json(&wire, &owner.bounds, &owner.workspace)
+        .expect("structural key is a NodeKey")
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
@@ -49,22 +80,30 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
     static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
-        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-            fsl_replay::CompileUnit {
-                source: fsl_foundation::SourceIdentity::new(
-                    "local",
-                    "source:monitor-construction.native",
-                ),
-                package_name: "agent-ix/monitor-construction".to_owned(),
-                path: "monitor-construction.native",
-                bytes: SOURCE.as_bytes(),
-            },
-            &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+        let owner = request_owner();
+        let emitted = fsl_replay::compile_package(
+            fsl_replay::CompileRequest::new(
+                fsl_replay::CompileUnit {
+                    source: fsl_foundation::SourceIdentity::new(
+                        "local",
+                        "source:monitor-construction.native",
+                    ),
+                    package_name: "agent-ix/monitor-construction".to_owned(),
+                    path: "monitor-construction.native",
+                    bytes: SOURCE.as_bytes(),
+                },
+                &fsl_model_intake::package_input(
+                    std::iter::empty::<&[u8]>(),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
                 .expect("original empty model input"),
-            &fsl_replay::spine::DependencyInput::default(),
-            fsl_replay::StageLimits::default(),
-            fsl_replay::ReplayLimits::default(),
-        ))
+                &fsl_replay::spine::DependencyInput::default(),
+                fsl_replay::StageLimits::default(),
+                fsl_replay::ReplayLimits::default(),
+            ),
+            &owner.fsl_exec(),
+        )
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
         let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes())
             .expect("FSL emits checked-package JSON");
@@ -89,7 +128,7 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
 
 fn key(name: &str) -> NodeKey {
     static KEYS: std::sync::OnceLock<BTreeMap<String, NodeKey>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| {
+    let key = KEYS.get_or_init(|| {
         let package = admitted();
         let mut keys: BTreeMap<String, NodeKey> = IDENTITIES.iter().map(|(label, declaration)| {
             let nodes: Vec<_> = package.resolved_graph().nodes.iter().filter(|node| {
@@ -117,15 +156,21 @@ fn key(name: &str) -> NodeKey {
         let body = serde_json::to_value(&step_node.body).unwrap();
         assert_eq!(body["term"], "aggregate");
         let results = admitted_key_from_wire(&body["members"][1]["target"]);
-        assert!(results.path().iter().any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
+        assert_ne!(results, key("step"), "diagnostic plan identity is distinct");
         keys.insert("results".to_owned(), results.clone());
         // This diagnostic layout key tests storage, not temporal-plan admission.
         keys.insert("monitor_plan".to_owned(), results);
         keys
-    }).get(name).unwrap_or_else(|| panic!("missing source identity {name}")).clone()
+    })
+    .get(name)
+    .unwrap_or_else(|| panic!("missing source identity {name}"));
+    let owner = request_owner();
+    key.checked_copy(&owner.bounds, &owner.workspace)
+        .expect("static identity key copies under owner")
 }
 
 fn admitted_time_units() -> UnitTable {
+    let owner = request_owner();
     let dimensions = BTreeMap::from([(
         key("Time"),
         DimensionNode::checked(vec![], NominalDeclaration::default()).unwrap(),
@@ -148,10 +193,17 @@ fn admitted_time_units() -> UnitTable {
                     body[name][field]
                         .as_str()
                         .unwrap()
-                        .parse::<Integer>()
+                        .parse::<i64>()
+                        .map(Integer::from)
                         .unwrap()
                 };
-                Rational::new(part("numerator"), part("denominator")).unwrap()
+                Rational::from_parts(
+                    &part("numerator"),
+                    &part("denominator"),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .unwrap()
             };
             let target =
                 (!body["target_unit_node_id"].is_null()).then(|| carry("target_unit_node_id"));
@@ -166,7 +218,9 @@ fn admitted_time_units() -> UnitTable {
             (unit_key, unit)
         })
         .collect();
-    UnitTable::declared(&UnitGraph::from_checked_nodes(&dimensions, &units).unwrap())
+    let graph = UnitGraph::from_checked_nodes(&dimensions, &units, &owner.bounds, &owner.workspace)
+        .unwrap();
+    UnitTable::declared(&graph, &owner.bounds, &owner.workspace).unwrap()
 }
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
@@ -694,16 +748,13 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         for name in ["buffer_0", "buffer_1"] {
             fields.push((
                 name,
-                FieldValue::Present(filament_exact::from_admitted(
-                    activation_type.clone(),
-                    vec![],
-                )),
+                FieldValue::Present(form_collection(&activation_type, vec![])),
             ));
         }
     }
     fields.push((
         "activations",
-        FieldValue::Present(filament_exact::from_admitted(activation_type, vec![])),
+        FieldValue::Present(form_collection(&activation_type, vec![])),
     ));
     if profile != FixtureState::MissingPosition {
         fields.push((
@@ -712,7 +763,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         ));
     }
     let state_value = types.record(key(state_name), fields).unwrap();
-    let result_value = filament_exact::from_admitted(results_type, vec![]);
+    let result_value = form_collection(&results_type, vec![]);
     let step_value = types
         .tuple(key(step_name), vec![state_value.clone(), result_value])
         .unwrap();
@@ -814,7 +865,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
     }
 }
 fn refused(parts: ProgramParts, expected: ProgramRefusalCode) {
-    match Program::try_new(parts) {
+    match program(parts) {
         Err(error) => assert_eq!(error.code, expected),
         Ok(_) => panic!("invalid construction must refuse"),
     }
@@ -825,8 +876,12 @@ fn assert_state_contents(value: &Value) {
         panic!("retained State record");
     };
     assert_eq!(state.declaration(), &key("state"));
-    let [FieldValue::Present(Value::Integer(now)), FieldValue::Present(Value::Integer(history_start)), FieldValue::Present(Value::Collection(activations)), FieldValue::Present(Value::Integer(event_position))] =
-        state.slots()
+    let [
+        FieldValue::Present(Value::Integer(now)),
+        FieldValue::Present(Value::Integer(history_start)),
+        FieldValue::Present(Value::Collection(activations)),
+        FieldValue::Present(Value::Integer(event_position)),
+    ] = state.slots()
     else {
         panic!("now/history_start/activations/event_position state contents");
     };
@@ -849,17 +904,12 @@ fn assert_state_contents(value: &Value) {
 fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
     let program = {
         let input = parts();
-        Program::try_new(input).unwrap()
+        program(input).unwrap()
     };
-    let second = Rc::clone(&program);
+    let second = ValueArc::clone(&program);
     drop(program);
     assert_eq!(second.layout().root, key("monitor_plan"));
-    assert!(second
-        .layout()
-        .root
-        .path()
-        .iter()
-        .any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
+    assert_ne!(second.layout().root, key("step"));
     assert!(second.function(FunctionId(100)).is_none());
     assert!(second.expression(ExpressionId(100)).is_none());
     assert_eq!(second.layout().package_lock.as_ref(), b"selected-lock");
@@ -930,8 +980,10 @@ fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
                 panic!("retained tuple");
             };
             assert_eq!(step.declaration(), &key("step"));
-            let [FieldValue::Present(state), FieldValue::Present(Value::Collection(results))] =
-                step.slots()
+            let [
+                FieldValue::Present(state),
+                FieldValue::Present(Value::Collection(results)),
+            ] = step.slots()
             else {
                 panic!("State/Results tuple contents");
             };
@@ -1012,7 +1064,7 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
     let mut full_width = parts();
     full_width.layout.counter_width_bits = 64;
     full_width.layout.max_reading_gap = u64::MAX;
-    assert!(Program::try_new(full_width).is_ok());
+    assert!(program(full_width).is_ok());
     for width in [0, 65] {
         let mut wrong = parts();
         wrong.layout.counter_width_bits = width;
@@ -1035,7 +1087,7 @@ fn compatible_entry_roles_may_share_one_function() {
     let mut input = parts();
     input.layout.scope = input.layout.inputs.clone();
     input.layout.entries.on_watermark = input.layout.entries.on_event;
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     assert_eq!(
         program.layout().entries.on_event,
         program.layout().entries.on_watermark
@@ -1064,7 +1116,7 @@ fn shared_expression_nodes_and_distinct_inline_paths_are_not_cycles_or_duplicate
         },
     });
     input.functions[0].body = ExpressionId(5);
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     assert_eq!(program.expression(ExpressionId(0)).unwrap().key, original);
     assert_eq!(program.expression(ExpressionId(5)).unwrap().body_path, [2]);
 }
@@ -1099,7 +1151,7 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = program(input).unwrap();
             assert_eq!(program.function(FunctionId(0)).unwrap().body, previous);
         })
         .unwrap()
@@ -1110,12 +1162,12 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn exact_activation_capacity_includes_zero_and_values_above_host_width() {
-    let zero = Program::try_new(parts()).unwrap();
+    let zero = program(parts()).unwrap();
     assert_eq!(zero.layout().activation_capacity, Integer::zero());
     let mut large = parts();
     let capacity = Integer::from(u64::MAX).add(&Integer::one());
     large.layout.activation_capacity = capacity.clone();
-    let retained = Program::try_new(large).unwrap();
+    let retained = program(large).unwrap();
     assert_eq!(retained.layout().activation_capacity, capacity);
     let mut invalid = parts();
     invalid.layout.activation_capacity = Integer::from(-1_i64);
@@ -1171,8 +1223,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
     for (label, scale, affine) in [("negative-tick", -1_i64, false), ("affine-tick", 1, true)] {
         let mut input = parts();
         input.layout.tick_unit = key(label);
-        let program =
-            Program::try_new(input).expect("retain admitted Time unit without extra restrictions");
+        let program = program(input).expect("retain admitted Time unit without extra restrictions");
         let id = program
             .types()
             .units()
@@ -1195,7 +1246,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn closed_state_retains_event_position_after_ordered_buffers() {
-    let program = Program::try_new(parts_for(FixtureState::Buffered)).unwrap();
+    let program = program(parts_for(FixtureState::Buffered)).unwrap();
     let CompositeShape::Record(fields) = program
         .types()
         .composite(key("state-buffered"))
@@ -1257,7 +1308,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
                 capacity: Integer::one(),
             }];
         }
-        let Err(error) = Program::try_new(input) else {
+        let Err(error) = program(input) else {
             panic!("malformed State must refuse: {name}");
         };
         assert_eq!(error.code, ProgramRefusalCode::TypeMismatch, "{name}");
@@ -1272,7 +1323,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn state_without_event_position_has_no_compatibility_path() {
-    let Err(error) = Program::try_new(parts_for(FixtureState::MissingPosition)) else {
+    let Err(error) = program(parts_for(FixtureState::MissingPosition)) else {
         panic!("a fully typed closure without event_position must refuse");
     };
     assert_eq!(error.code, ProgramRefusalCode::TypeMismatch);
@@ -1281,39 +1332,29 @@ fn state_without_event_position_has_no_compatibility_path() {
 
 fn execution_budget() -> StepBudget {
     StepBudget {
-        scalar: ScalarLimits {
-            integer_bits: 100_000,
-            decimal_digits: 100_000,
-            scale_expansion: 100_000,
-            text_input_bytes: 100_000,
-            text_scalars: 100_000,
-            normalized_scalars: 100_000,
-            unit_edges: 100_000,
-            value_occurrences: 100_000,
-            result_units: 100_000,
-            projection_bytes: 1_000_000,
-        },
+        work: u64::MAX,
+        scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
-        scratch_bytes: 1_000_000,
+        retained_bytes: 1_000_000,
     }
 }
 
 #[trace("TC-098", "IT-018-SC-05", "interface-003-AC-1")]
 #[test]
 fn executor_build_retains_owner_and_initializes_independent_state_slots() {
-    let program = Program::try_new(parts()).unwrap();
+    let program = program(parts()).unwrap();
     let first = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
     let second = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
-    assert!(Rc::ptr_eq(first.program(), second.program()));
+    assert!(ValueArc::ptr_eq(first.program(), second.program()));
     drop(program);
     assert_state_contents(first.state());
     assert_state_contents(second.state());
@@ -1343,7 +1384,7 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         ),
     ] {
         let failure = match build(BuildPlan {
-            program: Program::try_new(parts()).unwrap(),
+            program: program(parts()).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -1353,12 +1394,12 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         assert_eq!(failure.resource.unwrap().resource, resource);
     }
     let mut monitor = build(BuildPlan {
-        program: Program::try_new(parts()).unwrap(),
+        program: program(parts()).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
     let state = monitor.state() as *const Value;
-    let owner = Rc::as_ptr(monitor.program());
+    let owner = ValueArc::as_ptr(monitor.program());
     let impossible = StepBudget {
         stack_frames: usize::MAX,
         ..execution_budget()
@@ -1368,7 +1409,7 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     assert_eq!(failure.resource.unwrap().resource, StepResource::Storage);
     assert_eq!(monitor.step_budget(), execution_budget());
     assert_eq!(monitor.state() as *const Value, state);
-    assert_eq!(Rc::as_ptr(monitor.program()), owner);
+    assert_eq!(ValueArc::as_ptr(monitor.program()), owner);
     let replacement = StepBudget {
         ..execution_budget()
     };
@@ -1411,7 +1452,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     });
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1425,7 +1466,7 @@ fn executor_wrong_initializer_result_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -1479,9 +1520,9 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = program(input).unwrap();
             let failure = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     stack_frames: 32,
                     ..execution_budget()
@@ -1589,7 +1630,7 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
     ]);
     input.functions[0].body = ExpressionId(8);
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1615,7 +1656,7 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
         arguments: vec![],
     };
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: StepBudget {
             stack_frames: 32,
             ..execution_budget()
@@ -1664,7 +1705,7 @@ fn membership_probe_parts() -> ProgramParts {
 #[test]
 fn executor_public_membership_accepts_the_original_native_argument() {
     let monitor = build(BuildPlan {
-        program: Program::try_new(membership_probe_parts()).unwrap(),
+        program: program(membership_probe_parts()).unwrap(),
         budget: execution_budget(),
     })
     .expect("native argument admission completes under the caller's bounds");
@@ -1770,7 +1811,7 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
     );
     assert_eq!(original_local.0, key("lexical-init"));
     assert_eq!(original_let.0, key("lexical-init"));
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let retained_local = program.expression(local).unwrap();
     assert_eq!(
         (&retained_local.key, &retained_local.body_path),
@@ -1792,7 +1833,7 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
         matches!(&retained_let.operation, Operation::Let { binding: LocalId { function: FunctionId(0), position: 0 }, body, .. } if *body == local)
     );
     let monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
             ..execution_budget()
         },
@@ -1886,7 +1927,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
         );
         input.functions[0].body = root;
         let result = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         });
         if selected {
@@ -1912,7 +1953,7 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -2073,7 +2114,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
 #[test]
 fn lexical_recursive_return_restores_the_outer_binding() {
     let monitor = build(BuildPlan {
-        program: Program::try_new(recursive_local_parts(false)).unwrap(),
+        program: program(recursive_local_parts(false)).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2084,7 +2125,7 @@ fn lexical_recursive_return_restores_the_outer_binding() {
 #[test]
 fn lexical_recursive_invocation_cannot_capture_a_callers_active_local() {
     let failure = match build(BuildPlan {
-        program: Program::try_new(recursive_local_parts(true)).unwrap(),
+        program: program(recursive_local_parts(true)).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -2126,9 +2167,9 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
                 );
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = program(input).unwrap();
             let stopped = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     scratch_elements: depth,
                     ..execution_budget()
@@ -2161,9 +2202,9 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
 #[trace("TC-098", "IT-018-SC-06", "interface-004-AC-4")]
 #[test]
 fn lexical_recursive_shadow_counts_the_retained_caller_operand() {
-    let program = Program::try_new(recursive_local_parts(false)).unwrap();
+    let program = program(recursive_local_parts(false)).unwrap();
     let stopped = match build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
             scratch_elements: 4,
             ..execution_budget()
@@ -2255,7 +2296,7 @@ fn boolean_native_values_follow_independent_truth_tables() {
     ] {
         let (input, _) = boolean_parts(which, left, right);
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2295,7 +2336,7 @@ fn boolean_right_recursion_is_observable_only_when_selected() {
             _ => panic!("binary probe"),
         }
         let outcome = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: StepBudget {
                 stack_frames: 32,
                 ..execution_budget()
@@ -2364,7 +2405,7 @@ fn boolean_operating_stops_are_never_boolean_results() {
     ] {
         let (input, _) = boolean_parts(BooleanProbe::Not, true, false);
         let failure = match build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -2411,7 +2452,7 @@ fn tuple_parts(position: usize) -> (ProgramParts, ExpressionId) {
 fn tuple_projected_state_outlives_the_temporary_owner_in_declared_position_order() {
     for (position, expected) in [(0, 11), (1, 99)] {
         let (input, literal) = tuple_parts(position);
-        let program = Program::try_new(input).unwrap();
+        let program = program(input).unwrap();
         let monitor = build(BuildPlan {
             program,
             budget: execution_budget(),
@@ -2484,7 +2525,7 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
         &input.expressions[projection.0].body_path,
     );
     let source = (source.0.clone(), source.1.clone());
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("tuple-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
@@ -2492,7 +2533,7 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
         matches!(&retained.operation, Operation::TupleElement { value, position: 1 } if *value == literal)
     );
     let failure = match build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
             scratch_elements: 1,
             ..execution_budget()
@@ -2580,9 +2621,9 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 },
             );
             input.functions[0].body = root;
-            let program = Program::try_new(input).unwrap();
+            let program = program(input).unwrap();
             let stopped = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     scratch_elements: depth,
                     ..execution_budget()
@@ -2660,7 +2701,7 @@ fn record_members_retain_declared_identity_and_original_value_owners() {
     for (member, expected) in [("left_state", 11), ("right_state", 99)] {
         let (input, literal) = record_parts(member);
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2717,9 +2758,7 @@ fn record_members_refuse_wrong_owner_missing_member_tuple_and_wrong_result() {
             }
             _ => input.expressions[root.0].value_type = ValueType::Boolean,
         }
-        let failure = Program::try_new(input)
-            .err()
-            .expect("invalid member must refuse");
+        let failure = program(input).err().expect("invalid member must refuse");
         assert_eq!(
             failure.code,
             if case < 2 {
@@ -2741,7 +2780,7 @@ fn record_member_addresses_consume_scratch_before_returning_state() {
         &input.expressions[projection.0].body_path,
     );
     let source = (source.0.clone(), source.1.clone());
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("record-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
@@ -2751,7 +2790,7 @@ fn record_member_addresses_consume_scratch_before_returning_state() {
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
@@ -2808,7 +2847,7 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
         },
     );
     assert_eq!(
-        Program::try_new(input)
+        program(input)
             .err()
             .expect("required projection refuses optional field")
             .code,
@@ -2832,7 +2871,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
             .unwrap(),
     );
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2878,7 +2917,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
         },
     );
     input.functions[0].body = root;
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let monitor = build(BuildPlan {
         program,
         budget: execution_budget(),
@@ -2905,7 +2944,7 @@ fn record_dynamic_declaration_uses_its_own_order() {
                 )
                 .unwrap(),
         );
-        let program = Program::try_new(input).unwrap();
+        let program = program(input).unwrap();
         let monitor = build(BuildPlan {
             program,
             budget: execution_budget(),
@@ -3040,8 +3079,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
         ),
     ] {
         let monitor = build(BuildPlan {
-            program: Program::try_new(scalar_result_parts(operation, left, right, expected))
-                .unwrap(),
+            program: program(scalar_result_parts(operation, left, right, expected)).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -3053,7 +3091,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
 #[test]
 fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_value() {
     let input = scalar_result_parts(0, "1", "2", "3");
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan { program, budget })
@@ -3061,21 +3099,11 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
         .expect("native operand charge must stop");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     assert!(failure.invariant.is_none());
-    let stop = failure.resource.unwrap();
-    assert_eq!(
-        stop.resource,
-        StepResource::Scalar(filament_exact::LimitKind::IntegerBits)
-    );
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(0), 0, Integer::from(2_u64))
-    );
+    assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 2);
     assert_eq!(native.source_node(), Some(&key("scalar-init")));
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original native shortage");
-    };
-    assert_eq!(cause.next_charge, Integer::from(2_u64));
+    assert_eq!(failure.stop, None);
 }
 
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-1")]
@@ -3136,7 +3164,7 @@ fn integer_order_relations_follow_independent_three_way_truth_rows() {
             );
             input.functions[0].body = root;
             let monitor = build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap();
@@ -3157,7 +3185,7 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
     arithmetic.value_type =
         ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap());
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -3168,13 +3196,14 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
         failure.invariant.unwrap().code,
         filament_contract_runtime::monitor::ExecutorInvariantCode::Scalar
     );
-    let filament_exact::Outcome::Refused(filament_exact::Refusal::IntegerOutOfDomain { target }) =
-        failure.scalar.unwrap().outcome
+    let Some(filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+        filament_exact::Refusal::IntegerOutOfDomain { target },
+    ))) = failure.scalar.map(|native| native.stop)
     else {
-        panic!("original native domain refusal");
+        panic!("typed semantic scalar refusal");
     };
     assert_eq!(
-        *target,
+        target,
         IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap()
     );
 }
@@ -3182,28 +3211,19 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-2")]
 #[test]
 fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
-    let program = Program::try_new(scalar_result_parts(0, "1", "2", "3")).unwrap();
+    let program = program(scalar_result_parts(0, "1", "2", "3")).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.result_units = 2;
+    budget.scalar.value_occurrences = 2;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
     .expect("arithmetic and two selected comparisons need three retained results");
-    let stop = failure.resource.unwrap();
-    assert_eq!(
-        stop.resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-    );
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(2), 2, Integer::one())
-    );
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native cumulative stop");
-    };
-    budget.scalar.result_units = 4;
+    assert!(failure.resource.is_none());
+    let native = failure.scalar.unwrap();
+    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 2, 3);
+    budget.scalar.value_occurrences = 4;
     assert_now(&build(BuildPlan { program, budget }).unwrap(), 99);
 
     let mut input = scalar_result_parts(0, "1", "2", "3");
@@ -3228,10 +3248,10 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     input.functions[0].body = root;
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget,
         })
         .unwrap(),
@@ -3242,11 +3262,11 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-3")]
 #[test]
 fn integer_computed_canonical_values_consume_explicit_scratch() {
-    let program = Program::try_new(scalar_result_parts(3, "1", "0", "-1")).unwrap();
+    let program = program(scalar_result_parts(3, "1", "0", "-1")).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
@@ -3302,7 +3322,7 @@ fn integer_operations_refuse_noninteger_operands_and_wrong_result_annotations() 
             }
         }
         assert_eq!(
-            Program::try_new(input)
+            program(input)
                 .err()
                 .expect("bad scalar annotation must refuse before execution")
                 .code,
@@ -3338,7 +3358,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget,
     })
     .err()
@@ -3348,10 +3368,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(left)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("left native shortage");
-    };
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
 
 fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
@@ -3411,7 +3428,7 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
 fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots() {
     let (input, activations) = constructed_state_parts();
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3447,7 +3464,7 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
         positions: vec![first, second],
     };
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3495,7 +3512,7 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             }
             _ => input.expressions[root.0].value_type = ValueType::Composite(key("state-pair")),
         }
-        let code = Program::try_new(input)
+        let code = program(input)
             .err()
             .expect("malformed constructor must not execute")
             .code;
@@ -3515,7 +3532,7 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             input.expressions[pair.0].value_type = input.layout.state.value_type.clone();
         }
         assert_eq!(
-            Program::try_new(input)
+            program(input)
                 .err()
                 .expect("tuple arity and result shape are checked")
                 .code,
@@ -3556,7 +3573,7 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget,
     })
     .err()
@@ -3566,26 +3583,23 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(now)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original native shortage");
-    };
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
 
 #[trace("TC-098", "IT-018-SC-11", "interface-009-AC-3")]
 #[test]
 fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_state() {
     let (input, _) = constructed_state_parts();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     for case in 0..3 {
         let mut budget = execution_budget();
         match case {
             0 => budget.scratch_elements = 7,
-            1 => budget.scratch_bytes = 0,
-            _ => budget.scalar.result_units = 4,
+            1 => budget.retained_bytes = 0,
+            _ => budget.scalar.value_occurrences = 4,
         }
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
@@ -3600,7 +3614,7 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
                 assert!(failure.scalar.is_none());
             }
             1 => {
-                assert_eq!(stop.resource, StepResource::ScratchBytes);
+                assert_eq!(stop.resource, StepResource::Storage);
                 assert_eq!(
                     stop.requested,
                     Integer::from(core::mem::size_of::<FieldValue>().checked_mul(4).unwrap())
@@ -3608,15 +3622,13 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
                 assert!(failure.scalar.is_none());
             }
             _ => {
-                assert_eq!(
-                    stop.resource,
-                    StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
+                assert!(failure.scalar.is_some());
+                assert_value_limit(
+                    &failure.scalar.unwrap().stop,
+                    LimitKind::ValueOccurrences,
+                    4,
+                    5,
                 );
-                assert_eq!((stop.spent, stop.requested), (0, Integer::from(5_u64)));
-                let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome
-                else {
-                    panic!("original composite retention shortage");
-                };
             }
         }
     }
@@ -3668,14 +3680,14 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
                 _ => {}
             }
         }
-        let program = Program::try_new(input).unwrap();
+        let program = program(input).unwrap();
         let mut budget = execution_budget();
         budget.stack_frames = 32;
         if !invalid {
             budget.stack_frames = 3;
         }
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
@@ -3749,7 +3761,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
             budget.stack_frames = depth.checked_mul(8).unwrap();
             budget.scratch_elements = depth.checked_mul(8).unwrap();
             let monitor = build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: program(input).unwrap(),
                 budget,
             })
             .unwrap();
@@ -3951,7 +3963,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
         finish_integer_equal(&mut input, "sequence-init", digits, "313");
         assert_now(
             &build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -3969,7 +3981,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4000,7 +4012,7 @@ fn sequence_fold_empty_returns_declared_identity_without_executing_its_body() {
     finish_integer_equal(&mut input, "fold-init", folded, "47");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4052,7 +4064,7 @@ fn sequence_fold_reads_lexical_captures_without_rebinding_outer_slots() {
     finish_integer_equal(&mut input, "fold-init", wrapped, "4123");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4143,7 +4155,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
     );
     finish_integer_equal(&mut input, "union-init", gap, "99");
     let state = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -4197,7 +4209,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         );
         input.functions[0].body = root;
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4238,7 +4250,7 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
             Operation::Union { variant, positions },
         );
         assert_eq!(
-            Program::try_new(input)
+            program(input)
                 .err()
                 .expect("unverified or malformed member cannot execute")
                 .code,
@@ -4281,7 +4293,7 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
         );
         input.functions[0].body = projected;
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4344,7 +4356,7 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
             projected
         };
         let result = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         });
         if guarded {
@@ -4492,7 +4504,7 @@ fn recursive_sequence_fold_restores_the_callers_accumulator_and_item_slots() {
     finish_integer_equal(&mut input, "fold-init", result, "39");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4520,7 +4532,7 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
         }
         finish_integer_equal(&mut input, "fold-init", folded, "412");
         assert_eq!(
-            Program::try_new(input)
+            program(input)
                 .err()
                 .expect("invalid lexical declarations cannot execute")
                 .code,
@@ -4533,8 +4545,8 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
 #[test]
 fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     let mut input = standard_parts("fold-init");
-    let native_sequence = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let native_sequence = form_collection(
+        &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         vec![Value::Integer(Integer::one())],
     );
     let sequence = standard_literal(
@@ -4545,7 +4557,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     );
     let folded = digits_fold(&mut input, "fold-init", sequence, 4, 0);
     finish_integer_equal(&mut input, "fold-init", folded, "41");
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     assert_now(
         &build(BuildPlan {
             program,
@@ -4564,14 +4576,17 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
         Operation::SequenceSize { value: sequence },
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     let failure = build(BuildPlan { program, budget })
         .err()
         .expect("first element charge occurs before evaluating the element");
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native element stop")
-    };
+    assert_value_limit(
+        &failure.scalar.unwrap().stop,
+        LimitKind::ValueOccurrences,
+        0,
+        1,
+    );
 }
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
@@ -4579,7 +4594,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
 fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_state() {
     for limit_kind in [
         filament_exact::LimitKind::ValueOccurrences,
-        filament_exact::LimitKind::ResultUnits,
+        filament_exact::LimitKind::ValueOccurrences,
     ] {
         let mut input = standard_parts("sequence-init");
         let sequence = sequence_literals(&mut input, "sequence-init", &[1]);
@@ -4590,15 +4605,15 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
             Operation::SequenceSize { value: sequence },
         );
         finish_integer_equal(&mut input, "sequence-init", size, "1");
-        let program = Program::try_new(input).unwrap();
+        let program = program(input).unwrap();
         let mut budget = execution_budget();
         match limit_kind {
             filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 1,
-            filament_exact::LimitKind::ResultUnits => budget.scalar.result_units = 0,
+            filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 0,
             _ => unreachable!("two exact retention counters"),
         }
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
@@ -4606,20 +4621,13 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
         assert_eq!(failure.code, MonitorFailureCode::Resource);
         assert!(failure.invariant.is_none());
         assert!(failure.admission.is_none());
-        assert_eq!(
-            failure.resource.as_ref().unwrap().resource,
-            StepResource::Scalar(limit_kind)
-        );
+        assert!(failure.resource.is_none());
         let native = failure.scalar.expect("keep the native collection stop");
         assert_eq!(
             native.site,
             filament_contract_runtime::monitor::ExecutionSite::Expression(sequence)
         );
-        let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-            panic!("retain denial has no partial collection value");
-        };
-        assert_eq!(cause.limit_kind, limit_kind);
-        assert_eq!(cause.next_charge, Integer::from(2_u64));
+        assert_value_limit(&native.stop, limit_kind, 1, 2);
         assert_now(
             &build(BuildPlan {
                 program,
@@ -4659,9 +4667,9 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         *right = recursive;
         let mut budget = execution_budget();
         budget.stack_frames = 32;
-        budget.scalar.result_units = 0;
+        budget.scalar.value_occurrences = 0;
         let failure = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget,
         })
         .err()
@@ -4669,13 +4677,13 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         if selected {
             assert_eq!(failure.resource.unwrap().resource, StepResource::Stack)
         } else {
-            assert_eq!(
-                failure.resource.unwrap().resource,
-                StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
+            assert!(failure.resource.is_none());
+            assert_value_limit(
+                &failure.scalar.unwrap().stop,
+                LimitKind::ValueOccurrences,
+                0,
+                1,
             );
-            let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-                panic!("native Boolean retain")
-            };
         }
     }
 }
@@ -4738,7 +4746,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         finish_boolean_condition(&mut input, "equality-init", condition);
         assert_now(
             &build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -4806,7 +4814,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
     finish_boolean_condition(&mut input, "equality-init", condition);
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4885,7 +4893,7 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
             },
         );
         finish_boolean_condition(&mut input, "equality-init", condition);
-        programs.push((Program::try_new(input).unwrap(), same));
+        programs.push((program(input).unwrap(), same));
     }
     drop(index);
     drop(values);
@@ -4942,24 +4950,18 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget,
     })
     .err()
     .expect("native equality must stop before returning a relation");
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ValueOccurrences)
-    );
+    assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(equality)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original equality shortage")
-    };
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 0, 1);
 
     let mut input = standard_parts("union-init");
     let members = verified_union(&mut input, "state-choice");
@@ -4989,21 +4991,20 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     );
     finish_boolean_condition(&mut input, "union-init", condition);
     let mut budget = execution_budget();
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget,
     })
     .err()
     .expect("nullary member still has one native retained occurrence");
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
+    assert!(failure.resource.is_none());
+    assert_value_limit(
+        &failure.scalar.unwrap().stop,
+        LimitKind::ValueOccurrences,
+        0,
+        1,
     );
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("original union retention shortage")
-    };
-    assert_eq!(cause.next_charge, Integer::one());
 }
 
 #[trace("TC-098", "IT-018-SC-13", "interface-011-AC-3")]
@@ -5043,9 +5044,9 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut equality_input, "equality-init", equality);
-    let equality_program = Program::try_new(equality_input).unwrap();
+    let equality_program = program(equality_input).unwrap();
     let failure = build(BuildPlan {
-        program: Rc::clone(&equality_program),
+        program: ValueArc::clone(&equality_program),
         budget: StepBudget {
             scratch_elements: 1,
             ..execution_budget()
@@ -5101,11 +5102,11 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut union_input, "union-init", condition);
-    let union_program = Program::try_new(union_input).unwrap();
+    let union_program = program(union_input).unwrap();
     let failure = build(BuildPlan {
-        program: Rc::clone(&union_program),
+        program: ValueArc::clone(&union_program),
         budget: StepBudget {
-            scratch_bytes: 0,
+            retained_bytes: 0,
             ..execution_budget()
         },
     })
@@ -5113,7 +5114,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .expect("one union payload cannot fit zero scratch bytes");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     let stop = failure.resource.expect("exact union byte shortage");
-    assert_eq!(stop.resource, StepResource::ScratchBytes);
+    assert_eq!(stop.resource, StepResource::Storage);
     assert_eq!(stop.limit, Some(0));
     assert_eq!(stop.spent, 0);
     assert_eq!(
@@ -5197,9 +5198,9 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     input.functions[0].body = root;
     let mut budget = execution_budget();
     budget.stack_frames = 32;
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget,
     })
     .err()
@@ -5258,7 +5259,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     );
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5296,7 +5297,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
         Operation::Sequence { elements },
     );
     assert_eq!(
-        Program::try_new(input)
+        program(input)
             .err()
             .expect("sequence capability cannot stand for OrderedSet")
             .code,
@@ -5317,7 +5318,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -5325,8 +5326,8 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     assert_eq!(failure.code, MonitorFailureCode::Invariant);
     assert!(failure.resource.is_none());
     assert!(matches!(
-        failure.scalar.unwrap().outcome,
-        filament_exact::Outcome::Refused(_)
+        failure.scalar.unwrap().stop,
+        Stop::Semantic(filament_exact::SemanticStop::Refused(_))
     ));
 }
 
@@ -5334,8 +5335,8 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
 #[test]
 fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
     let mut input = standard_parts("fold-init");
-    let source = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let source = form_collection(
+        &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
     let sequence = standard_literal(&mut input, "fold-init", integer_sequence_type(), source);
@@ -5387,11 +5388,11 @@ fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
         },
     );
     finish_integer_equal(&mut input, "fold-init", folded, "500");
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
@@ -5534,9 +5535,9 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5569,7 +5570,7 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
             scope: &scope,
         })
         .unwrap();
-    assert!(Rc::ptr_eq(step.program(), &program));
+    assert!(ValueArc::ptr_eq(step.program(), &program));
     assert_now(&monitor, 31);
     assert_eq!(monitor.baseline(), Some(65534));
     monitor
@@ -5601,9 +5602,9 @@ fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomical
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5765,11 +5766,11 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     };
     let recurse = captures(true);
     let complete = captures(false);
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.result_units = 20;
+    budget.scalar.value_occurrences = 20;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -5785,10 +5786,14 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
         .err()
         .unwrap();
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-    );
+    assert!(failure.resource.is_none());
+    assert!(matches!(
+        failure.scalar.as_ref().map(|native| &native.stop),
+        Some(Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            ..
+        })
+    ));
     assert_eq!(monitor.baseline(), None);
     assert_now(&monitor, 0);
     // Neither monitor nor machine nor limits is replaced between the stop and retry.
@@ -5828,9 +5833,9 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5893,10 +5898,10 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -5972,9 +5977,9 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6078,10 +6083,10 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     };
     let recurse = scope(true);
     let complete = scope(false);
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -6139,12 +6144,13 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
             member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
-    let long = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let sequence_type = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
+    let long = form_collection(
+        &sequence_type,
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
-    let short = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let short = form_collection(
+        &sequence_type,
         [1_u64, 2, 3]
             .into_iter()
             .map(|n| Value::Integer(Integer::from(n)))
@@ -6239,11 +6245,11 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
     };
     let long = captures(true);
     let short = captures(false);
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -6284,9 +6290,9 @@ fn dispatch_checks_each_independent_context_component_before_executing() {
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6399,18 +6405,18 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         panic!("Results");
     };
     let original = original.clone();
-    let first = Program::try_new(first).unwrap();
+    let first = program(first).unwrap();
     let mut second_parts = second;
     second_parts.layout.subject = "foreign selected subject".into();
-    let second = Program::try_new(second_parts).unwrap();
-    let first_owner = Rc::downgrade(&first);
+    let second = program(second_parts).unwrap();
+    let first_identity = ValueArc::as_ptr(&first);
     let mut first_monitor = build(BuildPlan {
-        program: Rc::clone(&first),
+        program: ValueArc::clone(&first),
         budget: execution_budget(),
     })
     .unwrap();
     let mut second_monitor = build(BuildPlan {
-        program: Rc::clone(&second),
+        program: ValueArc::clone(&second),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6456,7 +6462,10 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
             inputs: &captures,
         })
         .unwrap();
-    assert!(!Rc::ptr_eq(first_step.program(), second_step.program()));
+    assert!(!ValueArc::ptr_eq(
+        first_step.program(),
+        second_step.program()
+    ));
     assert_eq!(first_step.program().layout().subject, "selected-subject");
     assert_eq!(
         second_step.program().layout().subject,
@@ -6470,17 +6479,14 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         panic!("Results");
     };
     assert!(filament_exact::ValueArc::ptr_eq(retained, &original));
-    assert!(Rc::ptr_eq(
-        first_step.program(),
-        &first_owner.upgrade().unwrap()
-    ));
+    assert_eq!(ValueArc::as_ptr(first_step.program()), first_identity);
+    assert_eq!(ValueArc::strong_count(first_step.program()), 1);
     drop(first_step);
     first_monitor
         .set_step_budget(shrink)
         .expect("released step storage permits the retained ceiling to shrink again");
     drop(first_monitor);
-    assert!(first_owner.upgrade().is_none());
-    // The probe is now the sole original owner; the result released its holder.
+    // The step released its last retained Program owner and the result holder.
     assert_eq!(filament_exact::ValueArc::strong_count(&original), 1);
 }
 
@@ -6664,8 +6670,11 @@ fn admitted_position_sources() -> [NodeKey; 4] {
     else {
         panic!("admitted parameters are ordered references");
     };
-    let [CheckedTerm::Reference { target: state }, CheckedTerm::Reference { target: delta }, ..] =
-        members.as_slice()
+    let [
+        CheckedTerm::Reference { target: state },
+        CheckedTerm::Reference { target: delta },
+        ..,
+    ] = members.as_slice()
     else {
         panic!("position_event begins with State and delta parameters");
     };
@@ -6787,8 +6796,7 @@ fn shared_position_parts() -> (ProgramParts, [[ExpressionId; 4]; 2], [NodeKey; 4
 fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners() {
     let (input, ids, source) = shared_position_parts();
     let function_keys = [key("position-event"), key("position-gap")];
-    let program =
-        Program::try_new(input).expect("distinct derived owners admit shared source nodes");
+    let program = program(input).expect("distinct derived owners admit shared source nodes");
     for (branch, function) in [FunctionId(1), FunctionId(3)].into_iter().enumerate() {
         assert_eq!(
             program.function(function).unwrap().key,
@@ -6870,7 +6878,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
         left: ids[0][1],
         right: ids[1][2],
     };
-    let mixed_refusal = Program::try_new(mixed)
+    let mixed_refusal = program(mixed)
         .err()
         .expect("a mixed owner cannot reuse the admitted addition location");
     assert_eq!(mixed_refusal.code, ProgramRefusalCode::DuplicateKey);
@@ -6924,9 +6932,9 @@ fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults(
             vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
         )
         .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6973,18 +6981,26 @@ fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults(
     assert_eq!(monitor.baseline(), Some(65510));
 }
 
-fn denied_owner_type_walk(input: &ProgramParts) -> (StorageRequest, usize) {
+fn denied_owner_type_walk(input: &ProgramParts) -> (Stop, usize) {
+    let owner = request_owner();
     arm(0);
-    let result = input.types.try_check_type(&input.layout.state.value_type);
+    let result = input.types.try_check_type(
+        &input.layout.state.value_type,
+        &owner.bounds,
+        &owner.workspace,
+    );
     let denied = disarm();
-    let Err(TypeCheckError::Allocation(request)) = result else {
+    let Err(TypeCheckError::Stopped(stop @ Stop::Physical(PhysicalStop::Allocation { .. }))) =
+        result
+    else {
         panic!("the direct owner worklist must refuse its first allocation: {result:?}");
     };
     let bytes = denied.expect("the owner's real worklist allocation was denied");
     assert!(bytes > 0);
-    assert_eq!(request.unit(), StorageUnit::AdditionalElements);
-    assert_eq!(request.amount(), 1);
-    (request, bytes)
+    assert!(
+        matches!(stop, Stop::Physical(PhysicalStop::Allocation { requested_bytes }) if requested_bytes == bytes)
+    );
+    (stop, bytes)
 }
 
 #[trace("TC-098", "IT-018-SC-16", "FR-276")]
@@ -6993,9 +7009,10 @@ fn first_layout_type_allocation_returns_native_membership_then_retries() {
     let input = parts();
     let state_key = input.layout.state.key.clone();
     let (expected, expected_bytes) = denied_owner_type_walk(&input);
+    let owner = request_owner();
 
     arm(0);
-    let result = Program::try_new(input);
+    let result = Program::try_new(input, &owner.bounds, &owner.workspace);
     let denied = disarm();
     let Err(refusal) = result else {
         panic!("a denied first Layout type walk must not publish a Program");
@@ -7005,10 +7022,10 @@ fn first_layout_type_allocation_returns_native_membership_then_retries() {
     assert_eq!(refusal.node, Some(state_key.clone()));
     assert_eq!(
         refusal.membership_failure,
-        Some(EnvironmentFailure::Allocation(expected))
+        Some(EnvironmentError::Stopped(expected))
     );
 
-    let program = Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().state.key, state_key);
 }
 
@@ -7021,8 +7038,9 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
         let input = parts();
         let expected_node = key(source);
         let (expected, expected_bytes) = denied_owner_type_walk(&input);
+        let owner = request_owner();
         arm(successful);
-        let result = Program::try_new(input);
+        let result = Program::try_new(input, &owner.bounds, &owner.workspace);
         let denied = disarm();
         let Err(refusal) = result else {
             panic!("denied declared-type walk must not publish a Program");
@@ -7036,10 +7054,9 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
         assert_eq!(refusal.node, Some(expected_node));
         assert_eq!(
             refusal.membership_failure,
-            Some(EnvironmentFailure::Allocation(expected))
+            Some(EnvironmentError::Stopped(expected))
         );
-        let program =
-            Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+        let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
         assert_eq!(program.layout().state.key, key("state"));
     }
 }
@@ -7049,10 +7066,11 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
 fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     let input = parts();
     let root = input.layout.root.clone();
+    let owner = request_owner();
     // Each of the five Layout bindings completes one owner worklist reservation;
     // the next reservation belongs to RT's function-key validation scratch.
     arm(5);
-    let result = Program::try_new(input);
+    let result = Program::try_new(input, &owner.bounds, &owner.workspace);
     let denied = disarm();
     let Err(refusal) = result else {
         panic!("denied RT validation scratch must not publish a Program");
@@ -7062,29 +7080,36 @@ fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     assert_eq!(refusal.membership_failure, None);
     assert_eq!(refusal.node, None);
 
-    let program = Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().root, root);
 }
 
 #[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() {
-    let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+    let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
     let ample = StorageBudget::new(StorageClass::Workspace, u64::MAX);
     let program = Program::try_new(parts(), &bounds, &ample)
         .expect("baseline program allocates under ample caller storage");
     let retained = ample.live();
     assert!(retained > 0);
     drop(program);
-    assert_eq!(ample.live(), 0, "dropping Program releases its retained owner");
+    assert_eq!(
+        ample.live(),
+        0,
+        "dropping Program releases its retained owner"
+    );
 
     let bound = retained - 1;
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
-    let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+    let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
     let refusal = Program::try_new(parts(), &bounds, &storage)
         .expect_err("the final Program owner needs its complete retained storage");
     assert_eq!(refusal.code, ProgramRefusalCode::Storage);
-    assert_eq!(refusal.node, None, "the final owner has no expression locus");
+    assert_eq!(
+        refusal.node, None,
+        "the final owner has no expression locus"
+    );
     assert!(refusal.membership_failure.is_none());
     assert!(matches!(
         refusal.storage_failure,
@@ -7094,7 +7119,11 @@ fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() 
             ..
         })) if actual == bound
     ));
-    assert_eq!(storage.live(), 0, "failed final ownership releases partial retention");
+    assert_eq!(
+        storage.live(),
+        0,
+        "failed final ownership releases partial retention"
+    );
 }
 
 #[trace("TC-098", "IT-018-SC-16", "FR-276")]
@@ -7104,7 +7133,7 @@ fn retained_construction_and_final_owner_allocator_denials_are_typed() {
     let mut last_denial_was_final_owner = false;
     for successful_allocations in 0..128 {
         let input = parts();
-        let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+        let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
         let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
         arm(successful_allocations);
         let result = Program::try_new(input, &bounds, &storage);
@@ -7116,7 +7145,10 @@ fn retained_construction_and_final_owner_allocator_denials_are_typed() {
                     construction_denial,
                     "a retained construction allocation was not denied"
                 );
-                assert!(last_denial_was_final_owner, "final Program owner allocation was not denied");
+                assert!(
+                    last_denial_was_final_owner,
+                    "final Program owner allocation was not denied"
+                );
                 return;
             }
             (Err(refusal), Some(bytes)) => {
@@ -7186,7 +7218,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
             }
             _ => unreachable!("the authored cases cover three consumer locations"),
         };
-        let Err(refusal) = Program::try_new(input) else {
+        let Err(refusal) = program(input) else {
             panic!("an invalid declared type must not publish a Program");
         };
         assert_eq!(refusal.code, ProgramRefusalCode::TypeMismatch);
@@ -7198,7 +7230,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
     let root = input.layout.root.clone();
     input.layout.package_lock = Box::new([]);
     input.layout.state.value_type = ValueType::Population(None);
-    let Err(refusal) = Program::try_new(input) else {
+    let Err(refusal) = program(input) else {
         panic!("invalid layout premises must precede later declared-type failures");
     };
     assert_eq!(refusal.code, ProgramRefusalCode::InvalidLayout);
@@ -7208,27 +7240,21 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
 
 #[trace("TC-098", "IT-018-SC-16")]
 #[test]
-fn native_type_projection_keeps_allocation_and_capacity_requests_distinct() {
-    // These actual owner error values test projection only. They are not
-    // observations of allocator denial or impossible capacity exhaustion.
-    for request in [
-        StorageRequest::new(7, StorageUnit::Bytes),
-        StorageRequest::new(19, StorageUnit::AdditionalElements),
+fn native_type_projection_keeps_physical_stops_distinct() {
+    // Typed stop projection allocates no storage and preserves the native cause.
+    for stop in [
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes: 7 }),
+        Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(19),
+        }),
     ] {
-        for error in [
-            TypeCheckError::Allocation(request),
-            TypeCheckError::Capacity(request),
-        ] {
-            let expected = CheckCause::TypeCheck(error.clone());
-            arm(0);
-            let actual = CheckCause::from(error);
-            let denied = disarm();
-            assert_eq!(
-                denied, None,
-                "native request projection allocates no storage"
-            );
-            assert_eq!(actual, expected);
-        }
+        let error = TypeCheckError::Stopped(stop);
+        let expected = CheckCause::TypeCheck(error.clone());
+        arm(0);
+        let actual = CheckCause::from(error);
+        let denied = disarm();
+        assert_eq!(denied, None, "native stop projection allocates no storage");
+        assert_eq!(actual, expected);
     }
 }
 
@@ -7255,21 +7281,11 @@ fn seq_integers() -> ValueType {
 
 fn seq_budget() -> StepBudget {
     StepBudget {
-        scalar: ScalarLimits {
-            integer_bits: 100_000,
-            decimal_digits: 100_000,
-            scale_expansion: 100_000,
-            text_input_bytes: 100_000,
-            text_scalars: 100_000,
-            normalized_scalars: 100_000,
-            unit_edges: 100_000,
-            value_occurrences: 100_000,
-            result_units: 100_000,
-            projection_bytes: 1_000_000,
-        },
+        work: u64::MAX,
+        scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
-        scratch_bytes: 1_000_000,
+        retained_bytes: 1_000_000,
     }
 }
 
@@ -7484,7 +7500,7 @@ fn seq_now(monitor: &filament_contract_runtime::monitor::Monitor) -> Integer {
 fn seq_run(fx: SeqFx) -> Integer {
     seq_now(
         &build(BuildPlan {
-            program: Program::try_new(fx.parts).unwrap(),
+            program: program(fx.parts).unwrap(),
             budget: seq_budget(),
         })
         .unwrap(),
@@ -7492,7 +7508,7 @@ fn seq_run(fx: SeqFx) -> Integer {
 }
 
 fn seq_refused(fx: SeqFx) -> ProgramRefusalCode {
-    Program::try_new(fx.parts)
+    program(fx.parts)
         .err()
         .expect("construction must refuse")
         .code
@@ -7882,7 +7898,7 @@ fn seq_stop(
     limits: StepBudget,
 ) -> Result<(), (MonitorFailureCode, Option<StepResource>)> {
     build(BuildPlan {
-        program: Program::try_new(fx.parts).unwrap(),
+        program: program(fx.parts).unwrap(),
         budget: limits,
     })
     .map(|_| ())
@@ -7934,8 +7950,8 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
     // A native sequence literal needs no construction storage, so only the map result does.
     let build_fx = || {
         let mut fx = SeqFx::new();
-        let native = filament_exact::from_admitted(
-            CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+        let native = form_collection(
+            &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
             vec![Value::Integer(Integer::from(2_u64))],
         );
         let sequence = fx.add(seq_integers(), Operation::Literal(native));
@@ -7951,15 +7967,12 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
         fx
     };
     let starved = StepBudget {
-        scratch_bytes: 0,
+        retained_bytes: 0,
         ..seq_budget()
     };
     assert_eq!(
         seq_stop(build_fx(), starved),
-        Err((
-            MonitorFailureCode::Resource,
-            Some(StepResource::ScratchBytes)
-        ))
+        Err((MonitorFailureCode::Resource, Some(StepResource::Storage)))
     );
     seq_stop(build_fx(), seq_budget()).expect("the same map completes with byte storage");
 }
@@ -8003,10 +8016,7 @@ fn state_bound_parts(
                         .unwrap()
                 })
                 .collect();
-            FieldValue::Present(filament_exact::from_admitted(
-                activation_type.clone(),
-                elements,
-            ))
+            FieldValue::Present(form_collection(&activation_type, elements))
         };
         let zero = || FieldValue::Present(Value::Integer(Integer::zero()));
         types
@@ -8055,9 +8065,9 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
                 vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
             )
             .unwrap();
-        let program = Program::try_new(input).unwrap();
+        let program = program(input).unwrap();
         let mut monitor = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget: execution_budget(),
         })
         .unwrap();
@@ -8096,7 +8106,7 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
     }
     // An init returning 3 activations fails the build at the init site; no monitor.
     let input = state_bound_parts(0, 0, 3);
-    let program = Program::try_new(input).unwrap();
+    let program = program(input).unwrap();
     let failure = build(BuildPlan {
         program,
         budget: execution_budget(),
