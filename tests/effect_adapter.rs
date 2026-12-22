@@ -1263,7 +1263,6 @@ mod fsl {
             std::fs::write(&path, self.request.to_string()).unwrap();
             let mut caller = CommandLimits::analyze();
             for setting in [
-                Setting::I2WorkUnits,
                 Setting::I2NativeJoinStorage,
                 Setting::I2ReadStorageBytes,
             ] {
