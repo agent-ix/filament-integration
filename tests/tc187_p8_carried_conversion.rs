@@ -72,14 +72,13 @@ fn checked(
     )
     .expect("original conversion assembles");
     let declared = |name: &str| {
-        let [key] = declarations
+        let matches = declarations
             .nominal_spans
             .iter()
             .filter(|(_, span)| &source_text[span.start..span.end] == name)
             .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>()
-            .as_slice()
-        else {
+            .collect::<Vec<_>>();
+        let [key] = matches.as_slice() else {
             panic!("one declared unit {name}");
         };
         declarations
@@ -182,7 +181,12 @@ fn u07_carried_exact_and_nearest_even_preserve_loss() {
                         Refusal::InexactConversion { .. }
                     )))
                 ));
-                assert!(format!("{source:?}").contains("InexactConversion"));
+                assert!(matches!(
+                    source,
+                    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                        Refusal::InexactConversion { .. }
+                    )))
+                ));
             }
             RoundingMode::NearestEven => {
                 let Outcome::Completed(conversion) = native else {
@@ -223,6 +227,7 @@ fn u07_carried_exact_and_nearest_even_preserve_loss() {
                     .body();
                 assert_eq!(&source_eval.losses[0].location, body.location());
             }
+            _ => unreachable!("only exact and nearest-even modes are exercised"),
         }
     }
 }
@@ -265,7 +270,12 @@ fn u08_carried_domain_boundaries_preserve_values_and_refusals() {
                     Refusal::DecimalOutOfDomain { .. }
                 )))
             ));
-            assert!(format!("{source:?}").contains("DecimalOutOfDomain"));
+            assert!(matches!(
+                source,
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::DecimalOutOfDomain { .. }
+                )))
+            ));
         }
     }
 }
