@@ -470,7 +470,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 );
                 assert_eq!(
                     quantity.unit(),
-                    &identified.expect("completed native unit").id()
+                    &identified.id()
                 );
                 let terms = quantity
                     .unit()
