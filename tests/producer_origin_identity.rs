@@ -7,6 +7,7 @@ mod support;
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
+use filament_canonical::Limits;
 use filament_contract_ir::{
     CheckedNodeId, CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
@@ -120,7 +121,9 @@ fn admitted_key(package: &CheckedPackageV2, id: &CheckedNodeId) -> NodeKey {
         .structural_key(id)
         .expect("node ID belongs to the admitted package");
     let wire = serde_json::to_value(structural).expect("structural key serializes");
-    node_key_from_json(&wire).expect("admitted structural node ID is a NodeKey")
+    let owner = request_owner();
+    node_key_from_json(&wire, &owner.bounds, &owner.workspace)
+        .expect("admitted structural node ID is a NodeKey")
 }
 
 fn nominal_wire(node: &CheckedSemanticNodeV2) -> Value {
@@ -134,16 +137,22 @@ fn body_id(body: &Value, member: &str) -> CheckedNodeId {
 }
 
 fn body_rational(body: &Value, member: &str) -> Rational {
+    let owner = request_owner();
     let ratio = &body[member];
     let parse = |part: &str| {
-        ratio[part]
+        let spelling = ratio[part]
             .as_str()
-            .unwrap_or_else(|| panic!("{member}.{part} is a canonical integer"))
-            .parse::<Integer>()
-            .unwrap_or_else(|error| panic!("{member}.{part}: {error}"))
+            .unwrap_or_else(|| panic!("{member}.{part} is a canonical integer"));
+        Integer::parse_canonical(spelling, &owner.bounds, &owner.workspace)
+            .unwrap_or_else(|error| panic!("{member}.{part}: {error:?}"))
     };
-    Rational::new(parse("numerator"), parse("denominator"))
-        .expect("admitted rational has nonzero denominator")
+    Rational::from_parts(
+        &parse("numerator"),
+        &parse("denominator"),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("admitted rational has nonzero denominator")
 }
 
 /// TC-033's enum declaration checks consume a producer-origin declaration key.
@@ -157,11 +166,15 @@ fn admitted_enum_declaration_retains_member_order_and_typed_refusals() {
         panic!("admitted Phase has a nominal body: {:?}", phase_node.body);
     };
     let (ordered, cases) = body.enum_details().expect("Phase is an admitted enum");
+    let owner = request_owner();
     let declaration = EnumDeclaration::new(
         phase.clone(),
         ordered,
         cases.iter().map(|case| case.to_string()).collect(),
+        &owner.bounds,
+        &owner.workspace,
     )
+    .expect("enum construction completes")
     .expect("the admitted enum cases are canonical");
     assert_eq!(declaration.key(), phase);
     assert_eq!(declaration.members(), ["OPEN", "SHUT"]);
@@ -179,7 +192,8 @@ fn admitted_enum_declaration_retains_member_order_and_typed_refusals() {
         let case = value.as_str().expect("admitted case name");
         let member_key = admitted_key(package, &node.node_id);
         let member = declaration
-            .member(case, member_key.clone())
+            .member(case, member_key.clone(), &owner.bounds, &owner.workspace)
+            .expect("enum membership completes")
             .expect("reader-admitted case belongs to its declaration");
         assert_eq!(member.declaration(), phase);
         assert_eq!(member.member(), member_key);
@@ -188,7 +202,8 @@ fn admitted_enum_declaration_retains_member_order_and_typed_refusals() {
     member_cases.sort();
     assert_eq!(member_cases, ["OPEN", "SHUT"]);
     let refusal = declaration
-        .member("ABSENT", phase)
+        .member("ABSENT", phase, &owner.bounds, &owner.workspace)
+        .expect("enum membership completes")
         .expect_err("a case outside the declaration refuses");
     assert_eq!(refusal.cause, SemanticGraphCause::UndeclaredCase);
     let phase = admitted_key(package, &phase_node.node_id);
@@ -198,16 +213,30 @@ fn admitted_enum_declaration_retains_member_order_and_typed_refusals() {
         vec!["not an identifier".to_owned()],
     ] {
         assert_eq!(
-            EnumDeclaration::new(phase.clone(), ordered, members)
-                .expect_err("malformed admitted enum operation refuses")
-                .cause,
+            EnumDeclaration::new(
+                phase.clone(),
+                ordered,
+                members,
+                &owner.bounds,
+                &owner.workspace
+            )
+            .expect("enum construction completes")
+            .expect_err("malformed admitted enum operation refuses")
+            .cause,
             SemanticGraphCause::NonCanonicalPreimage
         );
     }
     assert_eq!(
-        EnumDeclaration::new(phase, false, vec!["SHUT".to_owned(), "OPEN".to_owned()])
-            .expect_err("unordered members must be sorted")
-            .cause,
+        EnumDeclaration::new(
+            phase,
+            false,
+            vec!["SHUT".to_owned(), "OPEN".to_owned()],
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("enum construction completes")
+        .expect_err("unordered members must be sorted")
+        .cause,
         SemanticGraphCause::UnsortedUnorderedMembers
     );
 }
@@ -285,12 +314,11 @@ fn admitted_units_from_package(package: &CheckedPackageV2) -> AdmittedUnits {
         .expect("admitted Area has dimension terms")
         .iter()
         .map(|term| {
+            let owner = request_owner();
             let id: CheckedNodeId = serde_json::from_value(term["dimension_node_id"].clone())
                 .expect("admitted base dimension ID");
-            let exponent = term["exponent"]
-                .as_str()
-                .expect("canonical exponent")
-                .parse::<Integer>()
+            let exponent = term["exponent"].as_str().expect("canonical exponent");
+            let exponent = Integer::parse_canonical(exponent, &owner.bounds, &owner.workspace)
                 .expect("admitted integer exponent");
             (admitted_key(package, &id), exponent)
         })
@@ -398,8 +426,7 @@ fn admitted_units_from_package(package: &CheckedPackageV2) -> AdmittedUnits {
         ),
     ];
     let units = BTreeMap::from(unit_pairs);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units)
-        .expect("the emitted source's unit topology admits");
+    let graph = unit_graph(&dimensions, &units);
     AdmittedUnits {
         graph,
         dimension,
@@ -475,15 +502,16 @@ fn admitted_graph_has_the_same_canonical_dimensions_in_both_insertion_orders() {
             (admitted.second.clone(), Integer::from(-2_i64)),
         ];
         terms.sort_by(|left, right| left.0.cmp(&right.0));
-        admitted
-            .graph
-            .compound_unit(&terms)
+        compound_unit(&admitted.graph, &terms)
             .expect("both admitted roots form a canonical compound")
     };
     let forward_compound = compound(&forward);
     let reverse_compound = compound(&reverse);
     assert_eq!(forward_compound, reverse_compound);
-    assert_eq!(forward_compound.id(), reverse_compound.id());
+    assert_eq!(
+        compound_id(&forward_compound),
+        compound_id(&reverse_compound)
+    );
 }
 
 #[test]
@@ -496,27 +524,29 @@ fn admitted_root_units_have_canonical_compound_terms_and_order_refusal() {
         (roots[0].clone(), Integer::from(1_i64)),
         (roots[1].clone(), Integer::from(-1_i64)),
     ];
-    let compound = admitted
-        .graph
-        .compound_unit(&terms)
-        .expect("admitted roots form a compound unit");
+    let compound =
+        compound_unit(&admitted.graph, &terms).expect("admitted roots form a compound unit");
     let actual: Vec<_> = compound
         .terms()
-        .map(|(key, exponent)| (key, exponent.clone()))
+        .map(|(key, exponent)| (key.clone(), copy_integer(exponent)))
         .collect();
     assert_eq!(actual, terms);
-    let refused = admitted
-        .graph
-        .compound_unit(&[terms[1].clone(), terms[0].clone()])
-        .expect_err("unsorted terms refuse");
-    assert_eq!(refused.cause, CompoundUnitCause::UnsortedTerms);
-    let different = admitted
-        .graph
-        .compound_unit(&[
-            terms[0].clone(),
+    let reversed = [
+        (terms[1].0.clone(), copy_integer(&terms[1].1)),
+        (terms[0].0.clone(), copy_integer(&terms[0].1)),
+    ];
+    let refused = compound_unit(&admitted.graph, &reversed).expect_err("unsorted terms refuse");
+    assert!(
+        matches!(refused, filament_semantic_value::unit::CompoundUnitError::Invalid(error) if error.cause == CompoundUnitCause::UnsortedTerms)
+    );
+    let different = compound_unit(
+        &admitted.graph,
+        &[
+            (terms[0].0.clone(), copy_integer(&terms[0].1)),
             (terms[1].0.clone(), Integer::from(-2_i64)),
-        ])
-        .expect("different nonzero exponent admits");
+        ],
+    )
+    .expect("different nonzero exponent admits");
     assert_ne!(compound, different);
     assert!(actual.iter().all(|(_, exponent)| !exponent.is_zero()));
 }
@@ -528,13 +558,11 @@ fn admitted_root_units_have_canonical_compound_terms_and_order_refusal() {
 fn admitted_declared_root_differs_from_its_derived_compound_arm() {
     let admitted = admitted_units();
     let root = admitted.metre;
-    let declared = UnitId::declared(root.clone());
-    let compound = admitted
-        .graph
-        .compound_unit(&[(root.clone(), Integer::from(1_i64))])
-        .expect("the reader-admitted root forms a compound")
-        .id()
-        .expect("one short root has an exact identity");
+    let declared = declared_id(&admitted.graph, root.clone());
+    let compound = compound_id(
+        &compound_unit(&admitted.graph, &[(root.clone(), Integer::from(1_i64))])
+            .expect("the reader-admitted root forms a compound"),
+    );
     assert_eq!(declared.domain(), UnitDomain::Declared);
     assert_eq!(declared.declared_key(), Some(&root));
     assert_eq!(compound.domain(), UnitDomain::Compound);
@@ -548,6 +576,80 @@ fn admitted_declared_root_differs_from_its_derived_compound_arm() {
 
 fn request_owner() -> RequestOwner {
     RequestOwner::new()
+}
+
+fn rational(numerator: Integer, denominator: Integer) -> Rational {
+    let owner = request_owner();
+    Rational::from_parts(&numerator, &denominator, &owner.bounds, &owner.workspace)
+        .expect("fixture rational admits under its request owner")
+}
+
+fn integer_rational(value: Integer) -> Rational {
+    rational(value, Integer::one())
+}
+
+fn unit_graph(
+    dimensions: &BTreeMap<NodeKey, DimensionNode>,
+    units: &BTreeMap<NodeKey, UnitNode>,
+) -> UnitGraph {
+    let owner = request_owner();
+    UnitGraph::from_checked_nodes(dimensions, units, &owner.bounds, &owner.workspace)
+        .expect("authored unit graph admits under its request owner")
+}
+
+fn unit_graph_cause(
+    dimensions: &BTreeMap<NodeKey, DimensionNode>,
+    units: &BTreeMap<NodeKey, UnitNode>,
+) -> SemanticGraphCause {
+    let owner = request_owner();
+    match UnitGraph::from_checked_nodes(dimensions, units, &owner.bounds, &owner.workspace)
+        .expect_err("authored malformed unit graph refuses")
+    {
+        filament_semantic_value::unit::UnitGraphError::Invalid(invalid) => invalid.cause,
+        filament_semantic_value::unit::UnitGraphError::Stopped(stop) => {
+            panic!("unit graph refusal unexpectedly stopped: {stop:?}")
+        }
+    }
+}
+
+fn unit_table(graph: &UnitGraph) -> UnitTable {
+    let owner = request_owner();
+    UnitTable::declared(graph, &owner.bounds, &owner.workspace)
+        .expect("authored unit table admits under its request owner")
+}
+
+fn declared_id(graph: &UnitGraph, key: NodeKey) -> UnitId {
+    graph
+        .declared_unit_id(key)
+        .expect("producer-origin key names an admitted unit")
+}
+
+fn compound_unit(
+    graph: &UnitGraph,
+    terms: &[(NodeKey, Integer)],
+) -> Result<
+    filament_semantic_value::unit::CompoundUnit,
+    filament_semantic_value::unit::CompoundUnitError,
+> {
+    let owner = request_owner();
+    graph.compound_unit(terms, &owner.bounds, &owner.workspace)
+}
+
+fn compound_id(value: &filament_semantic_value::unit::CompoundUnit) -> UnitId {
+    let owner = request_owner();
+    let terms = value
+        .terms()
+        .map(|(key, exponent)| (key.clone(), copy_integer(exponent)))
+        .collect();
+    UnitId::from_compound_terms(terms, &owner.bounds, &owner.workspace)
+        .expect("compound identity admits under its request owner")
+}
+
+fn copy_integer(value: &Integer) -> Integer {
+    let owner = request_owner();
+    value
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("fixture integer copies under owner")
 }
 
 fn convert_quantity(
@@ -579,13 +681,13 @@ fn evaluate_quantity(
 )]
 fn admitted_units_convert_exactly_and_incompatible_dimensions_refuse() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(250_i64)),
-        UnitId::declared(admitted.centimetre.clone()),
+        integer_rational(Integer::from(250_i64)),
+        declared_id(&admitted.graph, admitted.centimetre.clone()),
     );
     let target = table
-        .get(UnitId::declared(admitted.metre.clone()))
+        .get(declared_id(&admitted.graph, admitted.metre.clone()))
         .expect("admitted metre");
     let observed = request_owner();
     let Outcome::Completed(conversion) = convert_quantity(
@@ -599,14 +701,12 @@ fn admitted_units_convert_exactly_and_incompatible_dimensions_refuse() {
     };
     assert_eq!(
         conversion.value(),
-        &ConvertedValue::Exact(
-            Rational::new(Integer::from(5_i64), Integer::from(2_i64)).expect("two is nonzero")
-        )
+        &ConvertedValue::Exact(rational(Integer::from(5_i64), Integer::from(2_i64)))
     );
     assert_eq!(conversion.unit(), target);
 
     let incompatible = table
-        .get(UnitId::declared(admitted.second))
+        .get(declared_id(&admitted.graph, admitted.second))
         .expect("admitted second");
     let refused_owner = request_owner();
     let refusal = convert_quantity(
@@ -623,15 +723,17 @@ fn admitted_units_convert_exactly_and_incompatible_dimensions_refuse() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-20")]
 fn admitted_centimetres_match_an_independent_fraction_oracle() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let target = table
-        .get(UnitId::declared(admitted.metre))
+        .get(declared_id(&admitted.graph, admitted.metre))
         .expect("admitted metre");
     for numerator in -20_i64..=20 {
         for denominator in 1_i64..=20 {
-            let value = Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("positive denominator");
-            let source = Quantity::new(value, UnitId::declared(admitted.centimetre.clone()));
+            let value = rational(Integer::from(numerator), Integer::from(denominator));
+            let source = Quantity::new(
+                value,
+                declared_id(&admitted.graph, admitted.centimetre.clone()),
+            );
             let Outcome::Completed(conversion) = convert_quantity(
                 table.resolve(&source).expect("admitted centimetre"),
                 target,
@@ -641,9 +743,7 @@ fn admitted_centimetres_match_an_independent_fraction_oracle() {
             .expect("same dimension") else {
                 panic!("fraction conversion completes");
             };
-            let expected =
-                Rational::new(Integer::from(numerator), Integer::from(denominator * 100))
-                    .expect("positive denominator");
+            let expected = rational(Integer::from(numerator), Integer::from(denominator * 100));
             assert_eq!(
                 conversion.value(),
                 &ConvertedValue::Exact(expected),
@@ -730,9 +830,8 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
             keys.push(key);
         }
     }
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units)
-        .expect("the emitted scale/offset graph admits");
-    let table = UnitTable::declared(&graph);
+    let graph = unit_graph(&dimensions, &units);
+    let table = unit_table(&graph);
     let multiply = |(an, ad): (i128, i128), (bn, bd): (i128, i128)| (an * bn, ad * bd);
     let subtract = |(an, ad): (i128, i128), (bn, bd): (i128, i128)| (an * bd - bn * ad, ad * bd);
     let add = |(an, ad): (i128, i128), (bn, bd): (i128, i128)| (an * bd + bn * ad, ad * bd);
@@ -748,12 +847,12 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
                     let target_unit =
                         &keys[target_scale_index * OFFSETS.len() + target_offset_index];
                     let target = table
-                        .get(UnitId::declared(target_unit.clone()))
+                        .get(declared_id(&graph, target_unit.clone()))
                         .expect("admitted target unit");
                     for value in VALUES {
                         let quantity = Quantity::new(
-                            Rational::from_integer(Integer::from(value)),
-                            UnitId::declared(source_unit.clone()),
+                            integer_rational(Integer::from(value)),
+                            declared_id(&graph, source_unit.clone()),
                         );
                         let Outcome::Completed(converted) = convert_quantity(
                             table.resolve(&quantity).expect("admitted source unit"),
@@ -774,8 +873,7 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
                         let (expected_n, expected_d) =
                             multiply(shifted, (target_scale_d, target_scale_n));
                         let expected =
-                            Rational::new(Integer::from(expected_n), Integer::from(expected_d))
-                                .expect("nonzero target scale");
+                            rational(Integer::from(expected_n), Integer::from(expected_d));
                         assert_eq!(
                             converted.value(),
                             &ConvertedValue::Exact(expected),
@@ -795,16 +893,16 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
 fn admitted_conversion_preserves_exact_value() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(100_i64)),
-        UnitId::declared(admitted.centimetre),
+        integer_rational(Integer::from(100_i64)),
+        declared_id(&admitted.graph, admitted.centimetre),
     );
     let owner = request_owner();
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         table
-            .get(UnitId::declared(admitted.metre))
+            .get(declared_id(&admitted.graph, admitted.metre))
             .expect("admitted metre"),
         &QuantityTarget::Exact,
         &owner,
@@ -814,7 +912,7 @@ fn admitted_conversion_preserves_exact_value() {
     };
     assert_eq!(
         converted.value(),
-        &ConvertedValue::Exact(Rational::from_integer(Integer::from(1_i64)))
+        &ConvertedValue::Exact(integer_rational(Integer::from(1_i64)))
     );
 }
 
@@ -829,13 +927,13 @@ fn admitted_conversion_preserves_exact_value() {
 )]
 fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(0_i64)),
-        UnitId::declared(admitted.celsius),
+        integer_rational(Integer::from(0_i64)),
+        declared_id(&admitted.graph, admitted.celsius),
     );
     let target = table
-        .get(UnitId::declared(admitted.kelvin))
+        .get(declared_id(&admitted.graph, admitted.kelvin))
         .expect("admitted kelvin");
     let Outcome::Completed(conversion) = convert_quantity(
         table.resolve(&source).expect("admitted Celsius"),
@@ -848,10 +946,7 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic() {
     };
     assert_eq!(
         conversion.value(),
-        &ConvertedValue::Exact(
-            Rational::new(Integer::from(5463_i64), Integer::from(20_i64))
-                .expect("twenty is nonzero")
-        )
+        &ConvertedValue::Exact(rational(Integer::from(5463_i64), Integer::from(20_i64)))
     );
     let refused_owner = request_owner();
     let refusal = evaluate_quantity(
@@ -874,10 +969,10 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-25")]
 fn admitted_conversion_retention_denial_is_a_typed_storage_stop() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(100_i64)),
-        UnitId::declared(admitted.centimetre),
+        integer_rational(Integer::from(100_i64)),
+        declared_id(&admitted.graph, admitted.centimetre),
     );
     let owner = RequestOwner::with_cancel(
         support::request_owner::test_value_limits(),
@@ -887,7 +982,7 @@ fn admitted_conversion_retention_denial_is_a_typed_storage_stop() {
     let Outcome::Stopped(Stop::Physical(_)) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         table
-            .get(UnitId::declared(admitted.metre))
+            .get(declared_id(&admitted.graph, admitted.metre))
             .expect("admitted metre"),
         &QuantityTarget::Exact,
         &owner,
@@ -901,16 +996,16 @@ fn admitted_conversion_retention_denial_is_a_typed_storage_stop() {
 #[trace("IT-016-SC-05", "TC-096", "FR-007-AC-25")]
 fn admitted_conversion_preserves_the_caller_cancellation_cause() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(100_i64)),
-        UnitId::declared(admitted.centimetre),
+        integer_rational(Integer::from(100_i64)),
+        declared_id(&admitted.graph, admitted.centimetre),
     );
     let owner = RequestOwner::cancelled(CancelCause::Deadline);
     let outcome = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         table
-            .get(UnitId::declared(admitted.metre))
+            .get(declared_id(&admitted.graph, admitted.metre))
             .expect("admitted metre"),
         &QuantityTarget::Exact,
         &owner,
@@ -928,10 +1023,10 @@ fn admitted_conversion_preserves_the_caller_cancellation_cause() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-25")]
 fn admitted_two_edge_conversion_denial_reports_the_second_edge() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(1_i64)),
-        UnitId::declared(admitted.kilometre),
+        integer_rational(Integer::from(1_i64)),
+        declared_id(&admitted.graph, admitted.kilometre),
     );
     let owner = RequestOwner::with_limits(ValueLimits {
         unit_edges: 1,
@@ -943,7 +1038,7 @@ fn admitted_two_edge_conversion_denial_reports_the_second_edge() {
     }) = convert_quantity(
         table.resolve(&source).expect("admitted kilometre"),
         table
-            .get(UnitId::declared(admitted.centimetre))
+            .get(declared_id(&admitted.graph, admitted.centimetre))
             .expect("admitted centimetre"),
         &QuantityTarget::Exact,
         &owner,
@@ -958,24 +1053,31 @@ fn admitted_two_edge_conversion_denial_reports_the_second_edge() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-275-AC-23")]
 fn admitted_compound_to_declared_handoff_survives_second_conversion() {
     let admitted = admitted_units();
-    let mut table = UnitTable::declared(&admitted.graph);
-    let compound = admitted
-        .graph
-        .compound_unit(&[(admitted.metre.clone(), Integer::from(2_i64))])
-        .expect("admitted metre forms square metres");
+    let mut table = unit_table(&admitted.graph);
+    let compound = compound_unit(
+        &admitted.graph,
+        &[(admitted.metre.clone(), Integer::from(2_i64))],
+    )
+    .expect("admitted metre forms square metres");
+    let insertion_owner = request_owner();
     let compound_id = table
-        .insert(QuantityUnit::Compound(compound))
+        .insert(
+            QuantityUnit::Compound(compound),
+            &insertion_owner.bounds,
+            &insertion_owner.workspace,
+        )
+        .expect("compound identity insertion completes")
         .expect("compound identity is bounded");
-    let source = Quantity::new(
-        Rational::from_integer(Integer::from(4_i64)),
-        compound_id.clone(),
+    let source = Quantity::new(integer_rational(Integer::from(4_i64)), compound_id.clone());
+    assert_ne!(
+        compound_id,
+        declared_id(&admitted.graph, admitted.square_metre.clone())
     );
-    assert_ne!(compound_id, UnitId::declared(admitted.square_metre.clone()));
     let first_owner = request_owner();
     let Outcome::Completed(first) = convert_quantity(
         table.resolve(&source).expect("formed compound unit"),
         table
-            .get(UnitId::declared(admitted.square_metre.clone()))
+            .get(declared_id(&admitted.graph, admitted.square_metre.clone()))
             .expect("admitted area root"),
         &QuantityTarget::Exact,
         &first_owner,
@@ -985,15 +1087,21 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
     };
     assert_eq!(
         first.value(),
-        &ConvertedValue::Exact(Rational::from_integer(Integer::from(4_i64)))
+        &ConvertedValue::Exact(integer_rational(Integer::from(4_i64)))
     );
+    let handoff_owner = request_owner();
     let (second_source, identified) = first
-        .identified_quantity()
+        .identified_quantity(
+            Limits::new(16_777_216),
+            &handoff_owner.bounds,
+            &handoff_owner.workspace,
+        )
+        .expect("identity handoff completes")
         .expect("exact result is a quantity");
     assert_eq!(second_source.unit(), &identified.id());
     assert_eq!(
         second_source.unit(),
-        &UnitId::declared(admitted.square_metre)
+        &declared_id(&admitted.graph, admitted.square_metre)
     );
     let Outcome::Completed(second) = convert_quantity(
         table.resolve(&second_source).expect("declared area unit"),
@@ -1006,7 +1114,7 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
     };
     assert_eq!(
         second.value(),
-        &ConvertedValue::Exact(Rational::from_integer(Integer::from(4_i64)))
+        &ConvertedValue::Exact(integer_rational(Integer::from(4_i64)))
     );
 }
 
@@ -1014,19 +1122,25 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-275-AC-23")]
 fn admitted_nonexact_conversion_refuses_quantity_handoff() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let source = Quantity::new(
-        Rational::from_integer(Integer::from(1_i64)),
-        UnitId::declared(admitted.metre.clone()),
+        integer_rational(Integer::from(1_i64)),
+        declared_id(&admitted.graph, admitted.metre.clone()),
     );
     let request_owner = request_owner();
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted metre"),
         table
-            .get(UnitId::declared(admitted.metre))
+            .get(declared_id(&admitted.graph, admitted.metre))
             .expect("same admitted metre"),
         &QuantityTarget::Integer {
-            domain: IntegerInterval::spanning(Integer::from(0_i64), Integer::from(10_i64)),
+            domain: IntegerInterval::construct(
+                Integer::from(0_i64),
+                Integer::from(10_i64),
+                &request_owner.bounds,
+                &request_owner.workspace,
+            )
+            .expect("integer target interval is admitted"),
             rounding: RoundingMode::Exact,
         },
         &request_owner,
@@ -1035,8 +1149,12 @@ fn admitted_nonexact_conversion_refuses_quantity_handoff() {
         panic!("integer conversion completes");
     };
     assert_eq!(
-        converted.identified_quantity(),
-        Err(HandoffRefusal::NotExact)
+        converted.identified_quantity(
+            Limits::new(16_777_216),
+            &request_owner.bounds,
+            &request_owner.workspace,
+        ),
+        Ok(Err(HandoffRefusal::NotExact))
     );
 }
 
@@ -1051,10 +1169,10 @@ fn admitted_nonexact_conversion_refuses_quantity_handoff() {
 )]
 fn admitted_unit_identity_read_precedes_other_denials_and_zero_stops() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
-    let unit = UnitId::declared(admitted.metre);
-    let one = Quantity::new(Rational::from_integer(Integer::from(5_i64)), unit.clone());
-    let zero = Quantity::new(Rational::from_integer(Integer::from(0_i64)), unit);
+    let table = unit_table(&admitted.graph);
+    let unit = declared_id(&admitted.graph, admitted.metre);
+    let one = Quantity::new(integer_rational(Integer::from(5_i64)), unit.clone());
+    let zero = Quantity::new(integer_rational(Integer::from(0_i64)), unit);
     let denied = RequestOwner::with_limits(ValueLimits {
         integer_bits: 0,
         value_occurrences: 0,
@@ -1114,10 +1232,10 @@ fn admitted_unit_identity_read_precedes_other_denials_and_zero_stops() {
 )]
 fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically() {
     let admitted = admitted_units();
-    let table = UnitTable::declared(&admitted.graph);
+    let table = unit_table(&admitted.graph);
     let celsius = Quantity::new(
-        Rational::from_integer(Integer::from(1_i64)),
-        UnitId::declared(admitted.celsius),
+        integer_rational(Integer::from(1_i64)),
+        declared_id(&admitted.graph, admitted.celsius),
     );
     for exponent in [0_i64, -1] {
         let exponent = Integer::from(exponent);
@@ -1137,12 +1255,12 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
     }
 
     let metre = Quantity::new(
-        Rational::from_integer(Integer::from(2_i64)),
-        UnitId::declared(admitted.metre.clone()),
+        integer_rational(Integer::from(2_i64)),
+        declared_id(&admitted.graph, admitted.metre.clone()),
     );
     let centimetre = Quantity::new(
-        Rational::from_integer(Integer::from(50_i64)),
-        UnitId::declared(admitted.centimetre),
+        integer_rational(Integer::from(50_i64)),
+        declared_id(&admitted.graph, admitted.centimetre),
     );
     let Outcome::Completed(product) = evaluate_quantity(
         QuantityOperation::Multiply(
@@ -1154,16 +1272,11 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
     .expect("non-affine multiplication") else {
         panic!("distinct length units multiply exactly");
     };
-    assert_eq!(
-        product.magnitude(),
-        &Rational::from_integer(Integer::from(1_i64))
+    assert_eq!(product.magnitude(), &integer_rational(Integer::from(1_i64)));
+    let expected_unit = compound_id(
+        &compound_unit(&admitted.graph, &[(admitted.metre, Integer::from(2_i64))])
+            .expect("metre squared is canonical"),
     );
-    let expected_unit = admitted
-        .graph
-        .compound_unit(&[(admitted.metre, Integer::from(2_i64))])
-        .expect("metre squared is canonical")
-        .id()
-        .expect("compound ID fits the configured bound");
     assert_eq!(product.unit(), &expected_unit);
 
     let Outcome::Completed(quotient) = evaluate_quantity(
@@ -1178,14 +1291,10 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
     };
     assert_eq!(
         quotient.magnitude(),
-        &Rational::from_integer(Integer::from(4_i64))
+        &integer_rational(Integer::from(4_i64))
     );
-    let dimensionless = admitted
-        .graph
-        .compound_unit(&[])
-        .expect("dimensionless compound unit")
-        .id()
-        .expect("dimensionless ID fits the configured bound");
+    let dimensionless =
+        compound_id(&compound_unit(&admitted.graph, &[]).expect("dimensionless compound unit"));
     assert_eq!(quotient.unit(), &dimensionless);
 }
 
@@ -1248,9 +1357,7 @@ fn admitted_dimension_keys_expose_first_typed_term_cause() {
         ),
     ]);
     assert_eq!(
-        UnitGraph::from_checked_nodes(&dimensions, &BTreeMap::new())
-            .expect_err("a derived term is not a base dimension")
-            .cause,
+        unit_graph_cause(&dimensions, &BTreeMap::new()),
         SemanticGraphCause::NonBaseDimensionTerm
     );
 }
@@ -1274,7 +1381,7 @@ fn admitted_unit_keys_expose_first_typed_edge_and_topology_cause() {
     let centimetre = admitted_key(package, &declaration_id(package, "cm"));
     let kilometre = admitted_key(package, &declaration_id(package, "km"));
     let second = admitted_key(package, &declaration_id(package, "s"));
-    let ratio = |value: i64| Rational::from_integer(Integer::from(value));
+    let ratio = |value: i64| integer_rational(Integer::from(value));
     let unit = |dimension: NodeKey, target: Option<NodeKey>, scale, offset| {
         UnitNode::checked(
             dimension,
@@ -1387,12 +1494,7 @@ fn admitted_unit_keys_expose_first_typed_edge_and_topology_cause() {
         ),
     ];
     for (dimensions, units, cause) in cases {
-        assert_eq!(
-            UnitGraph::from_checked_nodes(dimensions, &units)
-                .expect_err("malformed topology refuses")
-                .cause,
-            cause
-        );
+        assert_eq!(unit_graph_cause(dimensions, &units), cause);
     }
     // `DuplicateNode` is not representable: the graph accepts a BTreeMap
     // keyed by the exact admitted NodeKey, so duplicate insertion replaces.

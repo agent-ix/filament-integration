@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use filament_contract_codegen::ProofCeilings;
 use filament_driver::{
-    build_registry, drive, CompileInput, FslCg, GenerationInput, KaniInput, ProviderManifest,
+    CompileInput, FslCg, GenerationInput, KaniInput, ProviderManifest, build_registry, drive,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;

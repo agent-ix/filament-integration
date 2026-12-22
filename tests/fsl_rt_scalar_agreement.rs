@@ -23,7 +23,8 @@ fn limits() -> ValueLimits {
 }
 
 fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPackage {
-    let mut declarations = assembled_source(source);
+    let owner = support::request_owner::RequestOwner::new();
+    let mut declarations = assembled_source(source, &owner);
     if let Some(profile) = profile {
         use fsl_semantics::{check::admit_integer_division, value::DefinitionRole};
         let role = match profile {
@@ -38,16 +39,20 @@ fn checked_package(source: &str, profile: Option<DivisionProfile>) -> CheckedPac
     }
     CheckedPackage::link(
         declarations
-            .check(
+            .check_with_cancel(
                 filament_semantic_value::checking::CheckMode::Kernel,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
+                &owner.cancel,
             )
             .expect("FSL checks the scalar source"),
     )
 }
 
-fn assembled_source(source: &str) -> PackageDeclarations {
+fn assembled_source(
+    source: &str,
+    owner: &support::request_owner::RequestOwner,
+) -> PackageDeclarations {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}"
     );
@@ -67,6 +72,8 @@ fn assembled_source(source: &str) -> PackageDeclarations {
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("FSL assembles source unit")
 }
@@ -83,7 +90,8 @@ fn run(
     let mut context = owner.eval_context();
     package
         .call(
-            &QualifiedName::unqualified(function).expect("authored function name"),
+            &QualifiedName::unqualified(function, &owner.bounds, &owner.workspace)
+                .expect("authored function name"),
             arguments
                 .iter()
                 .map(|value| Value::Integer(Integer::from(*value)))
@@ -192,7 +200,7 @@ fn tc192_dispatches_every_lock_selected_row() {
 
 #[trace("TC-097", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn modulo_through_fsl_matches_runtime() {
+fn modulus_through_fsl_matches_runtime() {
     assert_fspec_row("DIV-02");
     let result = run(
         "function modulo using v(a: Integer,b: Integer): Integer pure { a mod b }",
@@ -375,7 +383,7 @@ fn integer_division_definition_admission_precedes_evaluation() {
     let owner = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     let result = package.call(
-        &QualifiedName::unqualified("op").unwrap(),
+        &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
         vec![
             Value::Integer(Integer::from(7_i64)),
             Value::Integer(Integer::from(3_i64)),
@@ -400,7 +408,7 @@ fn division_source_precedence_matches_selected_law() {
     let mut context = owner.eval_context();
     let result = package
         .call(
-            &QualifiedName::unqualified("op").unwrap(),
+            &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
             Vec::new(),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut context,
@@ -414,7 +422,7 @@ fn division_source_precedence_matches_selected_law() {
     let mut context = owner.eval_context();
     let literal = literal
         .call(
-            &QualifiedName::unqualified("op").unwrap(),
+            &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
             Vec::new(),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut context,
@@ -444,14 +452,18 @@ fn integer_operator_source_spans_survive_form_building() {
 #[test]
 fn rational_slash_never_becomes_integer_division() {
     assert_fspec_row("DIV-18");
-    let integer_source = assembled_source("function op using v(): Integer pure { 7 / 3 }");
-    assert!(integer_source
-        .check(
-            filament_semantic_value::checking::CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator
-        )
-        .is_err());
+    let owner = support::request_owner::RequestOwner::new();
+    let integer_source = assembled_source("function op using v(): Integer pure { 7 / 3 }", &owner);
+    assert!(
+        integer_source
+            .check_with_cancel(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                &owner.cancel,
+            )
+            .is_err()
+    );
     let package = checked_package(
         "function op using v(): Rational[0,7;1,3] pure { 7 / 3 }",
         None,
@@ -460,14 +472,21 @@ fn rational_slash_never_becomes_integer_division() {
     let mut context = owner.eval_context();
     let result = package
         .call(
-            &QualifiedName::unqualified("op").unwrap(),
+            &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
             Vec::new(),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut context,
         )
         .unwrap();
+    let expected = filament_exact::Rational::from_parts(
+        &Integer::from(7_i64),
+        &Integer::from(3_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("expected rational admits");
     assert!(
-        matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) if value == filament_exact::Rational::new(Integer::from(7_i64), Integer::from(3_i64)).unwrap())
+        matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) if value == expected)
     );
 }
 

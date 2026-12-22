@@ -80,6 +80,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
                     &owner.bounds,
                     &owner.workspace,
                 )
+                .expect("compound identity admission")
                 .expect("actual owner compound identity"),
             "{name}"
         );
@@ -103,7 +104,14 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, power)| (key, power.to_owned()))
+                .map(|(key, power)| {
+                    (
+                        key,
+                        power
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("dimension exponent copies under request owner"),
+                    )
+                })
                 .collect::<std::collections::BTreeMap<_, _>>(),
             dimensions,
             "{name} base-dimension map"
@@ -111,7 +119,14 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, power)| (key, power.to_owned()))
+                .map(|(key, power)| {
+                    (
+                        key,
+                        power
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("compound exponent copies under request owner"),
+                    )
+                })
                 .collect::<Vec<_>>(),
             terms
         );

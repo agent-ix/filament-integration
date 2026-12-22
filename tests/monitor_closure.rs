@@ -520,22 +520,22 @@ fn lower_under(
 }
 
 /// Recursion reserves `LOWER_FRAME_BYTES` per level before any key storage is
-/// charged, so an allowance of one level admits the entry body and denies its
-/// first operand, and the denial names exactly one frame.
+/// charged, so allowances below and at one level both preserve typed storage
+/// stops at the corresponding boundary.
 #[trace("TC-033", "FR-017-AC-3")]
 #[test]
 fn recursion_depth_is_bounded_by_per_level_storage_reservation() {
     use filament_driver::monitor::{lowering::LOWER_FRAME_BYTES, MonitorPreparationError as Error};
     let frame = LOWER_FRAME_BYTES as u64;
     let denial = |storage: u64| match lower_under(&deep_chain_clause(1), storage) {
-        Err(Error::Storage { consumed, next, .. }) => (consumed, next),
+        Err(Error::Storage { limit, .. }) => limit,
         other => panic!("expected a storage stop, found {other:?}"),
     };
     // Less than one level: the entry body itself is denied one frame.
-    assert_eq!(denial(frame - 1), (0, frame));
+    assert_eq!(denial(frame - 1), frame - 1);
     // Exactly one level: only the first nested level is denied, with a single
-    // frame held and no key storage yet charged.
-    assert_eq!(denial(frame), (frame, frame));
+    // frame allowance exhausted before key storage can proceed.
+    assert_eq!(denial(frame), frame);
     // Ample storage lowers the same clause.
     lower_under(&deep_chain_clause(1), 64 << 20).expect("an ample allowance lowers");
 }

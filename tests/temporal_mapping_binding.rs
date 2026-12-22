@@ -4,11 +4,11 @@
 mod support;
 
 use filament_contract_ir::{
-    read_checked_package_bounded, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm, read_checked_package_bounded,
 };
-use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
-use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
+use filament_integration::temporal::{MappingBindingRefusal, validate_mapping_binding};
+use fsl_package::checked_views::{Closure, Support, Target, mapping_support, temporal_subject};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -38,7 +38,8 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     .expect("real temporal source stages");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([document.as_slice()]).expect("original model input"),
+        &fsl_model_intake::package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+            .expect("original model input"),
         ModelNormalizationLimits::default(),
         &owner.bounds,
         &owner.workspace,
@@ -56,7 +57,12 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
         ),
     )
     .expect("real semantic checking");
-    let graph = checked.value().package().checker_record().clone();
+    let graph = checked
+        .value()
+        .package()
+        .checker_record()
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("checker graph copies under request owner");
     let selections = fsl_replay::spine::request_package_selections(
         &fsl_replay::spine::RequestClocks::default(),
         checked.value(),

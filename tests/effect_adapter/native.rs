@@ -13,12 +13,13 @@ use fsl_eval::simulation::model::{
     SubjectRunLimits,
 };
 use fsl_eval::simulation::protocol::{ProtocolState, ProtocolSystem, Sc};
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
 use fsl_replay::shared_wire::{protocol_transition_wire, StateLocus};
 use fsl_semantics::model::observation::DocumentRef;
 
 pub(super) struct Walk<'system, 'model> {
     system: &'system ProtocolSystem<'model, Sc>,
+    owner: &'system support::request_owner::RequestOwner,
     state: ProtocolState<Sc>,
     definitions: Vec<Value>,
     pub(super) prefix: Vec<Value>,
@@ -29,9 +30,10 @@ impl Walk<'_, '_> {
     /// All state keys come from the selected successor, including control
     /// progress and registrations.
     pub(super) fn take(&mut self, step: &str, select: impl Fn(&Value) -> bool) -> Value {
+        let mut context = self.owner.eval_context();
         let (expansion, cut) = self
             .system
-            .successors_bounded(&self.state)
+            .successors_bounded(&self.state, &mut context)
             .expect("bounded expansion");
         assert_eq!(cut, Default::default());
         assert!(expansion.findings.is_empty());
@@ -48,7 +50,7 @@ impl Walk<'_, '_> {
             .unwrap_or_else(|| panic!("no enabled {step} at {}", self.prefix.len()));
         let key = self
             .system
-            .encoded_state_key(&next, self.system.identity_limits())
+            .encoded_state_key(&next, self.system.identity_limits(), &context)
             .unwrap();
         self.prefix
             .push(json!({"transition":transition,"post_state":StateLocus::from(&key)}));
@@ -153,14 +155,15 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
         capacities: vec![],
         memory: Default::default(),
     };
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("admit Counter");
-    model.cancel_plan_with(&owner.cancel);
+    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), &owner.cancel)
+        .expect("admit Counter");
     let system = ProtocolSystem::new(model, &subject, Sc)
         .expect("native Review")
         .with_identity_limits(identity);
+    let mut context = owner.eval_context();
     let state = system
         .initial_iter()
-        .next()
+        .next_with(&mut context)
         .expect("start")
         .expect("one Review instance");
     let definitions = checked
@@ -174,6 +177,7 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
         .collect();
     inspect(&mut Walk {
         system: &system,
+        owner: &owner,
         state,
         definitions,
         prefix: vec![],

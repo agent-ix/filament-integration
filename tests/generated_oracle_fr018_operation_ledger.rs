@@ -104,6 +104,8 @@ const SHAPES: [(&str, &[&str]); 9] = [
 ];
 
 fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
+    let owner = request_support::request_owner::RequestOwner::new();
+    let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "fr018-ledger"),
@@ -112,10 +114,10 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
             bytes: SOURCE.as_bytes(),
         },
         &[],
-        &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &exec,
     )
     .expect("original FR-018 source checks and emits");
     let mut evidence = CheckedPackageEvidence::new();
@@ -135,7 +137,8 @@ fn construct(checked: &fsl_package::CheckedPackage, name: &str) -> Value {
     let owner = request_support::request_owner::RequestOwner::new();
     let evaluation = checked
         .call(
-            &QualifiedName::unqualified(name.to_owned()).expect("constructor name"),
+            &QualifiedName::unqualified(name, &owner.bounds, &owner.workspace)
+                .expect("constructor name"),
             Vec::new(),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut owner.eval_context(),
@@ -166,7 +169,8 @@ fn composite_equality_cases_match_checked_fsl_results() {
                 let owner = request_support::request_owner::RequestOwner::new();
                 let evaluation = checked
                     .call(
-                        &QualifiedName::unqualified(name.clone()).expect("checked equality name"),
+                        &QualifiedName::unqualified(name.as_str(), &owner.bounds, &owner.workspace)
+                            .expect("checked equality name"),
                         vec![left, right],
                         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                         &mut owner.eval_context(),
@@ -291,6 +295,8 @@ fn assert_claim_provenance_and_conversion_descriptors() {
         &indices,
         &items,
         Default::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("source-derived equality generation");
     assert_eq!(output.claim_map.items.len(), nodes.len());
@@ -379,6 +385,8 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
             &[0, 1],
             items,
             Default::default(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("composite generation")
     };

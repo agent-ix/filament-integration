@@ -106,13 +106,17 @@ fn assemble_refusal(
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let p = p_document(p_area);
     let q = q_root.map(q_document);
     let documents = std::iter::once(p.as_slice()).chain(q.iter().map(Vec::as_slice));
     let models = admit_unit(
         &unit.selections().models,
-        &package_input(documents).expect("selected model identities"),
+        &package_input(documents, &owner.bounds, &owner.workspace)
+            .expect("selected model identities"),
         ModelNormalizationLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("P and optional Q admit through public model intake");
     let assembled = PackageDeclarations::assemble(
@@ -121,6 +125,8 @@ fn assemble_refusal(
         unit,
         models,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (
         source,

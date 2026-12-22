@@ -148,7 +148,11 @@ fn assert_derived_dimension(
         .expect("the derived dimension is retained");
     let exponents: Vec<_> = dimension.exponents().collect();
     let expected_power = Integer::from(exponent);
-    assert_eq!(exponents, vec![(&keys["L"], &expected_power)], "{id}");
+    assert_eq!(
+        exponents,
+        vec![(keys["L"].clone(), &expected_power)],
+        "{id}"
+    );
     let derived_unit = package
         .units
         .unit(keys[unit_name].clone())

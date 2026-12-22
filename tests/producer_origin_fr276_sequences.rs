@@ -5,7 +5,7 @@ mod support;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    CancelCause, CollectionKind, CollectionType, Integer, IntegerInterval, Outcome, Stop, Value,
+    CancelCause, CollectionKind, CollectionType, Integer, IntegerInterval, Outcome, Value,
     ValueType,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -18,7 +18,7 @@ profile v = \"filament.value.complete/v1\";\n\
 type Small = Int[0, 3];\n\
 type Total = Integer;\n\
 function sequence_route using v(s: Sequence<Small>[1, 2]): Sequence<Small>[1, 2] pure { sequence[0, 1] }\n\
-function map_route using v(s: Sequence<Small>[1, 2]): Sequence<Small>[1, 2] pure { map(x in s: x) }\n\
+function map_route using v(s: Sequence<Small>[1, 2]): Sequence<Small>[1, 2] pure { map(x in s: x + 1) }\n\
 function fold_route using v(s: Sequence<Small>[1, 2]): Total pure { fold<Total>(acc, x in s: acc + x, identity: 0) }\n";
 
 fn checked_source() -> fsl_replay::spine::CheckedUnit {
@@ -59,6 +59,10 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
 }
 
 fn sequence(owner: &support::request_owner::RequestOwner) -> Value {
+    sequence_values(owner, &[1, 1])
+}
+
+fn sequence_values(owner: &support::request_owner::RequestOwner, values: &[u64]) -> Value {
     let element = ValueType::Int(
         IntegerInterval::construct(
             Integer::zero(),
@@ -75,10 +79,11 @@ fn sequence(owner: &support::request_owner::RequestOwner) -> Value {
     );
     filament_exact::form_collection(
         &collection,
-        vec![
-            Value::Integer(Integer::zero()),
-            Value::Integer(Integer::one()),
-        ],
+        values
+            .iter()
+            .copied()
+            .map(|value| Value::Integer(Integer::from(value)))
+            .collect(),
         &owner.bounds,
         &owner.workspace,
     )
@@ -88,12 +93,100 @@ fn sequence(owner: &support::request_owner::RequestOwner) -> Value {
 
 #[trace("FR-276", "TC-098")]
 #[test]
-fn producer_sequence_map_and_fold_stops_keep_source_sites_and_retry_lexically() {
+fn producer_sequence_map_and_fold_value_stops_keep_body_locations() {
+    let checked_unit = checked_source();
+    let checked = checked_unit.package();
+    let args_owner = support::request_owner::RequestOwner::new();
+    for (function, values, limits, expected) in [
+        (
+            "sequence_route",
+            vec![0],
+            filament_exact::ValueLimits {
+                value_occurrences: 1,
+                ..support::request_owner::test_value_limits()
+            },
+            filament_exact::LimitKind::ValueOccurrences,
+        ),
+        (
+            "map_route",
+            vec![1],
+            filament_exact::ValueLimits {
+                integer_bits: 1,
+                ..support::request_owner::test_value_limits()
+            },
+            filament_exact::LimitKind::IntegerBits,
+        ),
+        (
+            "fold_route",
+            vec![1, 1],
+            filament_exact::ValueLimits {
+                integer_bits: 1,
+                ..support::request_owner::test_value_limits()
+            },
+            filament_exact::LimitKind::IntegerBits,
+        ),
+    ] {
+        let argument = sequence_values(&args_owner, &values);
+        let narrow = support::request_owner::RequestOwner::with_limits(limits);
+        let name =
+            QualifiedName::unqualified(function.to_owned(), &narrow.bounds, &narrow.workspace)
+                .expect("producer route name admits");
+        let stopped = checked
+            .call(
+                &name,
+                vec![argument
+                    .checked_copy(&args_owner.bounds, &args_owner.workspace)
+                    .expect("producer input copies under its owner")],
+                &ObjectEnvironment::default(),
+                &mut narrow.eval_context(),
+            )
+            .expect("bounded producer call enters its body");
+        assert!(matches!(
+            &stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                limit,
+                ..
+            })) if *limit == expected
+        ));
+        let location = stopped
+            .location
+            .as_ref()
+            .expect("bounded producer keeps its source site");
+        assert!(matches!(
+            &location.origin,
+            filament_semantic_value::location::ExpressionOwner::Body { function: body, .. }
+                if body == function
+        ));
+    }
+}
+
+#[trace("FR-276", "TC-098")]
+#[test]
+fn producer_sequence_map_and_fold_cancellation_is_typed_and_retry_works() {
     let checked_unit = checked_source();
     let checked = checked_unit.package();
     let args_owner = support::request_owner::RequestOwner::new();
     let argument = sequence(&args_owner);
     for function in ["sequence_route", "map_route", "fold_route"] {
+        let source_nodes = checked
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.declaration.as_ref().is_some_and(|declaration| {
+                    declaration
+                        .qualified_name
+                        .last()
+                        .is_some_and(|part| &**part == function)
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(source_nodes.len(), 1, "one checked producer for {function}");
+        assert!(matches!(
+            &source_nodes[0].owner,
+            Some(filament_contract_ir::CheckedNodeOwner::Source { identity, .. })
+                if identity.as_ref() == "source:fr276-sequences.native"
+        ));
         let name = QualifiedName::unqualified(
             function.to_owned(),
             &args_owner.bounds,
@@ -101,43 +194,28 @@ fn producer_sequence_map_and_fold_stops_keep_source_sites_and_retry_lexically() 
         )
         .unwrap();
         let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Requested);
-        let stopped = checked
-            .call(
-                &name,
-                vec![
-                    argument
-                        .checked_copy(&args_owner.bounds, &args_owner.workspace)
-                        .expect("cancelled-call input copies under its owner"),
-                ],
-                &ObjectEnvironment::default(),
-                &mut cancelled.eval_context(),
-            )
-            .expect("cancelled producer call returns an evaluation");
+        let stopped = checked.call(
+            &name,
+            vec![argument
+                .checked_copy(&args_owner.bounds, &args_owner.workspace)
+                .expect("cancelled-call input copies under its owner")],
+            &ObjectEnvironment::default(),
+            &mut cancelled.eval_context(),
+        );
         assert!(matches!(
-            &stopped.outcome,
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        ));
-        let location = stopped
-            .location
-            .as_ref()
-            .expect("cancelled sequence operation retains its source site");
-        assert!(matches!(
-            &location.origin,
-            filament_semantic_value::location::ExpressionOwner::Body { function: body, .. }
-                if body == function
+            stopped,
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
         ));
 
         let retry = support::request_owner::RequestOwner::new();
         let completed = checked
             .call(
                 &name,
-                vec![
-                    argument
-                        .checked_copy(&args_owner.bounds, &args_owner.workspace)
-                        .expect("retry input copies under its owner"),
-                ],
+                vec![argument
+                    .checked_copy(&args_owner.bounds, &args_owner.workspace)
+                    .expect("retry input copies under its owner")],
                 &ObjectEnvironment::default(),
                 &mut retry.eval_context(),
             )

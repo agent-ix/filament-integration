@@ -732,9 +732,9 @@ fn admitted_inch_conversion_reports_integer_bit_stops() {
             &owner,
         )
         .expect("same dimension");
-        assert!(matches!(stopped, Outcome::Stopped(Stop::ValueLimit {
+        assert!(matches!(&stopped, Outcome::Stopped(Stop::ValueLimit {
             limit: LimitKind::IntegerBits, bound, ..
-        }) if bound == budget));
+        }) if *bound == budget));
     }
 }
 
@@ -841,9 +841,9 @@ fn admitted_conversion_denials_keep_typed_value_and_storage_stops() {
             &owner,
         )
         .expect("same dimension");
-        assert!(matches!(stopped, Outcome::Stopped(Stop::ValueLimit {
+        assert!(matches!(&stopped, Outcome::Stopped(Stop::ValueLimit {
             limit: actual, bound, ..
-        }) if actual == kind && bound == limit));
+        }) if *actual == kind && *bound == limit));
     }
 }
 
@@ -930,7 +930,9 @@ fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
     let refusal = |result, cause| {
         assert!(matches!(
             result,
-            Err(Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { cause: actual }))) if actual == cause
+            Err(Stop::Semantic(filament_exact::SemanticStop::Refused(
+                Refusal::CheckedInvariant { cause: actual },
+            ))) if *actual == cause
         ));
     };
     refusal(
@@ -953,7 +955,7 @@ fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
     refusal(
         failure(
             EqualityOperand::converted(decimal_type, ValueType::Integer),
-            ExactValue::Decimal(decimal(integer(5), 1)),
+            ExactValue::Decimal(decimal(5, 1)),
             &scope,
         ),
         CheckedInvariantCause::EqualityOperandNonIntegralDecimal,

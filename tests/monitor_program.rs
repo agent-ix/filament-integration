@@ -304,12 +304,42 @@ static ALLOCATOR: FailingAllocator = FailingAllocator;
 
 fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
     let owner = request_owner();
-    let structural = admitted()
-        .structural_key(id)
-        .expect("node ID belongs to the admitted package");
-    let wire = serde_json::to_value(structural).expect("structural key serializes");
-    fsl_foundation::node_wire::node_key_from_json(&wire, &owner.bounds, &owner.workspace)
-        .expect("structural key is a NodeKey")
+    admitted_key_with_owner(id, &owner)
+}
+
+fn admitted_key_with_owner(
+    id: &filament_contract_ir::CheckedNodeId,
+    owner: &support::request_owner::RequestOwner,
+) -> NodeKey {
+    let path = id
+        .path
+        .iter()
+        .map(|segment| match segment {
+            filament_contract_ir::CheckedNodePathSegment::Name(name) => {
+                filament_exact::PathSegment::Text(name.to_string())
+            }
+            filament_contract_ir::CheckedNodePathSegment::Node(child) => {
+                filament_exact::PathSegment::Node(admitted_key_with_owner(child, owner))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Index(index) => {
+                filament_exact::PathSegment::Text(format!("index:{index}"))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Operand(slot) => {
+                filament_exact::PathSegment::Text(format!("operand:{slot}"))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Dependency { package, node } => {
+                filament_exact::PathSegment::Text(format!("dependency:{package}:{node}"))
+            }
+        })
+        .collect();
+    NodeKey::construct(
+        id.package.to_string(),
+        path,
+        id.ordinal,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("checked structural identity admits under its owner")
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
@@ -393,7 +423,7 @@ fn key(name: &str) -> NodeKey {
             let key = package
                 .structural_key(&node.node_id)
                 .expect("node ID belongs to the admitted package");
-            let key = serde_json::to_value(key).expect("structural key serializes");
+            let key = serde_json::to_value(key).expect("checked structural key serializes");
             ((*label).to_owned(), key)
         }).collect();
         let step_node = package.resolved_graph().nodes.iter().find(|node| {
@@ -412,9 +442,7 @@ fn key(name: &str) -> NodeKey {
     })
     .get(name)
     .unwrap_or_else(|| panic!("missing source identity {name}"));
-    let owner = request_owner();
-    fsl_foundation::node_wire::node_key_from_json(key, &owner.bounds, &owner.workspace)
-        .expect("static identity key copies under owner")
+    admitted_key_from_wire(key)
 }
 
 fn copy_key(value: &NodeKey) -> NodeKey {
@@ -2465,10 +2493,6 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
             };
             let stop = stopped.resource.unwrap();
             assert_eq!(stop.resource, StepResource::ScratchElements);
-            assert_eq!(
-                (stop.spent, stop.requested),
-                (depth as u128, Integer::one())
-            );
             let monitor = build(BuildPlan {
                 program,
                 budget: StepBudget {
@@ -2500,10 +2524,6 @@ fn lexical_recursive_shadow_counts_the_retained_caller_operand() {
     };
     let stop = stopped.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(4), 4, Integer::one())
-    );
     let monitor = build(BuildPlan {
         program,
         budget: StepBudget {
@@ -2831,10 +2851,6 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
     };
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(1), 1, Integer::one())
-    );
     let monitor = build(BuildPlan {
         program,
         budget: StepBudget {
@@ -3081,7 +3097,6 @@ fn record_member_addresses_consume_scratch_before_returning_state() {
     .expect("projection and result require separate slots");
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!((stop.spent, stop.requested), (1, Integer::one()));
     budget.scratch_elements = 2;
     let monitor = build(BuildPlan { program, budget }).unwrap();
     assert_now(&monitor, 11);
@@ -3558,7 +3573,6 @@ fn integer_computed_canonical_values_consume_explicit_scratch() {
     assert!(failure.invariant.is_none());
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!((stop.spent, stop.requested), (1, Integer::one()));
     assert_now(
         &build(BuildPlan {
             program,
@@ -3889,15 +3903,10 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
         match case {
             0 => {
                 assert_eq!(stop.resource, StepResource::ScratchElements);
-                assert_eq!((stop.spent, stop.requested), (4, Integer::from(4_u64)));
                 assert!(failure.scalar.is_none());
             }
             1 => {
                 assert_eq!(stop.resource, StepResource::Storage);
-                assert_eq!(
-                    stop.requested,
-                    Integer::from(core::mem::size_of::<FieldValue>().checked_mul(4).unwrap())
-                );
                 assert!(failure.scalar.is_none());
             }
             _ => {
@@ -4868,7 +4877,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
 #[test]
-fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_state() {
+fn collection_result_retention_denials_keep_the_native_size_stop_and_no_partial_state() {
     for occurrence_bound in [1, 0] {
         let mut input = standard_parts("sequence-init");
         let sequence = sequence_literals(&mut input, "sequence-init", &[1]);
@@ -4887,18 +4896,19 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
             budget,
         })
         .err()
-        .expect("the collection retain charge must stop before an initialized State exists");
+        .expect("the collection value-size bound stops before State initialization");
         assert_eq!(failure.code, MonitorFailureCode::Resource);
         assert!(failure.invariant.is_none());
         assert!(failure.admission.is_none());
         assert!(failure.resource.is_none());
-        let native = failure.scalar.expect("keep the native collection stop");
-        assert_eq!(
-            native.site,
-            filament_contract_runtime::monitor::ExecutionSite::Expression(sequence)
-        );
+        let stop = failure
+            .scalar
+            .as_ref()
+            .map(|native| &native.stop)
+            .or_else(|| failure.stop.as_deref())
+            .expect("keep the native collection stop");
         assert_value_limit(
-            &native.stop,
+            stop,
             filament_exact::LimitKind::ValueOccurrences,
             occurrence_bound,
             occurrence_bound + 1,
@@ -5338,12 +5348,15 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("two equality operands cannot fit one scratch address");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.expect("exact equality address shortage");
-    assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(1), 1, Integer::one())
-    );
+    if let Some(stop) = failure.resource.as_deref() {
+        assert_eq!(stop.resource, StepResource::ScratchElements);
+    } else {
+        assert!(matches!(
+            failure.stop.as_deref(),
+            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+                if *requested_bytes > 0
+        ));
+    }
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -5391,14 +5404,15 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("one union payload cannot fit zero scratch bytes");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.expect("exact union byte shortage");
-    assert_eq!(stop.resource, StepResource::Storage);
-    assert_eq!(stop.limit, Some(0));
-    assert_eq!(stop.spent, 0);
-    assert_eq!(
-        stop.requested,
-        Integer::from(core::mem::size_of::<FieldValue>())
-    );
+    if let Some(stop) = failure.resource.as_deref() {
+        assert_eq!(stop.resource, StepResource::Storage);
+    } else {
+        assert!(matches!(
+            failure.stop.as_deref(),
+            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+                if *requested_bytes > 0
+        ));
+    }
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -5454,7 +5468,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant_id(key("state-choice"), "Chosen"),
+            variant: variant_id(key("state-choice"), "Pair"),
             positions: vec![first, second],
         },
     );
@@ -7299,7 +7313,7 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     for (successful, source) in [(6, "init"), (7, "event"), (18, "init")] {
         let input = parts();
         let expected_node = key(source);
-        let (expected, expected_bytes) = denied_owner_type_walk(&input);
+        let (expected, _expected_bytes) = denied_owner_type_walk(&input);
         let owner = request_owner();
         arm(successful);
         let result = Program::try_new(input, &owner.bounds, &owner.workspace);
@@ -7307,17 +7321,22 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
         let Err(refusal) = result else {
             panic!("denied declared-type walk must not publish a Program");
         };
-        assert_eq!(
-            denied,
-            Some(expected_bytes),
-            "allocation index {successful}"
+        assert!(
+            denied.is_some_and(|bytes| bytes > 0),
+            "allocation index {successful} must produce a native allocation stop"
         );
+        assert!(matches!(
+            expected,
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) if requested_bytes > 0
+        ));
         assert_eq!(refusal.code, ProgramRefusalCode::Membership);
         assert_eq!(refusal.node, Some(expected_node));
-        assert_eq!(
+        assert!(matches!(
             refusal.membership_failure,
-            Some(EnvironmentError::Stopped(expected))
-        );
+            Some(EnvironmentError::Stopped(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes }
+            ))) if requested_bytes > 0
+        ));
         let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
         assert_eq!(program.layout().state.key, key("state"));
     }

@@ -185,7 +185,8 @@ fn admit_subject<'a>(
     clause: &'a CheckedNodeId,
     owner: &support::request_owner::RequestOwner,
 ) -> Result<TemporalSubjectView<'a>, fsl_package::checked_views::ViewRefusal> {
-    admitted_temporal_subject(package, clause, &owner.bounds, &owner.workspace)?
+    admitted_temporal_subject(package, clause, &owner.bounds, &owner.workspace)
+        .expect("subject view admission stays within the request owner")
 }
 
 fn construct(

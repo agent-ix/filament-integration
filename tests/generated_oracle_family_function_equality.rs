@@ -458,7 +458,8 @@ fn primitive_composite_equality_cases_match_checked_fsl_bodies() {
             "function equality{index} using v(): Boolean pure {{ {left} {syntax} {right} }}\n"
         ));
     }
-    let authority = family_checked_source::checked(&source).package();
+    let checked_source = family_checked_source::checked(&source);
+    let authority = checked_source.package();
     for (index, (_, _, _, _, expected)) in rows.iter().enumerate() {
         let owner = support::request_owner::RequestOwner::new();
         let evaluation = authority
@@ -499,7 +500,8 @@ fn wrong_typed_equality_input_refuses_and_leaves_healthy_sibling_usable() {
         "function integer_eq using v(left: Int[0,9], right: Int[0,9]): Boolean pure { left = right }\n",
         "function boolean_eq using v(left: Boolean, right: Boolean): Boolean pure { left = right }\n",
     );
-    let checked = family_checked_source::checked(source).package();
+    let checked_source = family_checked_source::checked(source);
+    let checked = checked_source.package();
     let wrong_owner = support::request_owner::RequestOwner::new();
     assert!(matches!(
         checked.call(
