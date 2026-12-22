@@ -56,6 +56,8 @@ pub const SOURCE: &str = concat!(
 
 /// Independently check, emit and strictly admit the provided original source.
 pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
+    let owner = super::request_owner::RequestOwner::new();
+    let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "function-equality"),
@@ -67,6 +69,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &exec,
     )
     .expect("original equality source checks and emits");
     let mut evidence = CheckedPackageEvidence::new();

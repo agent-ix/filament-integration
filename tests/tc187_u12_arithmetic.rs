@@ -7,10 +7,10 @@ mod family_function_selection;
 mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
-#[path = "support/mod.rs"]
-mod support;
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
 use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use filament_eval::FamilyOutcome;
@@ -46,6 +46,13 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
     let original = source::original(&functions);
     for (name, _, expected, terms) in &cases {
         let owner = support::request_owner::RequestOwner::new();
+        let expected_value = Rational::from_parts(
+            &Integer::from(*expected),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("integer result admits");
         let evaluation = source::evaluate(&original, name, true, &owner);
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
@@ -54,11 +61,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         else {
             panic!("{name}: {:?}", evaluation.outcome);
         };
-        assert_eq!(
-            actual.magnitude(),
-            &Rational::from_integer(Integer::from(*expected)),
-            "{name}"
-        );
+        assert_eq!(actual.magnitude(), &expected_value, "{name}");
         let terms = terms
             .iter()
             .map(|(unit, power)| (original.keys[*unit].clone(), Integer::from(*power)))
@@ -67,11 +70,17 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             .collect::<Vec<_>>();
         let compound = original
             .units
-            .compound_unit(&terms)
+            .compound_unit(&terms, &owner.bounds, &owner.workspace)
             .expect("owner canonical compound construction");
         assert_eq!(
             actual.unit(),
-            &compound.id().expect("actual owner compound identity"),
+            &compound
+                .id(
+                    filament_canonical::Limits::new(4096),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("actual owner compound identity"),
             "{name}"
         );
         assert_eq!(
@@ -94,7 +103,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, power)| (key, power.clone()))
+                .map(|(key, power)| (key, power.to_owned()))
                 .collect::<std::collections::BTreeMap<_, _>>(),
             dimensions,
             "{name} base-dimension map"
@@ -102,7 +111,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, power)| (key, power.clone()))
+                .map(|(key, power)| (key, power.to_owned()))
                 .collect::<Vec<_>>(),
             terms
         );

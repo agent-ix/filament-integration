@@ -37,9 +37,14 @@ fn original_rational_operations_agree_with_checked_fsl_results() {
  for row in ROWS { for case in row.cases {
   let owner=support::request_owner::RequestOwner::new();
   let args=case.args.iter().map(|(n,d)| if row.ints { Value::Integer(Integer::from(*n)) } else { Value::Rational(Rational::from_parts(&Integer::from(*n),&Integer::from(*d),&owner.bounds,&owner.workspace).expect("authored rational input admits")) }).collect();
-  let evaluation=authority.call(&QualifiedName::unqualified(row.name.to_owned()).expect("function name"),args,&fsl_semantics::model::object_environment::ObjectEnvironment::default(),&mut owner.eval_context()).expect("checked route");
+  let evaluation=authority.call(&QualifiedName::unqualified(row.name.to_owned(),&owner.bounds,&owner.workspace).expect("function name"),args,&fsl_semantics::model::object_environment::ObjectEnvironment::default(),&mut owner.eval_context()).expect("checked route");
   let FamilyOutcome::Evaluated(Outcome::Completed(actual))=evaluation.outcome else { panic!("{} completes: {:?}",row.name,evaluation.outcome); };
   let expected=match case.expected { Expected::Boolean(v)=>Value::Boolean(v),Expected::Rational(n,d)=>Value::Rational(Rational::from_parts(&Integer::from(n),&Integer::from(d),&owner.bounds,&owner.workspace).expect("expected rational admits")) };
-  assert_eq!(actual,expected,"{} {:?}",row.name,case.args); assert!(evaluation.location.is_none()); assert!(evaluation.losses.is_empty());
+  match (actual, expected) {
+   (Value::Boolean(actual), Value::Boolean(expected)) => assert_eq!(actual, expected, "{} {:?}", row.name, case.args),
+   (Value::Rational(actual), Value::Rational(expected)) => assert_eq!(actual, expected, "{} {:?}", row.name, case.args),
+   (actual, expected) => panic!("{} {:?} produced {actual:?}, expected {expected:?}", row.name, case.args),
+  }
+  assert!(evaluation.location.is_none()); assert!(evaluation.losses.is_empty());
  }}
 }

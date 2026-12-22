@@ -45,7 +45,7 @@ pub fn original(functions: &str) -> Original {
 /// Check original functions with additional original unit declarations.
 pub fn original_with(extra: &str, functions: &str) -> Original {
     let source = source_text(extra, functions);
-    let cancel = fsl_replay::Cancel::new();
+    let owner = RequestOwner::new();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "quantity-operations"),
@@ -53,7 +53,7 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
             bytes: source.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("original quantity source parses");
     let forms = parsed.value().unit().clone();
@@ -63,19 +63,22 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
         forms,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("original units assemble");
-    let units = declarations.units.clone();
     let keys = declarations
         .nominal_spans
         .iter()
         .map(|(key, span)| (source[span.start..span.end].to_owned(), key.clone()))
         .collect();
+    let units = declarations.units;
     let models = spine::select(
         parsed.value(),
         &fsl_model_intake::ModelPackageInput::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     );
     let package = spine::check(
         parsed.value(),
@@ -84,7 +87,8 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
             models.expect("original selections admit").value(),
             &spine::DependencyInput::default(),
             spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("original quantity source checks")

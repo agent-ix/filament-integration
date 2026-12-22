@@ -75,6 +75,14 @@ impl RequestOwner {
             },
         )
     }
+
+    /// Start an FSL route over the same request bounds and retained workspace.
+    pub(crate) fn fsl_exec(&self) -> fsl_foundation::exec::Exec<'_> {
+        fsl_foundation::exec::Exec::route_root(
+            &self.bounds,
+            fsl_foundation::exec::StorageOwner::new(self.workspace.clone(), "test.workspace_bytes"),
+        )
+    }
 }
 
 impl Default for RequestOwner {

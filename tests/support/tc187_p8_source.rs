@@ -5,7 +5,7 @@ use crate::support::request_owner::RequestOwner;
 use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_replay::spine::{self, CheckedUnit, FrontEndFailure, ParsedUnitSource};
 use serde_json::Value;
 

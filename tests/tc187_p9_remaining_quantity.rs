@@ -6,14 +6,14 @@ mod family_function_selection;
 mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
-#[path = "support/mod.rs"]
-mod support;
 #[allow(
     dead_code,
     reason = "shared support is also used by other independent quantity targets"
 )]
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Integer, LimitKind, Outcome, Stop, Value, ValueLimits};
 use ix_trace_rs::trace;
@@ -63,21 +63,40 @@ fn original_quantity_boundaries_preserve_composed_units_and_adverse_stops() {
         source::bind(id, &[input], &[expectation]);
     }
     let original = source::original_with(EXTRA, FUNCTIONS);
-    for name in ["offsetCancelled", "celsiusOrder", "reversedOrder", "celsiusEqual", "product"] {
+    for name in [
+        "offsetCancelled",
+        "celsiusOrder",
+        "reversedOrder",
+        "celsiusEqual",
+        "product",
+    ] {
         let owner = support::request_owner::RequestOwner::new();
-        check_operation(&original, name, &source::evaluate(&original, name, name == "product", &owner));
+        check_operation(
+            &original,
+            name,
+            &source::evaluate(&original, name, name == "product", &owner),
+            &owner,
+        );
     }
     let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
         integer_bits: 13,
         ..support::request_owner::test_value_limits()
     });
     let stopped = source::evaluate(&original, "product", true, &owner);
-    assert!(matches!(stopped.outcome, FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 13, .. }))));
+    assert!(matches!(
+        stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 13,
+            ..
+        }))
+    ));
 }
 fn check_operation(
     original: &source::Original,
     name: &str,
     evaluation: &filament_eval::Evaluation,
+    owner: &support::request_owner::RequestOwner,
 ) {
     let FamilyOutcome::Evaluated(outcome) = &evaluation.outcome else {
         panic!("quantity operation family");
@@ -89,7 +108,13 @@ fn check_operation(
         };
         assert_eq!(
             q.magnitude(),
-            &filament_exact::Rational::from_integer(Integer::from(3_i64))
+            &Rational::from_parts(
+                &Integer::from(3_i64),
+                &Integer::from(1_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("integer result admits")
         );
         assert_eq!(
             q.unit(),
@@ -98,21 +123,36 @@ fn check_operation(
                 .declared_unit_id(original.keys["u2"].clone())
                 .expect("source u2")
         );
-        assert!(!original
-            .units
-            .unit(original.keys["u2"].clone())
-            .expect("u2 graph unit")
-            .is_affine());
+        assert!(
+            !original
+                .units
+                .unit(original.keys["u2"].clone())
+                .expect("u2 graph unit")
+                .is_affine()
+        );
         assert!(evaluation.location.is_none());
         return;
     }
     if name == "product" {
-        let Outcome::Completed(Value::Quantity(q)) = outcome else { panic!("{outcome:?}") };
-        assert_eq!(q.magnitude(), &filament_exact::Rational::new(Integer::from(127_i64), Integer::from(500_000_i64)).expect("independent product"));
+        let Outcome::Completed(Value::Quantity(q)) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(
+            q.magnitude(),
+            &Rational::from_parts(
+                &Integer::from(127_i64),
+                &Integer::from(500_000_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("independent product admits")
+        );
         assert!(q.unit().compound_terms().is_some());
         assert!(evaluation.location.is_none());
     } else {
-        let Outcome::Completed(Value::Boolean(actual)) = outcome else { panic!("{outcome:?}") };
+        let Outcome::Completed(Value::Boolean(actual)) = outcome else {
+            panic!("{outcome:?}")
+        };
         assert_eq!(*actual, name != "reversedOrder");
         assert!(evaluation.location.is_none());
     }
@@ -202,7 +242,9 @@ fn refused_source(expression: &str, result: &str, nonzero: bool) -> fsl_forms::E
 )]
 #[test]
 fn original_static_controls_and_public_zero_division_expression_keep_distinct_axes() {
-    use filament_exact::{IllTyped, IllTypedCause, Integer, Outcome, Quantity, Rational, Undefined};
+    use filament_exact::{
+        IllTyped, IllTypedCause, Integer, Outcome, Quantity, Rational, SemanticStop, Undefined,
+    };
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::quantity::{
         QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitTable,
@@ -238,10 +280,18 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     ] {
         refused_source(expression, result, false);
     }
-    let table = UnitTable::declared(&original.units);
+    let owner = support::request_owner::RequestOwner::new();
+    let table = UnitTable::declared(&original.units, &owner.bounds, &owner.workspace)
+        .expect("declared units admit");
     let q = |name, value| {
         Quantity::new(
-            Rational::from_integer(Integer::from(value)),
+            Rational::from_parts(
+                &Integer::from(value),
+                &Integer::from(1_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("integer quantity admits"),
             original
                 .units
                 .declared_unit_id(original.keys[name].clone())
@@ -264,7 +314,6 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         (q("degC", 0), q("degF", 32), 2, IllTypedCause::DistinctUnits),
         (q("degC", 0), q("degF", 32), 3, IllTypedCause::DistinctUnits),
     ] {
-        let owner = support::request_owner::RequestOwner::new();
         let left = table.resolve(&left).expect("original left unit");
         let right = table.resolve(&right).expect("original right unit");
         if operation < 2 {
@@ -300,18 +349,15 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
         }
     }
     let torque = q("N_m", 1);
-    let target = QuantityUnit::Declared(Box::new(
-        original
-            .units
-            .unit(original.keys["J"].clone())
-            .expect("source joule")
-            .clone(),
-    ));
-    let owner = support::request_owner::RequestOwner::new();
+    let joule = q("J", 1);
+    let target = table
+        .resolve(&joule)
+        .expect("source joule table unit")
+        .unit();
     assert!(matches!(
         filament_semantic_value::quantity::convert_quantity(
             table.resolve(&torque).expect("torque unit"),
-            &target,
+            target,
             &QuantityTarget::Exact,
             &owner.bounds,
             &owner.workspace
@@ -343,20 +389,26 @@ fn original_static_controls_and_public_zero_division_expression_keep_distinct_ax
     let owner = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     let evaluation = original
-            .package
-            .package()
-            .evaluate(
-                &checked,
-                Vec::new(),
-                &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut context,
-            )
-            .expect("public original expression evaluates");
+        .package
+        .package()
+        .evaluate(
+            &checked,
+            Vec::new(),
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &mut context,
+        )
+        .expect("public original expression evaluates");
     assert!(evaluation.losses.is_empty());
-    let FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::DivisionByZero)) = evaluation.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+        SemanticStop::Undefined(Undefined::DivisionByZero),
+    ))) = evaluation.outcome
+    else {
         panic!("public original division outcome: {:?}", evaluation.outcome);
     };
-    assert_eq!(evaluation.location.as_ref(), Some(checked.term().body().root().location()));
+    assert_eq!(
+        evaluation.location.as_ref(),
+        Some(checked.term().body().root().location())
+    );
 }
 
 #[trace(
@@ -377,7 +429,11 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
     };
     let original = source::original_with(EXTRA, FUNCTIONS);
     source::bind("U22", &["4 m^2"], &["4 m2", "40000 cm2"]);
-    source::bind("U25", &["1 N_m", "kg*m^2*s^-2"], &["both explicit steps", "1 J"]);
+    source::bind(
+        "U25",
+        &["1 N_m", "kg*m^2*s^-2"],
+        &["both explicit steps", "1 J"],
+    );
 
     for (name, unit_name, expected) in [
         ("areaMetres", "m2", 4_i64),
@@ -390,23 +446,65 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
         else {
             panic!("{name}: {:?}", evaluation.outcome);
         };
-        assert_eq!(quantity.magnitude(), &Rational::from_integer(Integer::from(expected)));
-        assert_eq!(quantity.unit(), &original.units.declared_unit_id(original.keys[unit_name].clone()).unwrap());
+        let expected = Rational::from_parts(
+            &Integer::from(expected),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("expected quantity magnitude admits");
+        assert_eq!(quantity.magnitude(), &expected);
+        assert_eq!(
+            quantity.unit(),
+            &original
+                .units
+                .declared_unit_id(original.keys[unit_name].clone())
+                .unwrap()
+        );
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
     }
 
-    let table = UnitTable::declared(&original.units);
+    let owner = support::request_owner::RequestOwner::new();
+    let table = UnitTable::declared(&original.units, &owner.bounds, &owner.workspace)
+        .expect("declared units admit");
     let square_metre = original
         .units
-        .compound_unit(&[(original.keys["m"].clone(), Integer::from(2_i64))])
+        .compound_unit(
+            &[(original.keys["m"].clone(), Integer::from(2_i64))],
+            &owner.bounds,
+            &owner.workspace,
+        )
         .expect("owner square-metre compound");
-    let square_metre_id = square_metre.id().expect("compound identity");
-    let area = Quantity::new(Rational::from_integer(Integer::from(4_i64)), square_metre_id);
-    let square_centimetres = QuantityUnit::Declared(Box::new(
-        original.units.unit(original.keys["cm2"].clone()).unwrap().clone(),
-    ));
-    let owner = support::request_owner::RequestOwner::new();
+    let square_metre_id = square_metre
+        .id(
+            filament_canonical::Limits::new(4096),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("compound identity");
+    let area_magnitude = Rational::from_parts(
+        &Integer::from(4_i64),
+        &Integer::from(1_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("area magnitude admits");
+    let area = Quantity::new(area_magnitude, square_metre_id);
+    let cm2 = Quantity::new(
+        Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("cm2 magnitude admits"),
+        original
+            .units
+            .declared_unit_id(original.keys["cm2"].clone())
+            .expect("cm2 id"),
+    );
+    let square_centimetres = table.resolve(&cm2).expect("cm2 table unit").unit();
     let converted = filament_semantic_value::quantity::convert_quantity(
         table.resolve(&area).expect("genuine compound quantity"),
         &square_centimetres,
@@ -415,54 +513,117 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
         &owner.workspace,
     )
     .expect("admitted area conversion");
-    let Outcome::Completed(converted) = converted else { panic!("{converted:?}") };
-    let ConvertedValue::Exact(value) = converted.value() else { panic!("exact result") };
-    assert_eq!(value, &Rational::from_integer(Integer::from(40_000_i64)));
+    let Outcome::Completed(converted) = converted else {
+        panic!("{converted:?}")
+    };
+    let ConvertedValue::Exact(value) = converted.value() else {
+        panic!("exact result")
+    };
+    let expected_cm2 = Rational::from_parts(
+        &Integer::from(40_000_i64),
+        &Integer::from(1_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("converted magnitude admits");
+    assert_eq!(value, &expected_cm2);
 
     let bounded_owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
         integer_bits: 15,
         ..support::request_owner::test_value_limits()
     });
     let stopped = filament_semantic_value::quantity::convert_quantity(
-        table.resolve(&area).expect("same retained compound quantity"),
-        &square_centimetres,
+        table
+            .resolve(&area)
+            .expect("same retained compound quantity"),
+        square_centimetres,
         &QuantityTarget::Exact,
         &bounded_owner.bounds,
         &bounded_owner.workspace,
     )
     .expect("conversion reaches the public value bound");
-    assert!(matches!(stopped, Outcome::Stopped(Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 15, .. })));
+    assert!(matches!(
+        stopped,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 15,
+            ..
+        })
+    ));
 
     let bridge_terms = [("kg", 1_i64), ("m", 2), ("s", -2)]
         .into_iter()
         .map(|(name, power)| (original.keys[name].clone(), Integer::from(power)))
         .collect::<Vec<_>>();
-    let bridge = original.units.compound_unit(&bridge_terms).expect("owner compound bridge");
+    let bridge = original
+        .units
+        .compound_unit(&bridge_terms, &owner.bounds, &owner.workspace)
+        .expect("owner compound bridge");
     let torque = original.units.unit(original.keys["N_m"].clone()).unwrap();
     let energy = original.units.unit(original.keys["J"].clone()).unwrap();
     assert_eq!(bridge.dimension(), torque.dimension());
     assert_eq!(bridge.dimension(), energy.dimension());
     let bridge_unit = QuantityUnit::Compound(bridge);
     let torque_quantity = Quantity::new(
-        Rational::from_integer(Integer::from(1_i64)),
-        original.units.declared_unit_id(original.keys["N_m"].clone()).unwrap(),
+        Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("torque magnitude admits"),
+        original
+            .units
+            .declared_unit_id(original.keys["N_m"].clone())
+            .unwrap(),
     );
+    let energy_quantity = Quantity::new(
+        Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("energy magnitude admits"),
+        original
+            .units
+            .declared_unit_id(original.keys["J"].clone())
+            .unwrap(),
+    );
+    let energy_unit = table
+        .resolve(&energy_quantity)
+        .expect("energy table unit")
+        .unit();
     for target in [
         bridge_unit,
-        QuantityUnit::Declared(Box::new(energy.clone())),
+        energy_unit
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("energy unit copy"),
     ] {
-        let owner = support::request_owner::RequestOwner::new();
         let result = filament_semantic_value::quantity::convert_quantity(
-            table.resolve(&torque_quantity).expect("original torque input"),
+            table
+                .resolve(&torque_quantity)
+                .expect("original torque input"),
             &target,
             &QuantityTarget::Exact,
             &owner.bounds,
             &owner.workspace,
         )
         .expect("explicit owner conversion");
-        let Outcome::Completed(result) = result else { panic!("{result:?}") };
-        let ConvertedValue::Exact(value) = result.value() else { panic!("exact bridge value") };
-        assert_eq!(value, &Rational::from_integer(Integer::from(1_i64)));
+        let Outcome::Completed(result) = result else {
+            panic!("{result:?}")
+        };
+        let ConvertedValue::Exact(value) = result.value() else {
+            panic!("exact bridge value")
+        };
+        let one = Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("unit conversion result admits");
+        assert_eq!(value, &one);
     }
 
     refused_source(

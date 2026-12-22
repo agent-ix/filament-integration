@@ -13,8 +13,8 @@ use filament_contract_ir::{
 use filament_exact::{
     Cancel, CheckedInvariantCause, CollectionKind, CollectionType, EffectiveId, EnumMember,
     FieldValue, FloatType, IeeeWidth, IllTypedCause, Integer, NodeKey, ObjectId, ObjectReference,
-    OriginalDeclarationKey, Outcome, Presence, Refusal, Stop, UniverseId, Value, ValueLimits,
-    ValueType, VariantId,
+    OriginalDeclarationKey, Outcome, Presence, Refusal, SemanticStop, Stop, UniverseId, Value,
+    ValueLimits, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::{
     CheckedEquality, CompositeDeclaration, CompositeShape, EqualityOperand, EqualityOperator,
@@ -97,12 +97,14 @@ fn admitted() -> &'static CheckedPackageV2 {
 }
 
 fn admitted_declaration_key(name: &str) -> NodeKey {
+    let owner = request_owner();
     let node = admitted_declaration(name);
     let structural = admitted()
         .structural_key(&node.node_id)
         .expect("admitted structural key");
     let wire = serde_json::to_value(structural).expect("admitted structural key serializes");
-    node_key_from_json(&wire).expect("admitted structural ID is a NodeKey")
+    node_key_from_json(&wire, &owner.bounds, &owner.workspace)
+        .expect("admitted structural ID is a NodeKey")
 }
 
 fn admitted_declaration(name: &str) -> &CheckedSemanticNodeV2 {
@@ -129,6 +131,7 @@ fn admitted_declaration(name: &str) -> &CheckedSemanticNodeV2 {
 }
 
 fn admitted_model_type(name: &str) -> (NodeKey, EffectiveId) {
+    let owner = request_owner();
     let original = format!("ix://{MODEL_IDENTITY}/{name}");
     let matches: Vec<_> = admitted()
         .resolved_graph()
@@ -154,11 +157,17 @@ fn admitted_model_type(name: &str) -> (NodeKey, EffectiveId) {
         .structural_key(&node.node_id)
         .expect("admitted model structural key");
     let wire = serde_json::to_value(structural).expect("model structural key serializes");
-    let key = node_key_from_json(&wire).expect("IR-admitted model node is a NodeKey");
-    let effective = EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new(*owner_identity, *owner_node),
-    );
+    let key = node_key_from_json(&wire, &owner.bounds, &owner.workspace)
+        .expect("IR-admitted model node is a NodeKey");
+    let original = OriginalDeclarationKey::construct(
+        (*owner_identity).to_owned(),
+        (*owner_node).to_owned(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("admitted model identity parts");
+    let effective = EffectiveId::construct(None, original, &owner.bounds, &owner.workspace)
+        .expect("admitted effective model identity");
     (key, effective)
 }
 
@@ -186,12 +195,34 @@ fn model_supertypes(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn reference(universe: UniverseId, object_type: EffectiveId) -> Value {
-    Value::Reference(ObjectReference::new(
-        universe,
-        object_type,
-        ObjectId::new("shared-object").expect("authored nonempty object identity"),
-    ))
+fn reference(
+    universe: UniverseId,
+    object_type: EffectiveId,
+    owner: &support::request_owner::RequestOwner,
+) -> Value {
+    let object = ObjectId::construct("shared-object".to_owned(), &owner.bounds, &owner.workspace)
+        .expect("authored nonempty object identity");
+    Value::Reference(
+        ObjectReference::construct(
+            universe,
+            object_type,
+            object,
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("admitted reference triple"),
+    )
+}
+
+fn universe(root: &NodeKey, owner: &support::request_owner::RequestOwner) -> UniverseId {
+    UniverseId::construct(root.clone(), &owner.bounds, &owner.workspace)
+        .expect("admitted reference universe")
+}
+
+fn effective(source: &EffectiveId, owner: &support::request_owner::RequestOwner) -> EffectiveId {
+    source
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("copy admitted effective identity")
 }
 
 fn record_shape() -> CompositeShape {
@@ -237,7 +268,11 @@ fn checked_equality() -> (TypeEnvironment, CheckedEquality, NodeKey) {
     let checked = types
         .check_equality(
             EqualityOperator::Equal,
-            EqualityOperand::typed(nested.clone()),
+            EqualityOperand::typed(
+                nested
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("copy admitted nested type"),
+            ),
             EqualityOperand::typed(nested),
             &EnumMemberIndex::default(),
             &owner.bounds,
@@ -258,9 +293,14 @@ fn operand(
         ValueType::Composite(key.clone()),
         None,
     );
-    let inner_value_type =
-        ValueType::collection(inner_type.clone(), &owner.bounds, &owner.workspace)
-            .expect("inner sequence type is admitted");
+    let inner_value_type = ValueType::collection(
+        inner_type
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("copy inner collection type"),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("inner sequence type is admitted");
     let outer_type = CollectionType::new(CollectionKind::Sequence, inner_value_type, None);
     const FIELD_NAMES: [&str; 6] = ["field0", "field1", "field2", "field3", "field4", "field5"];
     let inner = (0..2)
@@ -271,7 +311,8 @@ fn operand(
                     let number = if composite_index == 0 && field_index == 0 {
                         first
                     } else {
-                        i128::from(composite_index * 6 + field_index)
+                        i128::try_from(composite_index * 6 + field_index)
+                            .expect("small source position fits i128")
                     };
                     (
                         FIELD_NAMES[field_index as usize],
@@ -303,30 +344,52 @@ fn admitted_equality_plan_and_mismatches_remain_typed() {
     let (types, _, key) = checked_equality();
     let owner = request_owner();
     let value = operand(&types, key, 0, &owner);
-    filament_exact::plan_equality(&value, &value).expect("well formed pair plan");
+    assert!(matches!(
+        filament_exact::planned_equality(&value, &value, &owner.bounds, &owner.workspace),
+        Outcome::Completed(true)
+    ));
     let (_, widget_type) = admitted_model_type("Widget");
     let (widget_root, _) = admitted_model_type("Widget");
-    let widget = reference(UniverseId::new(widget_root), widget_type.clone());
+    let widget = reference(
+        universe(&widget_root, &owner),
+        effective(&widget_type, &owner),
+        &owner,
+    );
     let collection = |kind| {
-        let ty = CollectionType::new(kind, ValueType::Reference(widget_type.clone()), None);
+        let ty = CollectionType::new(
+            kind,
+            ValueType::Reference(effective(&widget_type, &owner)),
+            None,
+        );
         filament_exact::form_collection(&ty, vec![], &owner.bounds, &owner.workspace)
             .completed()
             .expect("collection construction completes")
     };
     assert_eq!(
-        filament_exact::plan_equality(
+        filament_exact::planned_equality(
             &collection(CollectionKind::Sequence),
-            &collection(CollectionKind::Set)
+            &collection(CollectionKind::Set),
+            &owner.bounds,
+            &owner.workspace,
         ),
-        Err(Refusal::CheckedInvariant {
-            cause: CheckedInvariantCause::CollectionKindMismatch
-        })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CheckedInvariant {
+                cause: CheckedInvariantCause::CollectionKindMismatch
+            }
+        )))
     );
     assert_eq!(
-        filament_exact::plan_equality(&widget, &Value::Integer(Integer::one())),
-        Err(Refusal::CheckedInvariant {
-            cause: CheckedInvariantCause::ValueKindMismatch
-        })
+        filament_exact::planned_equality(
+            &widget,
+            &Value::Integer(Integer::one()),
+            &owner.bounds,
+            &owner.workspace
+        ),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CheckedInvariant {
+                cause: CheckedInvariantCause::ValueKindMismatch
+            }
+        )))
     );
 }
 
@@ -336,31 +399,67 @@ fn admitted_reference_identity_uses_exact_supplied_triple() {
     let (widget_root, widget_type) = admitted_model_type("Widget");
     let (rock_root, _) = admitted_model_type("Rock");
     let (_, gadget_type) = admitted_model_type("Gadget");
-    let universe = UniverseId::new(widget_root);
-    let object = ObjectId::new("shared-object").expect("authored object ID");
-    let first = ObjectReference::new(universe.clone(), widget_type.clone(), object.clone());
-    assert_eq!(first.universe(), &universe);
+    let owner = request_owner();
+    let widget_universe = universe(&widget_root, &owner);
+    let object = ObjectId::construct("shared-object".to_owned(), &owner.bounds, &owner.workspace)
+        .expect("authored object ID");
+    let first = ObjectReference::construct(
+        universe(&widget_root, &owner),
+        effective(&widget_type, &owner),
+        ObjectId::construct("shared-object".to_owned(), &owner.bounds, &owner.workspace).unwrap(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("admitted reference triple");
+    assert_eq!(first.universe(), &widget_universe);
     assert_eq!(first.object_type(), &widget_type);
-    assert_eq!(first.object(), &object);
+    assert_eq!(first.object().as_str(), object.as_str());
     assert_eq!(
         first,
-        ObjectReference::new(universe.clone(), widget_type.clone(), object.clone())
-    );
-    assert_ne!(
-        first,
-        ObjectReference::new(universe.clone(), gadget_type, object.clone())
-    );
-    assert_ne!(
-        first,
-        ObjectReference::new(
-            universe.clone(),
-            widget_type.clone(),
-            ObjectId::new("other-object").expect("object ID")
+        ObjectReference::construct(
+            universe(&widget_root, &owner),
+            effective(&widget_type, &owner),
+            ObjectId::construct(object.as_str().to_owned(), &owner.bounds, &owner.workspace)
+                .unwrap(),
+            &owner.bounds,
+            &owner.workspace
         )
+        .unwrap()
     );
     assert_ne!(
         first,
-        ObjectReference::new(UniverseId::new(rock_root), widget_type, object)
+        ObjectReference::construct(
+            universe(&widget_root, &owner),
+            gadget_type,
+            ObjectId::construct(object.as_str().to_owned(), &owner.bounds, &owner.workspace)
+                .unwrap(),
+            &owner.bounds,
+            &owner.workspace
+        )
+        .unwrap()
+    );
+    assert_ne!(
+        first,
+        ObjectReference::construct(
+            universe(&widget_root, &owner),
+            effective(&widget_type, &owner),
+            ObjectId::construct("other-object".to_owned(), &owner.bounds, &owner.workspace)
+                .unwrap(),
+            &owner.bounds,
+            &owner.workspace
+        )
+        .unwrap()
+    );
+    assert_ne!(
+        first,
+        ObjectReference::construct(
+            universe(&rock_root, &owner),
+            widget_type,
+            object,
+            &owner.bounds,
+            &owner.workspace
+        )
+        .unwrap()
     );
 }
 
@@ -377,22 +476,35 @@ fn admitted_static_check_rejects_nested_ieee() {
         &owner.workspace,
     )
     .expect("admitted record shape");
-    let nested_ieee = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Float(FloatType::exact(IeeeWidth::Binary64)),
-        None,
-    ));
+    let nested_ieee = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Float(FloatType::exact(IeeeWidth::Binary64)),
+            None,
+        ),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("bounded nested IEEE descriptor");
     let refusal = types
         .check_equality(
             EqualityOperator::Equal,
-            EqualityOperand::typed(nested_ieee.clone()),
+            EqualityOperand::typed(
+                nested_ieee
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("copy bounded IEEE descriptor"),
+            ),
             EqualityOperand::typed(nested_ieee),
             &EnumMemberIndex::default(),
             &owner.bounds,
             &owner.workspace,
         )
         .expect_err("nested IEEE is equality-ineligible");
-    assert_eq!(refusal.cause, IllTypedCause::OperatorIneligible);
+    assert!(matches!(
+        refusal,
+        filament_semantic_value::declaration::EqualityCheckError::IllTyped(error)
+            if error.cause == IllTypedCause::OperatorIneligible
+    ));
 }
 
 #[test]
@@ -420,9 +532,11 @@ fn admitted_checked_equality_rejects_wrong_operand() {
     let wrong_right = Value::Integer(Integer::one());
     assert_eq!(
         checked.evaluate(&types, &left, &wrong_right, &owner.bounds, &owner.workspace),
-        Outcome::Refused(Refusal::CheckedInvariant {
-            cause: CheckedInvariantCause::EqualityOperandSourceNotAdmitted
-        })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CheckedInvariant {
+                cause: CheckedInvariantCause::EqualityOperandSourceNotAdmitted
+            }
+        )))
     );
 }
 
@@ -442,7 +556,12 @@ fn admitted_record_equality_preserves_nested_semantics() {
     let left = operand(&types, key.clone(), 0, &value_owner);
     let equal_right = operand(&types, key.clone(), 0, &value_owner);
     let unequal_right = operand(&types, key, 99, &value_owner);
-    assert_eq!(left.occ(), Integer::from(16_u64));
+    let owner = request_owner();
+    assert_eq!(
+        left.occ(&owner.bounds, &owner.workspace)
+            .expect("bounded occurrence count"),
+        Integer::from(16_u64)
+    );
     for (right, expected) in [(&equal_right, true), (&unequal_right, false)] {
         let owner = request_owner();
         assert!(matches!(
@@ -488,11 +607,10 @@ fn distinct_admitted_static_composite_types_refuse_before_evaluation() {
     let first = admitted_declaration_key("Six");
     let second = admitted_declaration_key("Other");
     assert_ne!(first, second);
-    let shape = record_shape();
     let types = TypeEnvironment::bounded(
         [
-            CompositeDeclaration::new(first.clone(), "First", shape.clone()),
-            CompositeDeclaration::new(second.clone(), "Second", shape),
+            CompositeDeclaration::new(first.clone(), "First", record_shape()),
+            CompositeDeclaration::new(second.clone(), "Second", record_shape()),
         ],
         [],
         TypeEnvironmentLimits::default(),
@@ -510,7 +628,11 @@ fn distinct_admitted_static_composite_types_refuse_before_evaluation() {
             &owner.workspace,
         )
         .expect_err("distinct static composite types refuse");
-    assert_eq!(refusal.cause, IllTypedCause::TypeMismatch);
+    assert!(matches!(
+        refusal,
+        filament_semantic_value::declaration::EqualityCheckError::IllTyped(error)
+            if error.cause == IllTypedCause::TypeMismatch
+    ));
 }
 
 /// Trace: IT-016-SC-03, TC-096, TC-026, FR-008-AC-5.
@@ -571,13 +693,49 @@ fn admitted_enum_cases_compare_by_variant_identity() {
         ["OPEN", "SHUT"]
     );
     let owner = admitted_declaration_key("Phase");
-    let open = VariantId::new(owner.clone(), cases[0].to_string())
-        .expect("admitted OPEN case is nonempty");
-    let shut = VariantId::new(owner, cases[1].to_string()).expect("admitted SHUT case is nonempty");
+    let construction_owner = request_owner();
+    let open = VariantId::construct(
+        owner.clone(),
+        cases[0].to_string(),
+        &construction_owner.bounds,
+        &construction_owner.workspace,
+    )
+    .expect("admitted OPEN case is nonempty");
+    let shut = VariantId::construct(
+        owner,
+        cases[1].to_string(),
+        &construction_owner.bounds,
+        &construction_owner.workspace,
+    )
+    .expect("admitted SHUT case is nonempty");
     assert_ne!(open, shut);
-    let first = Value::Enum(EnumMember::new(open.clone(), 0));
-    let same_variant = Value::Enum(EnumMember::new(open, 1));
-    let different_variant = Value::Enum(EnumMember::new(shut, 1));
+    let first = Value::Enum(
+        EnumMember::construct(
+            open.clone(),
+            0,
+            &construction_owner.bounds,
+            &construction_owner.workspace,
+        )
+        .unwrap(),
+    );
+    let same_variant = Value::Enum(
+        EnumMember::construct(
+            open,
+            1,
+            &construction_owner.bounds,
+            &construction_owner.workspace,
+        )
+        .unwrap(),
+    );
+    let different_variant = Value::Enum(
+        EnumMember::construct(
+            shut,
+            1,
+            &construction_owner.bounds,
+            &construction_owner.workspace,
+        )
+        .unwrap(),
+    );
     let owner = request_owner();
     assert!(matches!(
         filament_exact::planned_equality(&first, &same_variant, &owner.bounds, &owner.workspace),
@@ -618,14 +776,31 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
     let (_, gadget_type) = admitted_model_type("Gadget");
     assert_ne!(widget_root, rock_root);
     assert_ne!(widget_type, gadget_type);
-    let widget_universe = UniverseId::new(widget_root);
-    let rock_universe = UniverseId::new(rock_root);
-    let retained = reference(widget_universe.clone(), widget_type.clone());
-    let same = reference(widget_universe.clone(), widget_type.clone());
-    let distinct_owner = reference(widget_universe.clone(), gadget_type);
+    let construction_owner = request_owner();
+    let widget_universe = universe(&widget_root, &construction_owner);
+    let rock_universe = universe(&rock_root, &construction_owner);
+    let retained = reference(
+        universe(&widget_root, &construction_owner),
+        effective(&widget_type, &construction_owner),
+        &construction_owner,
+    );
+    let same = reference(
+        universe(&widget_root, &construction_owner),
+        effective(&widget_type, &construction_owner),
+        &construction_owner,
+    );
+    let distinct_owner = reference(
+        universe(&widget_root, &construction_owner),
+        gadget_type,
+        &construction_owner,
+    );
     // The operation supplies Rock's admitted universe for Widget's admitted
     // type. The malformed triple is made after both identities are admitted.
-    let foreign = reference(rock_universe.clone(), widget_type.clone());
+    let foreign = reference(
+        universe(&rock_root, &construction_owner),
+        effective(&widget_type, &construction_owner),
+        &construction_owner,
+    );
 
     let owner = request_owner();
     assert!(matches!(
@@ -644,12 +819,15 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
     ));
 
     assert!(matches!(
-        filament_exact::plan_equality(&retained, &foreign),
-        Err(Refusal::ForeignReference { required, supplied })
+        filament_exact::planned_equality(&retained, &foreign, &owner.bounds, &owner.workspace),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::ForeignReference { required, supplied })))
             if required == widget_universe && supplied == rock_universe
     ));
-    let collection_type =
-        CollectionType::new(CollectionKind::Set, ValueType::Reference(widget_type), None);
+    let collection_type = CollectionType::new(
+        CollectionKind::Set,
+        ValueType::Reference(effective(&widget_type, &owner)),
+        None,
+    );
     let owner = request_owner();
     assert!(matches!(
         filament_exact::form_collection(
@@ -658,7 +836,7 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
             &owner.bounds,
             &owner.workspace,
         ),
-        Ok(Outcome::Refused(Refusal::ForeignReference { required, supplied }))
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::ForeignReference { required, supplied })))
             if required == widget_universe && supplied == rock_universe
     ));
 }
@@ -668,17 +846,27 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
 fn admitted_membership_foreign_reference_names_retained_member_first() {
     let (widget_root, widget_type) = admitted_model_type("Widget");
     let (rock_root, _) = admitted_model_type("Rock");
-    let retained_universe = UniverseId::new(widget_root);
-    let candidate_universe = UniverseId::new(rock_root);
-    let retained = reference(retained_universe.clone(), widget_type.clone());
-    let candidate = reference(candidate_universe.clone(), widget_type);
     let owner = request_owner();
+    let retained_universe = universe(&widget_root, &owner);
+    let candidate_universe = universe(&rock_root, &owner);
+    let retained = reference(
+        universe(&widget_root, &owner),
+        effective(&widget_type, &owner),
+        &owner,
+    );
+    let candidate = reference(
+        universe(&rock_root, &owner),
+        effective(&widget_type, &owner),
+        &owner,
+    );
     assert_eq!(
         filament_exact::member_equal(&candidate, &retained, &owner.bounds, &owner.workspace),
-        Outcome::Refused(Refusal::ForeignReference {
-            required: retained_universe,
-            supplied: candidate_universe,
-        })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::ForeignReference {
+                required: retained_universe,
+                supplied: candidate_universe,
+            }
+        )))
     );
 }
 

@@ -26,6 +26,7 @@ mod family_function_equality_source;
 #[trace("TC-104", "IT-019-SC-05")]
 #[test]
 fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
+    let owner = support::request_owner::RequestOwner::new();
     let (_, package) = family_function_equality_source::acquire(
         family_function_equality_source::SOURCE.as_bytes(),
     );
@@ -72,7 +73,14 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
     let negate_body = body(&package, "negate");
     let negate_call = body(&package, "exerciseNegate");
     requested.extend([negate_body.clone(), negate_call.clone()]);
-    let lowered = package.lower(&requested, &routed_contract_lowering_profile());
+    let lowered = package
+        .lower(
+            &requested,
+            &routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded original lowering");
     let contract = match ContractPackageWireV1::read_with_source(
         lowered
             .package
@@ -160,6 +168,8 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
         &functions,
         &item_positions,
         &items,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the selected original function rows generate");
     assert_eq!(output.claim_map.items.len(), names.len());
@@ -212,6 +222,8 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
             &declarations,
             &requested_positions,
             &requests,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("public source-backed boundary request");
         assert_eq!(
@@ -323,6 +335,8 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
         &negate_functions,
         &[names.len() * 2 + 1, item_positions[9]],
         &[negate_item, items[9].clone()],
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("original unary body generation disposition");
     let refusal = measured
