@@ -199,6 +199,8 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
             clause: selected,
             target,
             settings: &TimingObligationSettings::default(),
+            bounds: &owner.bounds,
+            storage: &owner.workspace,
         },
         &owner.cancel,
     )?;
@@ -348,6 +350,7 @@ pub fn with_request(
             equality_facts: equality.facts(),
         },
         limits: MonitorPreparationLimits {
+            work: 8 * 1024 * 1024,
             storage: 8 * 1024 * 1024,
         },
     };
