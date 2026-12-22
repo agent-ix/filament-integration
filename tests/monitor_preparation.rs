@@ -10,7 +10,7 @@ use filament_contract_ir::{
     CheckedCallableReadErrorCode, CheckedMonitorClock, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedRational, CheckedTerm, ClockConfiguration,
-    ExactTypeProjectionErrorCode, NativeJoinBudget, SelectedExactIdentities, TemporalBinding,
+    SelectedExactIdentities, TemporalBinding,
 };
 use filament_driver::monitor::{
     admit_monitor_clock_selection, admit_monitor_selection, project_monitor_initializer,
@@ -20,11 +20,13 @@ use filament_driver::monitor::{
 use filament_driver::monitor_refusal::TargetPremise;
 use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
+mod support;
 
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
 pub mod monitor_fixture;
 use monitor_fixture::{Fixture, SAME_CLAUSE_TWIN};
+use support::request_owner::RequestOwner;
 
 static FIXTURE: LazyLock<Fixture> =
     LazyLock::new(|| monitor_fixture::fixture("SelectedMonitor", "counter", SAME_CLAUSE_TWIN));
@@ -54,7 +56,6 @@ fn selection_binds_original_package_keys_subject_occurrence_and_target() {
         assert_eq!(admitted.plan().structural_key(), request.root_key);
         assert!(std::ptr::eq(admitted.request(), &request));
         assert!(std::ptr::eq(admitted.package(), request.package));
-        assert!(admitted.work() > 0);
     });
 }
 
@@ -141,43 +142,8 @@ fn target_mismatch_keeps_the_helpers_value_endpoint_unchanged() {
 }
 
 #[test]
-fn operating_work_and_original_cancellation_are_not_selection_refusals() {
-    with_request(|mut request| {
-        let required = admit_monitor_selection(&request, &Cancel::new())
-            .unwrap()
-            .work();
-        request.limits.work = required;
-        assert_eq!(
-            admit_monitor_selection(&request, &Cancel::new())
-                .unwrap()
-                .work(),
-            required
-        );
-        request.limits.work = required - 1;
-        let error = admit_monitor_selection(&request, &Cancel::new())
-            .err()
-            .expect("one below required work stops");
-        assert_eq!(error.code().as_str(), "work");
-        assert!(MonitorPreparationErrorCode::all().contains(&error.code()));
-        let MonitorPreparationError::Work {
-            limit,
-            consumed,
-            next,
-        } = error
-        else {
-            panic!("typed operating work stop");
-        };
-        assert_eq!(limit, required - 1);
-        assert!(consumed <= limit && next > limit - consumed);
-        request.limits.work = 0;
-        assert!(matches!(
-            admit_monitor_selection(&request, &Cancel::new()),
-            Err(MonitorPreparationError::Work {
-                limit: 0,
-                consumed: 0,
-                next: 1
-            })
-        ));
+fn original_cancellation_is_a_typed_selection_stop() {
+    with_request(|request| {
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
         assert!(matches!(
@@ -278,12 +244,13 @@ fn initializer_projection_preserves_the_actual_native_source_type_stop() {
         let CheckedTerm::Reference { target } = value.as_ref() else {
             panic!("original initializer expression");
         };
-        let mut budget = NativeJoinBudget::new(request.limits.work, request.limits.storage);
-        let identities = SelectedExactIdentities::from_stage_rows(
+        let owner = RequestOwner::new();
+        let identities = SelectedExactIdentities::from_stage_rows_bounded(
             request.package,
             request.witnesses.declarations.iter().cloned(),
             request.witnesses.fields.iter().cloned(),
-            &mut budget,
+            &owner.bounds,
+            &owner.workspace,
         )
         .unwrap();
         let error = project_monitor_initializer(&admitted, &identities, &Cancel::new())
@@ -293,11 +260,14 @@ fn initializer_projection_preserves_the_actual_native_source_type_stop() {
         let MonitorPreparationError::Projection(native) = error else {
             unreachable!()
         };
-        let mut native_budget = NativeJoinBudget::new(1_000_000, request.limits.storage);
         let original = request
             .package
-            .project_exact_type(target, &identities, &mut native_budget)
+            .project_exact_type_bounded(target, &identities, &owner.bounds, &owner.workspace)
             .expect_err("native unavailable source type");
+        let filament_contract_ir::ExactTypeProjectionBoundedError::Refused(original) = original
+        else {
+            panic!("a selected unavailable type is a native refusal, not an operating stop");
+        };
         assert_eq!(native, original);
         assert_eq!(native.requested.as_deref(), Some(target));
     });
@@ -534,11 +504,11 @@ fn deep_caller_keys_return_typed_stops_on_a_small_stack() {
                     assert_eq!(field, MonitorSelectionField::RootKey);
                     assert_eq!(node.as_ref(), edited.selection_root());
                     let mut limited = edited;
-                    limited.limits.work = 4096;
+                    limited.limits.storage = 4096;
                     let error = admit_monitor_selection(&limited, &Cancel::new())
                         .err()
-                        .expect("finite work must stop the same deep request");
-                    assert_eq!(error.code(), MonitorPreparationErrorCode::Work);
+                        .expect("finite storage must stop the same deep request");
+                    assert_eq!(error.code(), MonitorPreparationErrorCode::Storage);
                 })
                 .expect("small-stack thread")
                 .join()
@@ -548,56 +518,51 @@ fn deep_caller_keys_return_typed_stops_on_a_small_stack() {
 }
 
 #[test]
-fn initializer_read_resumes_the_consumed_admission_allowance() {
-    with_request(|mut request| {
-        let setup_limits = request.limits;
-        let required = admit_monitor_selection(&request, &Cancel::new())
-            .unwrap()
-            .work();
-        request.limits.work = required;
+fn initializer_projection_preserves_caller_cancellation() {
+    with_request(|request| {
         let admitted = admit_monitor_selection(&request, &Cancel::new())
-            .expect("exact admission allowance succeeds");
-        let mut budget = NativeJoinBudget::new(setup_limits.work, setup_limits.storage);
-        let identities = SelectedExactIdentities::from_stage_rows(
+            .expect("original selection admits");
+        let owner = RequestOwner::new();
+        let identities = SelectedExactIdentities::from_stage_rows_bounded(
             request.package,
             request.witnesses.declarations.iter().cloned(),
             request.witnesses.fields.iter().cloned(),
-            &mut budget,
+            &owner.bounds,
+            &owner.workspace,
         )
         .unwrap();
-        let error = project_monitor_initializer(&admitted, &identities, &Cancel::new())
-            .expect_err("no fresh work allowance is granted to projection");
-        assert!(
-            matches!(error, MonitorPreparationError::Work { limit, consumed, next: 1 }
-            if limit == required && consumed == required)
-        );
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Caller);
+        let error = project_monitor_initializer(&admitted, &identities, &cancel)
+            .expect_err("caller cancellation stops initializer projection");
+        assert!(matches!(error, MonitorPreparationError::Cancelled(CancelCause::Caller)));
     });
 }
 
 #[test]
-fn actual_native_read_work_and_projection_causes_remain_distinct() {
+fn bounded_native_read_preserves_source_identity_and_storage_stop() {
     with_request(|request| {
         let plan = request.package.monitor_plans().next().unwrap();
+        let owner = RequestOwner::new();
         let native = request
             .package
-            .source_callable(plan.init().node_id(), 0)
-            .expect_err("the native callable allowance fails before the read");
-        assert_eq!(native.code, CheckedCallableReadErrorCode::WorkLimit);
-        assert_eq!(native.locus, *plan.init().node_id());
-        assert_eq!(native.work, 1);
-        let wrapped = MonitorPreparationError::from(native.clone());
-        assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Work);
-        let MonitorPreparationError::CallableRead(preserved) = wrapped else {
-            panic!("native callable payload variant");
-        };
-        assert_eq!(*preserved, native);
+            .source_callable_bounded(
+                plan.init().node_id(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("the caller-owned read admits the selected callable");
+        assert!(native.callable().is_some());
 
         let mut absent = plan.init().node_id().clone();
         absent.ordinal += 1;
         let native = request
             .package
-            .source_callable(&absent, 10)
-            .expect_err("an unknown callable is not a work stop");
+            .source_callable_bounded(&absent, &owner.bounds, &owner.workspace)
+            .expect_err("an unknown callable remains a typed source refusal");
+        let filament_contract_ir::CheckedCallableBoundedError::Refused(native) = native else {
+            panic!("unknown node is a typed source refusal");
+        };
         assert_eq!(native.code, CheckedCallableReadErrorCode::UnknownNode);
         let wrapped = MonitorPreparationError::from(native.clone());
         assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Projection);
@@ -619,28 +584,27 @@ fn actual_native_read_work_and_projection_causes_remain_distinct() {
         let CheckedTerm::Reference { target } = value.as_ref() else {
             panic!("init expression reference");
         };
-        let mut budget = NativeJoinBudget::new(request.limits.work, request.limits.storage);
-        let identities = SelectedExactIdentities::from_stage_rows(
+        let identities = SelectedExactIdentities::from_stage_rows_bounded(
             request.package,
             request.witnesses.declarations.iter().cloned(),
             request.witnesses.fields.iter().cloned(),
-            &mut budget,
+            &owner.bounds,
+            &owner.workspace,
         )
         .unwrap();
-        let mut native_budget = NativeJoinBudget::new(0, request.limits.storage);
+        let starved = RequestOwner::with_cancel(
+            support::request_owner::test_value_limits(),
+            Cancel::new(),
+            0,
+        );
         let native = request
             .package
-            .project_exact_type(target, &identities, &mut native_budget)
-            .expect_err("the native type allowance fails before its read");
-        assert_eq!(native.code, ExactTypeProjectionErrorCode::ExhaustedWork);
-        assert!(native.requested.is_none());
-        assert_eq!(native.work, 0);
-        let wrapped = MonitorPreparationError::from(native.clone());
-        assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Work);
-        let MonitorPreparationError::Projection(preserved) = wrapped else {
-            panic!("native type payload variant");
-        };
-        assert_eq!(preserved, native);
+            .project_exact_type_bounded(target, &identities, &starved.bounds, &starved.workspace)
+            .expect_err("the caller storage ceiling stops before the native type read");
+        assert!(matches!(
+            native,
+            filament_contract_ir::ExactTypeProjectionBoundedError::Stopped(_)
+        ));
     });
 }
 
@@ -686,9 +650,6 @@ fn native_missing_clock_payload_still_maps_to_selection() {
                 role: request.occurrence.role.clone(),
                 ordinal: request.occurrence.ordinal,
             }),
-            work: 8,
-            attempted_work: 0,
-            denied: None,
         };
         let wrapped = MonitorPreparationError::ClockRead(Box::new(native.clone()));
         assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Selection);
@@ -706,16 +667,17 @@ fn clock_admission_reads_native_model_time_without_optional_expectation() {
         request.clock_binding = None;
         let partial = admit_monitor_selection(&request, &Cancel::new()).unwrap();
         assert_eq!(partial.plan().clause(), request.clause);
-        let mut native_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner = RequestOwner::new();
         let native = partial
             .plan()
-            .clock_for_claim(
+            .clock_for_claim_bounded(
                 request.clause,
                 &CheckedOccurrence {
                     role: request.occurrence.role.clone(),
                     ordinal: request.occurrence.ordinal,
                 },
-                &mut native_budget,
+                &owner.bounds,
+                &owner.workspace,
             )
             .unwrap();
         assert_eq!(native.clock_name(), "model-time");
@@ -796,17 +758,22 @@ fn clock_admission_retains_native_wrong_clause_role_and_ordinal_payloads() {
                 clock_binding: None,
                 ..request
             };
-            let mut native_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+            let owner = RequestOwner::new();
             let native = plan
-                .clock_for_claim(
+                .clock_for_claim_bounded(
                     clause,
                     &CheckedOccurrence {
                         role: occurrence.role.clone(),
                         ordinal: occurrence.ordinal,
                     },
-                    &mut native_budget,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
                 .unwrap_err();
+            let filament_contract_ir::CheckedMonitorClockBoundedReadError::Refused(native) = native
+            else {
+                panic!("clock identity mismatch is a native refusal");
+            };
             let error = admit_monitor_clock_selection(&request, &Cancel::new())
                 .err()
                 .unwrap();
@@ -846,19 +813,20 @@ fn same_clause_twin_claims_keep_their_exact_native_model_time_occurrences() {
             clock_binding: None,
             ..request
         };
-        let mut native_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner = RequestOwner::new();
         let native = request
             .package
             .monitor_plans()
             .next()
             .unwrap()
-            .clock_for_claim(
+            .clock_for_claim_bounded(
                 request.clause,
                 &CheckedOccurrence {
                     role: CheckedOccurrenceRole::Claim,
                     ordinal: twin.occurrence,
                 },
-                &mut native_budget,
+                &owner.bounds,
+                &owner.workspace,
             )
             .unwrap();
         let clock = admit_monitor_clock_selection(&request, &Cancel::new()).unwrap();
@@ -870,49 +838,6 @@ fn same_clause_twin_claims_keep_their_exact_native_model_time_occurrences() {
             panic!("native twin model-time clock")
         };
         assert_eq!(unit, request.tick_unit);
-    });
-}
-
-#[trace("FR-015-AC-13", "FR-015-AC-14")]
-#[test]
-fn clock_read_gets_remaining_work_with_exact_and_one_under_native_allowances() {
-    with_request(|mut request| {
-        request.clock_binding = None;
-        let prefix = admit_monitor_selection(&request, &Cancel::new())
-            .unwrap()
-            .work();
-        let plan = request.package.monitor_plans().next().unwrap();
-        let occurrence = CheckedOccurrence {
-            role: request.occurrence.role.clone(),
-            ordinal: request.occurrence.ordinal,
-        };
-        let mut native_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let semantic = plan
-            .clock_for_claim(request.clause, &occurrence, &mut native_budget)
-            .unwrap();
-        let full = admit_monitor_clock_selection(&request, &Cancel::new()).unwrap();
-        let prelude = full.selection().work() - semantic.work();
-        assert!(prelude >= prefix);
-        for allowance in [0, semantic.work() - 1] {
-            request.limits.work = prelude + allowance;
-            let error = admit_monitor_clock_selection(&request, &Cancel::new())
-                .err()
-                .unwrap();
-            assert_eq!(error.code(), MonitorPreparationErrorCode::Work);
-            let MonitorPreparationError::ClockRead(actual) = error else {
-                panic!("native allowance stop")
-            };
-            let mut native_budget = NativeJoinBudget::new(allowance, u64::MAX);
-            let expected = plan
-                .clock_for_claim(request.clause, &occurrence, &mut native_budget)
-                .unwrap_err();
-            assert_eq!(*actual, expected);
-            assert_eq!(actual.work, allowance);
-            assert_eq!(actual.attempted_work, 1);
-        }
-        request.limits.work = prelude + semantic.work();
-        let exact = admit_monitor_clock_selection(&request, &Cancel::new()).unwrap();
-        assert_eq!(exact.clock(), &semantic);
     });
 }
 

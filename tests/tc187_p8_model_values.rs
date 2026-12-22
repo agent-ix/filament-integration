@@ -16,18 +16,16 @@ use filament_exact::{
 use filament_semantic_value::{
     checking::CheckingLimits,
     quantity::{
-        compare_quantity, convert_quantity, evaluate_quantity_unit, QuantityOperation,
-        QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        compare_quantity, convert_quantity, evaluate_quantity_unit,
     },
 };
-use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
+use fsl_package::wire_id::structural_id;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     PackageDeclarations,
 };
-#[path = "support/oracle_observation.rs"]
-mod observation;
 
 fn exact(n: i64) -> Rational {
     Rational::from_integer(n.into())
@@ -154,12 +152,16 @@ fn u36_calls_and_incompatible_operations_keep_original_source_loci() {
             expr,
         );
     }
-    mismatch("dimension Dur = R::Time; unit dsec : Dur = rational(1, 1); function observe using v(): Quantity<dsec> pure { convert<Quantity<dsec>>(3 R::s) }", false, "convert<Quantity<dsec>>(3 R::s)");
+    mismatch(
+        "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1); function observe using v(): Quantity<dsec> pure { convert<Quantity<dsec>>(3 R::s) }",
+        false,
+        "convert<Quantity<dsec>>(3 R::s)",
+    );
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_native_incompatibility_refuses_before_every_charge() {
+fn u36_native_incompatibility_preserves_typed_refusals() {
     model::bind(
         "U36",
         &[
@@ -286,7 +288,7 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
+fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
     model::bind(
         "U36",
         &[
@@ -346,9 +348,9 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
         } else {
             QuantityOperation::Multiply(a, b)
         };
-        let mut meter = Meter::new(limits());
-        let (outcome, unit) =
-            evaluate_quantity_unit(operation, &mut meter).expect("native original operation");
+        let owner = support::request_owner::RequestOwner::new();
+        let (outcome, unit) = evaluate_quantity_unit(operation, &owner.bounds, &owner.workspace)
+            .expect("native original operation");
         let Outcome::Completed(quantity) = &outcome else {
             panic!("complete original quantity: {outcome:?}");
         };
@@ -380,7 +382,7 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
                 .collect::<BTreeMap<_, _>>(),
             expected_units
         );
-        agree(&package, false, &outcome, &meter);
+        agree(&package, false, &outcome);
         if !divide {
             products.push(unit);
         }
@@ -394,7 +396,7 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
+fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     model::bind(
         "U36",
         &["let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c)"],
@@ -405,7 +407,12 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
         ],
     );
     let declarations = "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1);";
-    let package = model::checked(&format!("{declarations} function observe using v(): Quantity<dsec> pure {{ let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c) }}"), false);
+    let package = model::checked(
+        &format!(
+            "{declarations} function observe using v(): Quantity<dsec> pure {{ let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c) }}"
+        ),
+        false,
+    );
     let source = model::source(declarations, false);
     let original = model::assemble(&source, false).expect("original owner unit acquisition");
     let r = model::imported_unit(&original, "acme/rpc", "s");
@@ -414,13 +421,14 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     let mut scope = UnitScope::new(table);
     let three = Quantity::new(exact(3), r.id());
     let one = Quantity::new(exact(1), r.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     let (product, product_unit) = evaluate_quantity_unit(
         QuantityOperation::Multiply(
             scope.resolve(&three).expect("R three"),
             scope.resolve(&one).expect("R one"),
         ),
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("native product");
     let Outcome::Completed(product) = product else {
@@ -432,7 +440,8 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
             scope.resolve(&product).expect("actual formed product"),
             scope.resolve(&one).expect("R one"),
         ),
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("native quotient");
     let Outcome::Completed(bound) = bound else {
@@ -462,7 +471,8 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
         scope.resolve(&bound).expect("actual formed binding"),
         scope.get(d.id()).expect("actual Dur unit"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("compound meets Dur map");
     let Outcome::Completed(converted) = converted else {
@@ -473,7 +483,7 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
         .expect("exact original native conversion handoff");
     assert_eq!(result, Quantity::new(exact(3), d.id()));
     assert_eq!(unit.unit(), scope.get(d.id()).expect("original Dur target"));
-    agree(&package, true, &Outcome::Completed(result), &meter);
+    agree(&package, true, &Outcome::Completed(result));
 }
 
 fn span(source: &str, text: &str) -> fsl_foundation::Span {
@@ -735,23 +745,29 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
         error.cause.catalog_code().to_string(),
         "invalid_package/incompatible-definition"
     );
-    mismatch(&format!("{TORQUE} function observe using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}"),false,"convert<Quantity<J>>(1 N_m)");
+    mismatch(
+        &format!(
+            "{TORQUE} function observe using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}"
+        ),
+        false,
+        "convert<Quantity<J>>(1 N_m)",
+    );
     let context = model::checked(TORQUE, false);
     let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(1), torque.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     assert_eq!(
         convert_quantity(
             table.resolve(&quantity).expect("original torque"),
             table.get(energy.id()).expect("original energy"),
             &QuantityTarget::Exact,
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(IllTyped {
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-23", "FSpec-FR-142-AC-26")]
@@ -784,8 +800,22 @@ fn u38_u40_unconverted_source_operations_and_unrelated_conversion_refuse() {
         false,
         "3 R::s = 3 F::s",
     );
-    mismatch(&format!("{} function f using v(d: Quantity<R::s>): Boolean pure {{ true }} function observe using v(): Boolean pure {{ f(3 F::s) }}",model::RF),false,"3 F::s");
-    mismatch(&format!("{} function observe using v(): Quantity<R::m> pure {{ convert<Quantity<R::m>>(3 F::s) }}",model::RF),false,"convert<Quantity<R::m>>(3 F::s)");
+    mismatch(
+        &format!(
+            "{} function f using v(d: Quantity<R::s>): Boolean pure {{ true }} function observe using v(): Boolean pure {{ f(3 F::s) }}",
+            model::RF
+        ),
+        false,
+        "3 F::s",
+    );
+    mismatch(
+        &format!(
+            "{} function observe using v(): Quantity<R::m> pure {{ convert<Quantity<R::m>>(3 F::s) }}",
+            model::RF
+        ),
+        false,
+        "convert<Quantity<R::m>>(3 F::s)",
+    );
     let original =
         model::assemble(&model::source(model::RF, false), false).expect("original Time relation");
     let f = model::imported_unit(&original, "acme/flow", "s");
@@ -793,19 +823,19 @@ fn u38_u40_unconverted_source_operations_and_unrelated_conversion_refuse() {
     let context = model::checked(model::RF, false);
     let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(3), f.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     assert_eq!(
         convert_quantity(
             table.resolve(&quantity).expect("original flow"),
             table.get(m.id()).expect("unrelated original Length"),
             &QuantityTarget::Exact,
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(IllTyped {
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
 }
 
 fn characterize_missing_equivalent_conversion(
@@ -851,7 +881,7 @@ fn characterize_missing_equivalent_conversion(
         Some(&QuantityUnit::Declared(Box::new(target.clone())))
     );
     let quantity = Quantity::new(exact(3), r.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     let result = convert_quantity(
         table
             .resolve(&quantity)
@@ -860,7 +890,8 @@ fn characterize_missing_equivalent_conversion(
             .get(target.id())
             .expect("actual original context target"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     );
     assert_eq!(
         result,
@@ -868,8 +899,12 @@ fn characterize_missing_equivalent_conversion(
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
-    println!("{id} characterization only; intended {expected} remains Planned; source={source:?}; checker=IllTyped(TypeMismatch) at original conversion body; rows={:?}; R={r:?}; target={target:?}; classes={classes:?}; native={result:?}; charges={:?}; counters={:?}",original.dimension_equivalences,meter.admitted_charges(),LimitKind::ALL.map(|kind|(kind,meter.consumed(kind))));
+    assert_eq!(
+        result,
+        Err(IllTyped {
+            cause: IllTypedCause::IncompatibleDimensions
+        })
+    );
 }
 
 #[trace("TC-113", "FSpec-TC-187")]

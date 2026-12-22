@@ -8,14 +8,14 @@ mod family_function_selection;
 mod generated_oracle;
 #[path = "support/oracle_observation.rs"]
 mod oracle_observation;
-#[path = "support/mod.rs"]
-mod support;
 #[allow(
     dead_code,
     reason = "shared quantity support also serves other independent vector cases"
 )]
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
 use filament_exact::{Integer, Outcome, Rational, Value, ValueLimits};
 use ix_trace_rs::trace;
@@ -84,10 +84,14 @@ fn assert_value(
 fn assert_boolean(original: &source::Original, name: &str, child: bool, expected: bool) {
     let owner = support::request_owner::RequestOwner::new();
     let evaluation = source::evaluate(original, name, child, &owner);
-    assert!(matches!(
-        evaluation.outcome,
-        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected
-    ), "{name}: expected {expected}, got {:?}", evaluation.outcome);
+    assert!(
+        matches!(
+            evaluation.outcome,
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected
+        ),
+        "{name}: expected {expected}, got {:?}",
+        evaluation.outcome
+    );
 }
 
 #[trace(
@@ -127,13 +131,20 @@ fn u10_original_exact_tuple_and_named_final_denial_match_generated_native_oracle
     let original = source::original_with(EXTRA, FUNCTIONS);
     assert_value(&original, "centimetresToMetres", false, (1, 1), Some("m"));
     let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
-        integer_bits: 8, unit_edges: 1, value_occurrences: 1,
+        integer_bits: 8,
+        unit_edges: 1,
+        value_occurrences: 1,
         ..support::request_owner::test_value_limits()
     });
     let evaluation = source::evaluate(&original, "centimetresToMetres", false, &owner);
-    assert!(matches!(evaluation.outcome,
-        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(_)))),
-        "bounded exact conversion: {:?}", evaluation.outcome);
+    assert!(
+        matches!(
+            evaluation.outcome,
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(_)))
+        ),
+        "bounded exact conversion: {:?}",
+        evaluation.outcome
+    );
 }
 
 #[trace(
@@ -300,5 +311,7 @@ fn quantity_arithmetic_operators_over_the_unit_grid_match_generated_native_oracl
         names.push(name);
     }
     let original = source::original_with(&extra, &functions);
-    for name in &names { assert_boolean(&original, name, true, true); }
+    for name in &names {
+        assert_boolean(&original, name, true, true);
+    }
 }

@@ -46,11 +46,7 @@ impl RequestOwner {
 
     /// Build the one request owner with a caller-supplied cancellation handle
     /// and an explicit live workspace ceiling.
-    pub(crate) fn with_cancel(
-        limits: ValueLimits,
-        cancel: Cancel,
-        workspace_bytes: u64,
-    ) -> Self {
+    pub(crate) fn with_cancel(limits: ValueLimits, cancel: Cancel, workspace_bytes: u64) -> Self {
         Self {
             bounds: Bounds::new(limits, cancel.clone()),
             cancel,

@@ -5,7 +5,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::PackageDeclarations,
     model::intake::SelectedModels,
-    value::{admit_ieee_profile, DefinitionRole},
+    value::{DefinitionRole, admit_ieee_profile},
 };
 
 /// Check the authored IEEE source with the selected IEEE profile admitted.

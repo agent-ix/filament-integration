@@ -5,7 +5,7 @@ mod support;
 
 use filament_contract_ir::{
     read_checked_package, AdmittedEqualityReadErrorCode, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, NativeJoinBudget, SelectedExactIdentities, SelectedFactEqualityId,
+    CheckedPackageReadLimits, SelectedExactIdentities, SelectedFactEqualityId,
     SelectedFactFieldId, SelectedFactIds, SelectedFactRows, SelectedFactsErrorCode,
 };
 use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
@@ -144,7 +144,6 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             edges: 1_000_000,
             occurrences: 1_000_000,
             diagnostics: 1_000,
-            work: 100_000_000,
         },
         &evidence,
     ) {
@@ -155,12 +154,13 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     let declarations = emission.selected_exact_declaration_rows();
     let fields = emission.selected_exact_field_rows();
     assert!(!declarations.is_empty() && !fields.is_empty());
-    let mut native_budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    SelectedExactIdentities::from_stage_rows(
+    let owner = support::request_owner::RequestOwner::new();
+    SelectedExactIdentities::from_stage_rows_bounded(
         &package,
         declarations.iter().cloned(),
         fields.iter().cloned(),
-        &mut native_budget,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("IR joins exact original producer identities");
     let mut matching_fields = fields
@@ -237,15 +237,15 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         equality_facts: facts,
     };
     let selected = package
-        .project_selected_facts(
+        .project_selected_facts_bounded(
             SelectedFactIds {
                 declarations: &selected_declarations,
                 fields: &selected_fields,
                 equalities: &[],
             },
             rows(),
-            1_000_000,
-            &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("representable explicit model facts join");
     assert_eq!(
@@ -259,27 +259,28 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     assert_eq!(selected.fields[0].presence, Presence::Required);
     assert_eq!(selected.fields[0].value_type, ValueType::Integer);
     let equality = &applications[0];
-    let decision = package.admitted_equality(
+    let decision = package.admitted_equality_bounded(
         &equality.application,
         &equality.occurrence,
         applications,
         facts,
         emission.selected_source_unit_rows(),
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &owner.bounds,
+        &owner.workspace,
     );
     let equality_ids = [SelectedFactEqualityId {
         application: equality.application.clone(),
         occurrence: equality.occurrence.clone(),
     }];
-    let joined = package.project_selected_facts(
+    let joined = package.project_selected_facts_bounded(
         SelectedFactIds {
             declarations: &selected_declarations,
             fields: &selected_fields,
             equalities: &equality_ids,
         },
         rows(),
-        1_000_000,
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &owner.bounds,
+        &owner.workspace,
     );
     match decision {
         Ok(decision) => {

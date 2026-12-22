@@ -272,7 +272,6 @@ fn asymmetric_postorder_preserves_repeated_checked_leaf_occurrences() {
             .collect::<Vec<_>>(),
         vec![NodeId(0), NodeId(2), NodeId(3)]
     );
-    assert_eq!(result.work(), 12);
 }
 
 #[trace("IT-020-SC-01")]
@@ -478,7 +477,7 @@ fn binding_and_unsupported_stops_never_produce_a_component() {
 
 #[trace("IT-020-SC-03")]
 #[test]
-fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
+fn exact_node_and_canonical_byte_settings_admit_and_first_excess_stops() {
     let (package, _, clause) = packages("holds(true) and holds(false)", EVENT);
     let subject = temporal_subject(&package, &clause).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
@@ -495,7 +494,6 @@ fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
     let exact = TlFormulaLimits {
         max_bytes: u64::try_from(baseline.bytes().len()).expect("length"),
         max_nodes: 3,
-        max_work: 6,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -521,27 +519,10 @@ fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
             },
         ),
         (
-            TlFormulaLimit::Work,
-            5,
-            TlFormulaLimits {
-                max_work: 5,
-                ..exact
-            },
-        ),
-        (
             TlFormulaLimit::Nodes,
             0,
             TlFormulaLimits {
                 max_nodes: 0,
-                max_work: 0,
-                ..exact
-            },
-        ),
-        (
-            TlFormulaLimit::Work,
-            0,
-            TlFormulaLimits {
-                max_work: 0,
                 ..exact
             },
         ),

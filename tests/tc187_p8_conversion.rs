@@ -2,11 +2,9 @@
 //! Original checked quantity operations and independently admitted native inputs.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    Integer, LimitKind, Outcome, Quantity, Rational, Value, ValueLimits,
-};
-use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
-use filament_specification::{vectors_of, TestCase};
+use filament_exact::{Integer, LimitKind, Outcome, Quantity, Rational, Value, ValueLimits};
+use filament_semantic_value::quantity::{QuantityTarget, convert_quantity};
+use filament_specification::{TestCase, vectors_of};
 use fsl_replay::{
     AdmittedContext, AdmittedUnit, CompileRequest, CompileUnit, DependencyInput, ReplayLimits,
     StageLimits,
@@ -89,7 +87,9 @@ fn conversion(
     n: i64,
     limits: ValueLimits,
 ) -> (Outcome<Value>, AdmittedContext) {
-    let source = format!("{HEADER} {declarations} function observe using v(): Quantity<{target}> pure {{ convert<Quantity<{target}>>({n} {source_unit}) }}");
+    let source = format!(
+        "{HEADER} {declarations} function observe using v(): Quantity<{target}> pure {{ convert<Quantity<{target}>>({n} {source_unit}) }}"
+    );
     let checked = family_checked_source::checked(&source);
     let package = checked.package();
     let context = admitted(&source);
@@ -160,7 +160,10 @@ fn conversion(
         format!("{native_outcome:?}"),
         "complete typed source/native outcome"
     );
-    assert_eq!(source_outcome, native_outcome, "typed source/native outcome");
+    assert_eq!(
+        source_outcome, native_outcome,
+        "typed source/native outcome"
+    );
     (source_outcome, context)
 }
 
@@ -171,9 +174,21 @@ fn conversion_stops(declarations: &str, from: &str, to: &str, n: i64) {
             from,
             to,
             n,
-            ValueLimits { unit_edges: edges, ..limits() },
+            ValueLimits {
+                unit_edges: edges,
+                ..limits()
+            },
         );
-        assert!(matches!(outcome, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::UnitEdges, .. })), "{outcome:?}");
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                    limit: LimitKind::UnitEdges,
+                    ..
+                })
+            ),
+            "{outcome:?}"
+        );
     }
 }
 
@@ -227,18 +242,46 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
-    bind("U10", "Convert `100 cm` to `m` with a finite value bound", "the exact tuple returns `1 m`; a tight integer bound stops without a partial quantity");
+    bind(
+        "U10",
+        "Convert `100 cm` to `m` with a finite value bound",
+        "the exact tuple returns `1 m`; a tight integer bound stops without a partial quantity",
+    );
     let (healthy, context) = conversion(LENGTH, "cm", "m", 100, limits());
     completed(healthy, &context, "m", rational(1, 1));
-    let (stopped, _) = conversion(LENGTH, "cm", "m", 100, ValueLimits { integer_bits: 6, ..limits() });
-    assert!(matches!(stopped, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::IntegerBits, .. })), "{stopped:?}");
+    let (stopped, _) = conversion(
+        LENGTH,
+        "cm",
+        "m",
+        100,
+        ValueLimits {
+            integer_bits: 6,
+            ..limits()
+        },
+    );
+    assert!(
+        matches!(
+            stopped,
+            Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                ..
+            })
+        ),
+        "{stopped:?}"
+    );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn native_normalization_uses_original_admitted_dimension_maps() {
-    bind("U02", "Normalize `(L*T)/T` and `L^0`", "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map");
-    let source = format!("{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(a: Quantity<m>, b: Quantity<s>): Boolean pure {{ true }}");
+    bind(
+        "U02",
+        "Normalize `(L*T)/T` and `L^0`",
+        "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map",
+    );
+    let source = format!(
+        "{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(a: Quantity<m>, b: Quantity<s>): Boolean pure {{ true }}"
+    );
     let context = admitted(&source);
     let l = unit(&context, "m").quantity_unit().dimension();
     let t = unit(&context, "s").quantity_unit().dimension();
@@ -248,9 +291,11 @@ fn native_normalization_uses_original_admitted_dimension_maps() {
         normalized.exponents().collect::<Vec<_>>(),
         l.exponents().collect::<Vec<_>>()
     );
-    assert!(normalized
-        .exponents()
-        .all(|(_, exponent)| exponent != &Integer::from(0_i64)));
+    assert!(
+        normalized
+            .exponents()
+            .all(|(_, exponent)| exponent != &Integer::from(0_i64))
+    );
     let empty = l.power(&Integer::from(0_i64));
     assert!(empty.is_dimensionless());
     assert_eq!(empty.exponents().count(), 0);
@@ -261,11 +306,17 @@ fn native_normalization_uses_original_admitted_dimension_maps() {
 fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
     use filament_checked::node::NodeKind;
     use filament_exact::{ArithmeticOperator, ValueType};
-    use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation, UnitScope};
+    use filament_semantic_value::quantity::{QuantityOperation, UnitScope, evaluate_quantity_unit};
 
-    bind("U02", "Normalize `(L*T)/T` and `L^0`", "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map");
+    bind(
+        "U02",
+        "Normalize `(L*T)/T` and `L^0`",
+        "respectively `L` and the empty dimension; zero exponents are absent from each retained sorted map",
+    );
     for expression in ["(1 m * 1 s) / 1 s", "1 m ^ 0"] {
-        let source = format!("{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(): Boolean pure {{ {expression} = {expression} }}");
+        let source = format!(
+            "{HEADER} {LENGTH} dimension T; unit s : T = rational(1, 1); function observe using v(): Boolean pure {{ {expression} = {expression} }}"
+        );
         let checked = family_checked_source::checked(&source);
         let package = checked.package();
         let context = admitted(&source);
@@ -302,7 +353,13 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
         let metre = Quantity::new(rational(1, 1), unit(&context, "m").id());
         let second = Quantity::new(rational(1, 1), unit(&context, "s").id());
         for (bounded, owner) in [
-            (true, support::request_owner::RequestOwner::with_limits(ValueLimits { unit_edges: 0, ..limits() })),
+            (
+                true,
+                support::request_owner::RequestOwner::with_limits(ValueLimits {
+                    unit_edges: 0,
+                    ..limits()
+                }),
+            ),
             (false, support::request_owner::RequestOwner::new()),
         ] {
             let mut source_context = owner.eval_context();
@@ -387,13 +444,24 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     assert_eq!(terms, &[(m.root(), Integer::from(1_i64))]);
                     assert_eq!(identified.unit().dimension(), m.dimension());
                 }
-                assert!(identified
-                    .unit()
-                    .dimension()
-                    .exponents()
-                    .all(|(_, exponent)| exponent != &Integer::from(0_i64)));
+                assert!(
+                    identified
+                        .unit()
+                        .dimension()
+                        .exponents()
+                        .all(|(_, exponent)| exponent != &Integer::from(0_i64))
+                );
             } else {
-                assert!(matches!(actual, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::UnitEdges, .. })), "{actual:?}");
+                assert!(
+                    matches!(
+                        actual,
+                        Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                            limit: LimitKind::UnitEdges,
+                            ..
+                        })
+                    ),
+                    "{actual:?}"
+                );
             }
         }
     }

@@ -6,16 +6,15 @@ use std::{path::PathBuf, process::Command};
 use filament_contract_ir::{
     read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedRational, CheckedSelectionRole, CheckedTerm,
-    NativeJoinBudget, SelectedFactRows,
+    SelectedFactRows,
 };
 use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
 use fsl_model_intake::package_input;
 use fsl_package::Emission;
-use fsl_replay::Cancel;
 use fsl_replay::SourceIdentity;
 use fsl_replay::{spine::SpineLimits, MonitorTarget, TimingObligationSettings};
 use fsl_semantics::library::LibraryName;
@@ -276,9 +275,15 @@ pub fn with_request(
         .unwrap();
     // Producer witness materialization has its own finite owner allowance;
     // its charges precede the independent driver preparation request.
-    let mut equality_budget = NativeJoinBudget::new(100_000_000, 8 * 1024 * 1024)
-        .with_read_storage_limit(8 * 1024 * 1024);
-    let equality = fsl_package::equality_witness(fixture.emission(), package, &mut equality_budget)
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(ValueLimits::default(), cancel);
+    let storage = StorageBudget::new(StorageClass::Workspace, 8 * 1024 * 1024);
+    let equality = fsl_package::equality_witness(
+        fixture.emission(),
+        package,
+        &bounds,
+        &storage,
+    )
         .expect("native equality witness materialization within the fixture allowance");
     assert_eq!(
         equality.facts().len(),
@@ -329,7 +334,6 @@ pub fn with_request(
             equality_facts: equality.facts(),
         },
         limits: MonitorPreparationLimits {
-            work: 100_000_000,
             storage: 8 * 1024 * 1024,
         },
     };
@@ -344,6 +348,5 @@ pub fn read_limits() -> CheckedPackageReadLimits {
         edges: 1_000_000,
         occurrences: 1_000_000,
         diagnostics: 1_000,
-        work: 100_000_000,
     }
 }

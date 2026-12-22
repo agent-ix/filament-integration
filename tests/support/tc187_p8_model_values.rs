@@ -3,13 +3,13 @@
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_model_intake::package_input;
-use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
+use fsl_package::wire_id::structural_id;
 use fsl_semantics::{
     check::{AssemblyRefusal, PackageDeclarations},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
 pub const RF: &str = "dimension R::Time ~ F::Time by 1 R::s = 1000 F::ms;";

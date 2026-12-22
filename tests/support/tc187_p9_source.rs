@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
 use filament_semantic_value::unit::UnitGraph;
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_replay::spine::{self, CheckedUnit};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
@@ -89,7 +89,11 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
     )
     .expect("original quantity source checks")
     .into_value();
-    Original { package, units, keys }
+    Original {
+        package,
+        units,
+        keys,
+    }
 }
 
 /// Evaluate the original closed body or its actual left checked child.
@@ -100,7 +104,9 @@ pub fn evaluate(
     owner: &RequestOwner,
 ) -> filament_eval::Evaluation {
     let graph = original.package.package().checker_record();
-    let identity = graph.function_identity(name).expect("original function identity");
+    let identity = graph
+        .function_identity(name)
+        .expect("original function identity");
     let function = graph
         .checked()
         .functions()
@@ -128,5 +134,7 @@ pub fn evaluate(
 }
 
 fn source_text(extra: &str, functions: &str) -> String {
-    format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{UNITS}\n{extra}\n{functions}")
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{UNITS}\n{extra}\n{functions}"
+    )
 }

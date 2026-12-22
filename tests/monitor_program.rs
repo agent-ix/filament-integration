@@ -9,9 +9,10 @@ use filament_contract_runtime::monitor::{
     StepResource, TypeBinding,
 };
 use filament_exact::{
-    CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth, Integer,
-    IntegerInterval, MemberId, MemberOwner, NodeKey, OrderingOperator, Presence, Rational,
-    ScalarLimits, TextProfile, TextType, UnionMember, Value, ValueType,
+    Bounds, Cancel, CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth,
+    Integer, IntegerInterval, MemberId, MemberOwner, NodeKey, OrderingOperator, PhysicalStop,
+    Presence, Rational, ScalarLimits, StorageBudget, StorageClass, Stop, TextProfile, TextType,
+    UnionMember, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     declaration::{
@@ -6422,6 +6423,30 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
             inputs: &captures,
         })
         .unwrap();
+    let step_snapshot = first_step.results().clone();
+    let before_budget = first_monitor.step_budget();
+    let refused = first_monitor
+        .set_step_budget(StepBudget {
+            retained_bytes: 1,
+            ..execution_budget()
+        })
+        .expect_err("a live MonitorStep keeps its retained storage reserved");
+    assert_eq!(refused.code, MonitorFailureCode::Resource);
+    assert_eq!(refused.resource.unwrap().resource, StepResource::Storage);
+    assert_eq!(first_monitor.step_budget(), before_budget);
+    assert_eq!(first_step.results(), &step_snapshot);
+    let shrink = StepBudget {
+        retained_bytes: 100_000,
+        ..execution_budget()
+    };
+    first_monitor
+        .set_step_budget(shrink)
+        .expect("a smaller retained ceiling admits the live aggregate");
+    assert_eq!(first_monitor.step_budget(), shrink);
+    first_monitor
+        .set_step_budget(execution_budget())
+        .expect("growth preserves the live step storage owner");
+    assert_eq!(first_step.results(), &step_snapshot);
     let second_step = second_monitor
         .event(Event {
             reading: Reading {
@@ -6437,7 +6462,6 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         second_step.program().layout().subject,
         "foreign selected subject"
     );
-    drop(first_monitor);
     drop(second_monitor);
     drop(first);
     drop(second);
@@ -6451,6 +6475,10 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         &first_owner.upgrade().unwrap()
     ));
     drop(first_step);
+    first_monitor
+        .set_step_budget(shrink)
+        .expect("released step storage permits the retained ceiling to shrink again");
+    drop(first_monitor);
     assert!(first_owner.upgrade().is_none());
     // The probe is now the sole original owner; the result released its holder.
     assert_eq!(filament_exact::ValueArc::strong_count(&original), 1);
@@ -7036,6 +7064,82 @@ fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
 
     let program = Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().root, root);
+}
+
+#[trace("TC-098", "IT-018-SC-16")]
+#[test]
+fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() {
+    let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+    let ample = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+    let program = Program::try_new(parts(), &bounds, &ample)
+        .expect("baseline program allocates under ample caller storage");
+    let retained = ample.live();
+    assert!(retained > 0);
+    drop(program);
+    assert_eq!(ample.live(), 0, "dropping Program releases its retained owner");
+
+    let bound = retained - 1;
+    let storage = StorageBudget::new(StorageClass::Workspace, bound);
+    let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+    let refusal = Program::try_new(parts(), &bounds, &storage)
+        .expect_err("the final Program owner needs its complete retained storage");
+    assert_eq!(refusal.code, ProgramRefusalCode::Storage);
+    assert_eq!(refusal.node, None, "the final owner has no expression locus");
+    assert!(refusal.membership_failure.is_none());
+    assert!(matches!(
+        refusal.storage_failure,
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound: actual,
+            ..
+        })) if actual == bound
+    ));
+    assert_eq!(storage.live(), 0, "failed final ownership releases partial retention");
+}
+
+#[trace("TC-098", "IT-018-SC-16")]
+#[test]
+fn retained_construction_and_final_owner_allocator_denials_are_typed() {
+    let mut construction_denial = false;
+    let mut last_denial_was_final_owner = false;
+    for successful_allocations in 0..128 {
+        let input = parts();
+        let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+        arm(successful_allocations);
+        let result = Program::try_new(input, &bounds, &storage);
+        let denied = disarm();
+        match (result, denied) {
+            (Ok(program), None) => {
+                drop(program);
+                assert!(
+                    construction_denial,
+                    "a retained construction allocation was not denied"
+                );
+                assert!(last_denial_was_final_owner, "final Program owner allocation was not denied");
+                return;
+            }
+            (Err(refusal), Some(bytes)) => {
+                assert!(bytes > 0);
+                last_denial_was_final_owner = false;
+                if refusal.code == ProgramRefusalCode::Storage {
+                    match refusal.storage_failure {
+                        Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
+                            assert_eq!(usize::try_from(requested_bytes).ok(), Some(bytes));
+                            if refusal.node.is_none() {
+                                last_denial_was_final_owner = true;
+                            } else {
+                                construction_denial = true;
+                            }
+                        }
+                        other => panic!("allocator denial retains its physical cause: {other:?}"),
+                    }
+                }
+            }
+            _ => panic!("allocator outcome was inconsistent with one denied allocation"),
+        }
+    }
+    panic!("Program construction did not finish within 128 allocation sites");
 }
 
 fn ieee_type_collection(kind: CollectionKind) -> ValueType {
