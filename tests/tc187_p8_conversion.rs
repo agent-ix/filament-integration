@@ -74,7 +74,7 @@ fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
         .filter(|unit| unit.qualified_name().iter().eq([&name]))
         .collect::<Vec<_>>();
     let [unit] = matches.as_slice() else {
-        panic!("one original declared unit {name}");
+        panic!("one original declared unit {:?}", name.as_str());
     };
     unit
 }
@@ -161,11 +161,12 @@ fn conversion(
     let native_outcome = lift(native, |conversion| {
         let (quantity, identified) = conversion
             .identified_quantity(
-                filament_canonical::Limits::default(),
+                filament_canonical::Limits::new(owner.workspace.bound()),
                 &owner.bounds,
                 &owner.workspace,
             )
-            .expect("exact native handoff");
+            .expect("exact native handoff")
+            .expect("exact conversion has an identified quantity");
         assert_eq!(identified.id(), unit(&context, target).id());
         Value::Quantity(quantity)
     });
@@ -400,7 +401,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                         scope.resolve(&metre).expect("admitted metre"),
                         &Integer::from(0_i64),
                     ),
-                    filament_canonical::Limits::default(),
+                    filament_canonical::Limits::new(owner.workspace.bound()),
                     &owner.bounds,
                     &owner.workspace,
                 )
@@ -417,7 +418,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                         scope.resolve(&metre).expect("admitted metre"),
                         scope.resolve(&second).expect("admitted second"),
                     ),
-                    filament_canonical::Limits::default(),
+                    filament_canonical::Limits::new(owner.workspace.bound()),
                     &owner.bounds,
                     &owner.workspace,
                 )
@@ -434,7 +435,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                                     .expect("genuine returned product unit"),
                                 scope.resolve(&second).expect("admitted second"),
                             ),
-                            filament_canonical::Limits::default(),
+                            filament_canonical::Limits::new(owner.workspace.bound()),
                             &owner.bounds,
                             &owner.workspace,
                         )
@@ -456,6 +457,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 "{expression} typed source/native outcome"
             );
             if !bounded {
+                let identified = identified.expect("completed native unit");
                 let Outcome::Completed(Value::Quantity(quantity)) = actual else {
                     panic!("healthy subtree completes");
                 };

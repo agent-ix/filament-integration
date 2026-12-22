@@ -125,8 +125,6 @@ pub fn checked(body: &str, clock: bool) -> CheckedPackage {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
-                &owner.bounds,
-                &owner.workspace,
             )
             .expect("original quantity source checks"),
     )

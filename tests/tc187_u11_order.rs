@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 U11 first-defect ordering through FSL intake.
 
-use filament_exact::{Integer, Rational};
-use filament_specification::{vectors_of, TestCase};
+use filament_exact::{Integer, Rational, StorageBox};
+use filament_specification::{TestCase, vectors_of};
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
+
+mod support;
 
 fn vector(id: &str, inputs: &[&str], expectations: &[&str]) {
     let matches: Vec<_> = vectors_of(TestCase::Tc187)
@@ -43,12 +45,15 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let result = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-order".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (
         source,
@@ -75,6 +80,19 @@ fn edge(from: &str, to: &str) -> TopologyRetained {
         from: from.to_owned(),
         to: to.to_owned(),
     }
+}
+
+fn retained_rational(numerator: i64, denominator: i64) -> StorageBox<Rational> {
+    let owner = support::request_owner::RequestOwner::new();
+    let value = Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("retained topology rational admits");
+    StorageBox::admitted(value, &owner.bounds, &owner.workspace)
+        .expect("retained topology storage admits")
 }
 
 fn assert_first(id: &str, declarations: &str, cause: AssemblyCause, code: &str, selected: &str) {
@@ -105,10 +123,7 @@ fn public_u11h_zero_scale_precedes_unknown_target_in_one_unit() {
         "dimension L; unit m : L = rational(1, 1); unit z : L = rational(0, 1) * nothing;",
         AssemblyCause::UnitGraphTopology {
             fault: TopologyFault::ZeroScale,
-            retained: vec![
-                unit("z"),
-                TopologyRetained::Scale(Rational::from_integer(Integer::zero())),
-            ],
+            retained: vec![unit("z"), TopologyRetained::Scale(retained_rational(0, 1))],
         },
         "invalid_package/invalid-value",
         "z",

@@ -17,12 +17,12 @@ use filament_exact::{
 use filament_semantic_value::{
     checking::CheckingLimits,
     quantity::{
-        compare_quantity, convert_quantity, evaluate_quantity_unit, QuantityOperation,
-        QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        compare_quantity, convert_quantity, evaluate_quantity_unit,
     },
 };
-use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
+use fsl_package::wire_id::structural_id;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     PackageDeclarations,
@@ -97,11 +97,11 @@ fn native_units() -> PackageDeclarations {
     )
     .expect("original native units")
 }
-fn original_local(
-    package: &PackageDeclarations,
+fn original_local<'a>(
+    package: &'a PackageDeclarations,
     source: &str,
     name: &str,
-) -> &filament_semantic_value::unit::Unit {
+) -> &'a filament_semantic_value::unit::Unit {
     let keys: Vec<_> = package
         .nominal_spans
         .iter()
@@ -224,7 +224,7 @@ fn u36_native_incompatibility_preserves_typed_refusals() {
                 table.resolve(&rq).expect("R"),
                 table.resolve(&fq).expect("F")
             ),
-            filament_canonical::Limits::default(),
+            filament_canonical::Limits::new(owner.workspace.bound()),
             &owner.bounds,
             &owner.workspace,
         ),
@@ -311,7 +311,11 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
         ),
         "entire typed quantity outcome"
     );
-    assert_eq!(outcome, actual, "typed source/native value outcome");
+    assert_eq!(
+        format!("{outcome:?}"),
+        format!("{actual:?}"),
+        "typed source/native value outcome"
+    );
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
@@ -379,7 +383,7 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
         let owner = support::request_owner::RequestOwner::new();
         let Outcome::Completed((quantity, unit)) = evaluate_quantity_unit(
             operation,
-            filament_canonical::Limits::default(),
+            filament_canonical::Limits::new(owner.workspace.bound()),
             &owner.bounds,
             &owner.workspace,
         )
@@ -459,7 +463,7 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
             scope.resolve(&three).expect("R three"),
             scope.resolve(&one).expect("R one"),
         ),
-        filament_canonical::Limits::default(),
+        filament_canonical::Limits::new(owner.workspace.bound()),
         &owner.bounds,
         &owner.workspace,
     )
@@ -474,7 +478,7 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
             scope.resolve(&product).expect("actual formed product"),
             scope.resolve(&one).expect("R one"),
         ),
-        filament_canonical::Limits::default(),
+        filament_canonical::Limits::new(owner.workspace.bound()),
         &owner.bounds,
         &owner.workspace,
     )
@@ -516,11 +520,12 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     };
     let (result, unit) = converted
         .identified_quantity(
-            filament_canonical::Limits::default(),
+            filament_canonical::Limits::new(owner.workspace.bound()),
             &owner.bounds,
             &owner.workspace,
         )
-        .expect("exact original native conversion handoff");
+        .expect("exact original native conversion handoff")
+        .expect("conversion has an identified quantity");
     assert_eq!(result, Quantity::new(exact(3), d.id()));
     assert_eq!(unit.unit(), scope.get(d.id()).expect("original Dur target"));
     agree(&package, true, &Outcome::Completed(result));
@@ -568,7 +573,7 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
             reciprocal(ratio)
         };
         assert_eq!(row.dimensions, keys);
-        assert_eq!(row.root_scale, expected_scale);
+        assert_eq!(&*row.root_scale, &expected_scale);
         let (root, _) = classes
             .class(
                 dimension(&original, &source, names[0]),
@@ -764,7 +769,7 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
         panic!("one original Torque/Energy relation");
     };
     assert_eq!(row.span, span(&source, TE));
-    assert_eq!(row.root_scale, exact(1));
+    assert_eq!(&*row.root_scale, &exact(1));
     let mut pair = [torque.dimension_node(), energy.dimension_node()];
     pair.sort();
     assert_eq!(row.dimensions, pair);
@@ -951,7 +956,7 @@ fn characterize_missing_equivalent_conversion(
     } else {
         reciprocal(&exact(ratio))
     };
-    assert_eq!(row.root_scale, expected_scale);
+    assert_eq!(&*row.root_scale, &expected_scale);
     let context = model::checked(equivalence, clock);
     let table = context.checker_record().scope().types().units();
     assert_eq!(
