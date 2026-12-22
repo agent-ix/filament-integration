@@ -6380,7 +6380,7 @@ fn dispatch_checks_each_independent_context_component_before_executing() {
 }
 
 #[test]
-#[trace("IT-018-SC-14", "interface-012-AC-4")]
+#[trace("IT-018-SC-14", "interface-012-AC-4", "FR-276")]
 fn dispatch_results_retain_original_value_and_distinguish_foreign_program_association() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let first = parts();
@@ -6987,7 +6987,7 @@ fn denied_owner_type_walk(input: &ProgramParts) -> (StorageRequest, usize) {
     (request, bytes)
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn first_layout_type_allocation_returns_native_membership_then_retries() {
     let input = parts();
@@ -7012,7 +7012,7 @@ fn first_layout_type_allocation_returns_native_membership_then_retries() {
     assert_eq!(program.layout().state.key, state_key);
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     // Five Layout owner walks precede the RT scratch reservation. The four
@@ -7044,7 +7044,7 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     }
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     let input = parts();
@@ -7066,7 +7066,7 @@ fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     assert_eq!(program.layout().root, root);
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() {
     let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
@@ -7097,7 +7097,7 @@ fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() 
     assert_eq!(storage.live(), 0, "failed final ownership releases partial retention");
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn retained_construction_and_final_owner_allocator_denials_are_typed() {
     let mut construction_denial = false;
