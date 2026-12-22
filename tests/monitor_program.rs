@@ -4,9 +4,9 @@
 
 use filament_contract_runtime::exact::CheckCause;
 use filament_contract_runtime::monitor::{
-    Buffer, BuildPlan, Entries, Expression, ExpressionId, Function, FunctionId, Layout, LocalId,
-    MonitorFailureCode, Operation, Program, ProgramParts, ProgramRefusalCode, StepBudget,
-    StepResource, TypeBinding, build,
+    Buffer, BuildPlan, Entries, Event, Expression, ExpressionId, Function, FunctionId, Layout,
+    LocalId, Monitor, MonitorFailure, MonitorFailureCode, Operation, Program, ProgramParts,
+    ProgramRefusalCode, StepBudget, StepResource, TypeBinding, Watermark, build as runtime_build,
 };
 use filament_exact::{
     Bounds, Cancel, CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth,
@@ -17,7 +17,8 @@ use filament_exact::{
 use filament_semantic_value::{
     declaration::{
         CompositeDeclaration, CompositeShape, EnvironmentError, EqualityOperand, EqualityOperator,
-        FieldDeclaration, TypeCheckError, TypeEnvironment, UnionMemberDeclaration,
+        FieldDeclaration, TypeCheckError, TypeEnvironment, TypeEnvironmentLimits,
+        UnionMemberDeclaration,
     },
     enumeration::EnumMemberIndex,
     quantity::UnitTable,
@@ -25,7 +26,10 @@ use filament_semantic_value::{
 };
 use fsv_failing_allocator::{FailingAllocator, arm, disarm};
 use ix_trace_rs::{string_edge, trace};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -41,6 +45,46 @@ fn program(
     Program::try_new(parts, &owner.bounds, &owner.workspace)
 }
 
+struct TestMonitor {
+    monitor: Monitor,
+    owner: support::request_owner::RequestOwner,
+}
+
+impl Deref for TestMonitor {
+    type Target = Monitor;
+
+    fn deref(&self) -> &Self::Target {
+        &self.monitor
+    }
+}
+
+impl DerefMut for TestMonitor {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.monitor
+    }
+}
+
+impl TestMonitor {
+    fn event(
+        &mut self,
+        event: Event<'_>,
+    ) -> Result<filament_contract_runtime::monitor::MonitorStep, MonitorFailure> {
+        self.monitor.event(event, &self.owner.cancel)
+    }
+
+    fn watermark(
+        &mut self,
+        watermark: Watermark<'_>,
+    ) -> Result<filament_contract_runtime::monitor::MonitorStep, MonitorFailure> {
+        self.monitor.watermark(watermark, &self.owner.cancel)
+    }
+}
+
+fn build(plan: BuildPlan) -> Result<TestMonitor, MonitorFailure> {
+    let owner = request_owner();
+    runtime_build(plan, &owner.cancel).map(|monitor| TestMonitor { monitor, owner })
+}
+
 fn form_collection(collection_type: &CollectionType, values: Vec<Value>) -> Value {
     let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
         value_occurrences: 10_000,
@@ -49,6 +93,39 @@ fn form_collection(collection_type: &CollectionType, values: Vec<Value>) -> Valu
     filament_exact::form_collection(collection_type, values, &owner.bounds, &owner.workspace)
         .completed()
         .expect("authored collection admits under request bounds")
+}
+
+fn copy_type(value_type: &ValueType) -> ValueType {
+    let owner = request_owner();
+    value_type
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test type copies under its request owner")
+}
+
+fn collection_value_type(collection_type: &CollectionType) -> ValueType {
+    let owner = request_owner();
+    let collection_type = collection_type
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test collection type copies under its request owner");
+    ValueType::collection(collection_type, &owner.bounds, &owner.workspace)
+        .expect("test collection type admits under its request owner")
+}
+
+fn identifier(text: &str) -> Result<Identifier, Stop> {
+    let owner = request_owner();
+    Identifier::construct(text.to_owned(), &owner.bounds, &owner.workspace)
+}
+
+fn integer_interval(lower: Integer, upper: Integer) -> Result<IntegerInterval, Stop> {
+    let owner = request_owner();
+    IntegerInterval::construct(lower, upper, &owner.bounds, &owner.workspace)
+}
+
+fn share_composite(value: &Value) -> Value {
+    let Value::Composite(value) = value else {
+        panic!("the fixture value is a composite")
+    };
+    Value::Composite(ValueArc::clone(value))
 }
 
 fn assert_value_limit(stop: &Stop, kind: LimitKind, bound: u64, needed: u64) {
@@ -127,10 +204,11 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
 }
 
 fn key(name: &str) -> NodeKey {
-    static KEYS: std::sync::OnceLock<BTreeMap<String, NodeKey>> = std::sync::OnceLock::new();
+    static KEYS: std::sync::OnceLock<BTreeMap<String, serde_json::Value>> =
+        std::sync::OnceLock::new();
     let key = KEYS.get_or_init(|| {
         let package = admitted();
-        let mut keys: BTreeMap<String, NodeKey> = IDENTITIES.iter().map(|(label, declaration)| {
+        let mut keys: BTreeMap<String, serde_json::Value> = IDENTITIES.iter().map(|(label, declaration)| {
             let nodes: Vec<_> = package.resolved_graph().nodes.iter().filter(|node| {
                 matches!(&node.owner, Some(filament_contract_ir::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
                     && node.declaration.as_ref().is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == *declaration))
@@ -147,16 +225,21 @@ fn key(name: &str) -> NodeKey {
                 _ => "record",
             };
             assert_eq!(node.semantic_form.as_ref(), expected_form, "retain declaration meaning for {declaration}");
-            let key = admitted_key(&node.node_id);
+            let key = package
+                .structural_key(&node.node_id)
+                .expect("node ID belongs to the admitted package");
+            let key = serde_json::to_value(key).expect("structural key serializes");
             ((*label).to_owned(), key)
         }).collect();
         let step_node = package.resolved_graph().nodes.iter().find(|node| {
-            admitted_key(&node.node_id) == keys["step"]
+            node.declaration
+                .as_ref()
+                .is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == "Step"))
         }).expect("Step declaration retains its admitted tuple body");
         let body = serde_json::to_value(&step_node.body).unwrap();
         assert_eq!(body["term"], "aggregate");
-        let results = admitted_key_from_wire(&body["members"][1]["target"]);
-        assert_ne!(results, key("step"), "diagnostic plan identity is distinct");
+        let results = body["members"][1]["target"].clone();
+        assert_ne!(results, keys["step"], "diagnostic plan identity is distinct");
         keys.insert("results".to_owned(), results.clone());
         // This diagnostic layout key tests storage, not temporal-plan admission.
         keys.insert("monitor_plan".to_owned(), results);
@@ -165,7 +248,7 @@ fn key(name: &str) -> NodeKey {
     .get(name)
     .unwrap_or_else(|| panic!("missing source identity {name}"));
     let owner = request_owner();
-    key.checked_copy(&owner.bounds, &owner.workspace)
+    fsl_foundation::node_wire::node_key_from_json(key, &owner.bounds, &owner.workspace)
         .expect("static identity key copies under owner")
 }
 
@@ -428,7 +511,7 @@ fn state_probe_declarations(
     };
     let suffix = || {
         vec![
-            ("activations", activations.clone()),
+            ("activations", copy_type(activations)),
             ("event_position", ValueType::Integer),
         ]
     };
@@ -437,21 +520,21 @@ fn state_probe_declarations(
         (
             "state-buffered",
             vec![
-                ("buffer_0", activations.clone()),
-                ("buffer_1", activations.clone()),
+                ("buffer_0", copy_type(activations)),
+                ("buffer_1", copy_type(activations)),
             ],
             suffix(),
         ),
         (
             "state-missing-position",
             vec![],
-            vec![("activations", activations.clone())],
+            vec![("activations", copy_type(activations))],
         ),
         (
             "state-text-position",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 (
                     "event_position",
                     ValueType::Text(TextType::new(0, 8, TextProfile::Nfc).unwrap()),
@@ -462,7 +545,7 @@ fn state_probe_declarations(
             "state-boolean-position",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 ("event_position", ValueType::Boolean),
             ],
         ),
@@ -471,21 +554,21 @@ fn state_probe_declarations(
             vec![],
             vec![
                 ("event_position", ValueType::Integer),
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
             ],
         ),
         (
             "state-extra-field",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 ("event_position", ValueType::Integer),
                 ("spare", ValueType::Boolean),
             ],
         ),
         (
             "state-bad-buffer-name",
-            vec![("buffer_00", activations.clone())],
+            vec![("buffer_00", copy_type(activations))],
             suffix(),
         ),
         (
@@ -524,7 +607,7 @@ fn state_probe_declarations(
         "step-buffered",
         CompositeShape::Tuple(vec![
             ValueType::Composite(key("state-buffered")),
-            results.clone(),
+            copy_type(results),
         ]),
     ));
     declarations.push(CompositeDeclaration::new(
@@ -532,7 +615,7 @@ fn state_probe_declarations(
         "step-missing-position",
         CompositeShape::Tuple(vec![
             ValueType::Composite(key("state-missing-position")),
-            results.clone(),
+            copy_type(results),
         ]),
     ));
     declarations
@@ -569,22 +652,23 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         ValueType::Composite(key("result")),
         None,
     );
-    let results = ValueType::collection(results_type.clone());
+    let results = collection_value_type(&results_type);
     let step_result = ValueType::Composite(key(step_name));
     let activation_type = CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Composite(key("activation")),
         None,
     );
-    let activations = ValueType::collection(activation_type.clone());
-    let types = TypeEnvironment::new(
+    let activations = collection_value_type(&activation_type);
+    let owner = request_owner();
+    let types = TypeEnvironment::bounded(
         [
             record(
                 "state",
                 vec![
                     ("now", ValueType::Integer),
                     ("history_start", ValueType::Integer),
-                    ("activations", activations.clone()),
+                    ("activations", copy_type(&activations)),
                     ("event_position", ValueType::Integer),
                 ],
             ),
@@ -626,12 +710,12 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                 "state-choice",
                 CompositeShape::Union(vec![
                     UnionMemberDeclaration::resolved(
-                        Identifier::new("Chosen").unwrap(),
+                        identifier("Chosen").unwrap(),
                         vec![ValueType::Composite(key("state"))],
                     ),
-                    UnionMemberDeclaration::resolved(Identifier::new("Empty").unwrap(), vec![]),
+                    UnionMemberDeclaration::resolved(identifier("Empty").unwrap(), vec![]),
                     UnionMemberDeclaration::resolved(
-                        Identifier::new("Pair").unwrap(),
+                        identifier("Pair").unwrap(),
                         vec![
                             ValueType::Composite(key("state")),
                             ValueType::Composite(key("state")),
@@ -656,7 +740,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                     ]
                     .into_iter()
                     .map(|(name, positions)| {
-                        UnionMemberDeclaration::resolved(Identifier::new(name).unwrap(), positions)
+                        UnionMemberDeclaration::resolved(identifier(name).unwrap(), positions)
                     })
                     .collect(),
                 ),
@@ -712,7 +796,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                 "bounded-integer-pair",
                 CompositeShape::Tuple(vec![
                     ValueType::Int(
-                        IntegerInterval::new(Integer::zero(), Integer::from(10_u64)).unwrap(),
+                        integer_interval(Integer::zero(), Integer::from(10_u64)).unwrap(),
                     ),
                     ValueType::Boolean,
                 ]),
@@ -726,16 +810,34 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
             CompositeDeclaration::new(
                 key("step"),
                 "step",
-                CompositeShape::Tuple(vec![ValueType::Composite(key("state")), results.clone()]),
+                CompositeShape::Tuple(vec![
+                    ValueType::Composite(key("state")),
+                    copy_type(&results),
+                ]),
             ),
         ]
         .into_iter()
         .chain(state_probe_declarations(&activations, &results)),
         [],
+        TypeEnvironmentLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("admit diagnostic nominal declarations");
-    let zero = Rational::from_integer(Integer::zero());
-    let one = Rational::from_integer(Integer::one());
+    let zero = Rational::from_parts(
+        &Integer::zero(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
+    let one = Rational::from_parts(
+        &Integer::one(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
     let types = types.with_units(admitted_time_units());
     let mut fields = vec![
         ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
@@ -762,10 +864,17 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
             FieldValue::Present(Value::Integer(Integer::zero())),
         ));
     }
-    let state_value = types.record(key(state_name), fields).unwrap();
+    let state_value = types
+        .record(key(state_name), fields, &owner.bounds, &owner.workspace)
+        .unwrap();
     let result_value = form_collection(&results_type, vec![]);
     let step_value = types
-        .tuple(key(step_name), vec![state_value.clone(), result_value])
+        .tuple(
+            key(step_name),
+            vec![share_composite(&state_value), result_value],
+            &owner.bounds,
+            &owner.workspace,
+        )
         .unwrap();
     let names = match profile {
         FixtureState::Current => ["init", "event", "watermark", "gap"],
@@ -785,22 +894,22 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
     let function_keys = names.map(key);
     let signatures = [
         vec![],
-        vec![state.clone(), ValueType::Integer, inputs.clone()],
-        vec![state.clone(), ValueType::Integer, scope.clone()],
-        vec![state.clone(), ValueType::Integer],
+        vec![copy_type(&state), ValueType::Integer, copy_type(&inputs)],
+        vec![copy_type(&state), ValueType::Integer, copy_type(&scope)],
+        vec![copy_type(&state), ValueType::Integer],
     ];
     let mut expressions = Vec::new();
     let mut functions = Vec::new();
     for (index, (source, parameters)) in function_keys.into_iter().zip(signatures).enumerate() {
         let (value_type, value) = if index == 0 {
-            (state.clone(), state_value.clone())
+            (copy_type(&state), share_composite(&state_value))
         } else {
-            (step_result.clone(), step_value.clone())
+            (copy_type(&step_result), share_composite(&step_value))
         };
         expressions.push(Expression {
-            key: source.clone(),
+            key: key(names[index]),
             body_path: vec![0],
-            value_type: value_type.clone(),
+            value_type: copy_type(&value_type),
             operation: Operation::Literal(value),
         });
         functions.push(Function {
@@ -1336,6 +1445,7 @@ fn execution_budget() -> StepBudget {
         scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
+        scratch_bytes: 1_000_000,
         retained_bytes: 1_000_000,
     }
 }
@@ -3183,7 +3293,7 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
         .find(|node| matches!(node.operation, Operation::IntegerAdd { .. }))
         .unwrap();
     arithmetic.value_type =
-        ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap());
+        ValueType::Int(integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap());
     let failure = build(BuildPlan {
         program: program(input).unwrap(),
         budget: execution_budget(),
@@ -3204,7 +3314,7 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
     };
     assert_eq!(
         target,
-        IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap()
+        integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap()
     );
 }
 
@@ -3397,7 +3507,7 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
     let Value::Collection(collection) = &activations else {
         panic!("activation sequence");
     };
-    let activation_type = ValueType::collection(collection.collection_type().clone());
+    let activation_type = collection_value_type(collection.collection_type());
     let activations = lexical_expression(
         &mut input,
         "construct-init",
@@ -3653,9 +3763,7 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
             lexical_expression(
                 &mut input,
                 "construct-init",
-                ValueType::Int(
-                    IntegerInterval::new(Integer::zero(), Integer::from(100_u64)).unwrap(),
-                ),
+                ValueType::Int(integer_interval(Integer::zero(), Integer::from(100_u64)).unwrap()),
                 Operation::Literal(Value::Integer(Integer::from(99_u64))),
             )
         };
@@ -3773,7 +3881,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
 }
 
 fn integer_sequence_type() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         None,
@@ -3937,7 +4045,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
         let sequence = if flatten {
             let first = sequence_literals(&mut input, "sequence-init", &[3, 1]);
             let second = sequence_literals(&mut input, "sequence-init", &[3]);
-            let outer = ValueType::collection(CollectionType::new(
+            let outer = collection_value_type(&CollectionType::new(
                 CollectionKind::Sequence,
                 integer_sequence_type(),
                 None,
@@ -4711,7 +4819,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
     for equal in [true, false] {
         let mut input = standard_parts("equality-init");
         let bounded =
-            ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(10_u64)).unwrap());
+            ValueType::Int(integer_interval(Integer::zero(), Integer::from(10_u64)).unwrap());
         let left = standard_literal(
             &mut input,
             "equality-init",
@@ -5106,7 +5214,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     let failure = build(BuildPlan {
         program: ValueArc::clone(&union_program),
         budget: StepBudget {
-            retained_bytes: 0,
+            scratch_bytes: 0,
             ..execution_budget()
         },
     })
@@ -5218,7 +5326,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     let last = state_at(&input, 99);
     let first = standard_literal(&mut input, "fold-init", state.clone(), first);
     let last = standard_literal(&mut input, "fold-init", state.clone(), last);
-    let sequence_type = ValueType::collection(CollectionType::new(
+    let sequence_type = collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         state.clone(),
         None,
@@ -5289,7 +5397,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     lexical_expression(
         &mut input,
         "sequence-init",
-        ValueType::collection(CollectionType::new(
+        collection_value_type(&CollectionType::new(
             CollectionKind::OrderedSet,
             ValueType::Integer,
             None,
@@ -5305,7 +5413,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     );
     let mut input = standard_parts("sequence-init");
     let sequence = sequence_literals(&mut input, "sequence-init", &[1, 2, 3]);
-    input.expressions[sequence.0].value_type = ValueType::collection(CollectionType::new(
+    input.expressions[sequence.0].value_type = collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
@@ -5479,7 +5587,7 @@ fn dispatch_parts() -> ProgramParts {
                     let Value::Collection(collection) = value else {
                         panic!("activations");
                     };
-                    ValueType::collection(collection.collection_type().clone())
+                    collection_value_type(collection.collection_type())
                 } else {
                     ValueType::Integer
                 };
@@ -6498,7 +6606,7 @@ fn event_position_parts() -> ProgramParts {
     let FieldValue::Present(Value::Collection(activations)) = &initial.slots()[2] else {
         panic!("source activations");
     };
-    let activations_type = ValueType::collection(activations.collection_type().clone());
+    let activations_type = collection_value_type(activations.collection_type());
     let empty_activations = Value::Collection(activations.clone());
     let Operation::Literal(Value::Composite(step)) = &input.expressions[1].operation else {
         panic!("source Step");
@@ -7175,7 +7283,7 @@ fn retained_construction_and_final_owner_allocator_denials_are_typed() {
 }
 
 fn ieee_type_collection(kind: CollectionKind) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         kind,
         ValueType::option(ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
         None,
@@ -7264,7 +7372,7 @@ fn native_type_projection_keeps_physical_stops_distinct() {
 const SEQ_HELPER: FunctionId = FunctionId(4);
 
 fn seq_booleans() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Boolean,
         None,
@@ -7272,7 +7380,7 @@ fn seq_booleans() -> ValueType {
 }
 
 fn seq_integers() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         None,
@@ -7285,6 +7393,7 @@ fn seq_budget() -> StepBudget {
         scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
+        scratch_bytes: 1_000_000,
         retained_bytes: 1_000_000,
     }
 }
@@ -7967,7 +8076,7 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
         fx
     };
     let starved = StepBudget {
-        retained_bytes: 0,
+        scratch_bytes: 0,
         ..seq_budget()
     };
     assert_eq!(

@@ -11,7 +11,7 @@ use filament_contract_ir::{
 use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
-use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Cancel, Integer, Rational, ValueLimits};
 use fsl_analyze::monitor_root::{PlanRoot, PlanRootRequest, emit_plan_root};
 use fsl_model_intake::package_input;
 use fsl_package::Emission;
@@ -62,12 +62,27 @@ impl Fixture {
 
 /// Produce and strictly admit a selected clause with the requested companion source.
 pub fn fixture(selected: &str, counter: &'static str, additional_clause: &str) -> Fixture {
+    let owner = crate::support::request_owner::RequestOwner::new();
     let target = MonitorTarget {
         counter: counter.to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: Rational::from_integer(Integer::zero()),
-        max_event_rate: Some(Rational::from_integer(Integer::from(2_u64))),
+        uncertainty: Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("zero uncertainty admits"),
+        max_event_rate: Some(
+            Rational::from_parts(
+                &Integer::from(2_u64),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("event rate admits"),
+        ),
         max_reading_gap: 100,
         max_activations: 8,
     };
@@ -104,6 +119,7 @@ pub fn try_fixture_for(
     time_unit: &str,
     target: &MonitorTarget,
 ) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
+    let owner = crate::support::request_owner::RequestOwner::new();
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--locked", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -152,7 +168,7 @@ pub fn try_fixture_for(
     .unwrap();
     let document_value: serde_json::Value = serde_json::from_slice(&document).unwrap();
     let identity = document_value["package"]["identity"].as_str().unwrap();
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = package_input([document.as_slice()], &owner.bounds, &owner.workspace).unwrap();
     let text = format!(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -184,7 +200,7 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
             target,
             settings: &TimingObligationSettings::default(),
         },
-        &Cancel::new(),
+        &owner.cancel,
     )?;
     let mut evidence = root.emission().evidence().clone();
     let original_document = packages
@@ -275,11 +291,14 @@ pub fn with_request(
         .unwrap();
     // Producer witness materialization has its own finite owner allowance;
     // its charges precede the independent driver preparation request.
-    let cancel = Cancel::new();
-    let bounds = Bounds::new(ValueLimits::default(), cancel);
-    let storage = StorageBudget::new(StorageClass::Workspace, 8 * 1024 * 1024);
-    let equality = fsl_package::equality_witness(fixture.emission(), package, &bounds, &storage)
-        .expect("native equality witness materialization within the fixture allowance");
+    let owner = crate::support::request_owner::RequestOwner::with_cancel(
+        crate::support::request_owner::test_value_limits(),
+        Cancel::new(),
+        8 * 1024 * 1024,
+    );
+    let equality =
+        fsl_package::equality_witness(fixture.emission(), package, &owner.bounds, &owner.workspace)
+            .expect("native equality witness materialization within the fixture allowance");
     assert_eq!(
         equality.facts().len(),
         fixture

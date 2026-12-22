@@ -4,15 +4,15 @@
 #![allow(dead_code, missing_docs)]
 
 use filament_observation::authority::{
-    self, clock, progress, AuthoritySelection, Context, History, Limits, OpenClosed,
-    SubjectSelection, TemporalBoundary,
+    self, AuthoritySelection, Context, History, Limits, OpenClosed, SubjectSelection,
+    TemporalBoundary, clock, progress,
 };
 use filament_observation::{
-    admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
-    Identity, Member, ObservationBinding, PackageSelection, ProducerConfiguration,
-    QualifiedSubject, ResourceLimits, Revision, ScopeKind, ScopeSelection, StaticProducerBundle,
-    SubjectIdentity, SubjectKind, ValueState, Visibility, NATIVE_LINKED_PACKAGE_FORMAT,
-    PRODUCER_INTERFACE_VERSION,
+    AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest, Identity,
+    Member, NATIVE_LINKED_PACKAGE_FORMAT, ObservationBinding, PRODUCER_INTERFACE_VERSION,
+    PackageSelection, ProducerConfiguration, QualifiedSubject, ResourceLimits, Revision, ScopeKind,
+    ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind, ValueState, Visibility,
+    admit,
 };
 
 pub fn id(value: &str) -> Identity {
