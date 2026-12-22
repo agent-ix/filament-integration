@@ -3,13 +3,17 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::StorageBox;
 use filament_exact::{Integer, NodeKey, Rational};
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
+
+#[path = "support/mod.rs"]
+mod support;
 
 fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let source = format!(
@@ -26,12 +30,15 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let assembled = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-local-values".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (source, assembled)
 }
@@ -51,8 +58,17 @@ fn vector(id: &str, input: &str, expectation: &str) {
     );
 }
 
-fn rational(integer: i64) -> Rational {
-    Rational::from_integer(Integer::from(integer))
+fn rational(integer: i64) -> StorageBox<Rational> {
+    let owner = support::request_owner::RequestOwner::new();
+    let value = Rational::from_parts(
+        &Integer::from(integer),
+        &Integer::from(1_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("retained integer rational admits");
+    StorageBox::admitted(value, &owner.bounds, &owner.workspace)
+        .expect("retained rational storage admits")
 }
 
 fn assert_non_identity_root(public_input: &str, declarations: &str, scale: i64, offset: i64) {
@@ -96,7 +112,7 @@ fn assert_derived_dimension(
     declarations: &str,
     unit_name: &str,
     derived_name: &str,
-    exponent: &str,
+    exponent: i64,
 ) {
     let (source, result) = assemble(declarations);
     let refusal = result.expect_err("the unanchored base dimension must refuse");
@@ -132,11 +148,11 @@ fn assert_derived_dimension(
         .expect("the derived dimension is retained");
     let exponents: Vec<_> = dimension
         .exponents()
-        .map(|(base, power)| (base, power.to_string()))
+        .map(|(base, power)| (base, power.to_owned()))
         .collect();
     assert_eq!(
         exponents,
-        vec![(keys["L"].clone(), exponent.to_owned())],
+        vec![(keys["L"].clone(), Integer::from(exponent))],
         "{id}"
     );
     let derived_unit = package
@@ -174,7 +190,7 @@ fn public_u11g_derived_maps_refuse_unanchored_l_and_admit_anchored_controls() {
         "dimension L; dimension Area = L ^ 2; unit m2 : Area = rational(1, 1);",
         "m2",
         "Area",
-        "2",
+        2,
     );
 
     vector("U11g2", "m3", "L^3");
@@ -183,7 +199,7 @@ fn public_u11g_derived_maps_refuse_unanchored_l_and_admit_anchored_controls() {
         "dimension L; dimension Area = L ^ 2; dimension Vol = Area * L; unit m3 : Vol = rational(1, 1);",
         "m3",
         "Vol",
-        "3",
+        3,
     );
 
     vector("U11g4", "m4", "L^4");

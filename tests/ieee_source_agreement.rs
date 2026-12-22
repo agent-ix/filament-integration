@@ -6,22 +6,22 @@ use filament_eval::FamilyOutcome;
 mod support;
 
 use filament_exact::{
-    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, CancelCause,
-    Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
-    IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic, IntegerInterval,
-    Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value,
-    ValueLimits,
+    CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
+    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic,
+    IntegerInterval, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
+    Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee,
+    ieee_to_exact,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use filament_specification::{vectors_of, QualificationVector, TestCase};
+use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{emit, CheckedPackage, EmitRequest};
+use fsl_package::{CheckedPackage, EmitRequest, emit};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_semantics::value::{DefinitionRole, admit_ieee_profile};
 use ix_trace_rs::trace;
 
 const LIMITS: ValueLimits = ValueLimits {
@@ -2033,7 +2033,6 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "{id} remains published"
         );
     }
-    let third = bounded_rational(Integer::from(1_i64), Integer::from(3_i64));
     for (id, limits, expected) in [
         (
             "F24 one third",
@@ -2054,12 +2053,12 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "Rational[0, 1; 1, 3]",
             "Float32[nearest-even]",
             "filament.op.ieee.from_exact",
-            Value::Rational(third.clone()),
+            Value::Rational(bounded_rational(Integer::from(1_i64), Integer::from(3_i64))),
             limits,
             expected,
             |owner| {
                 exact_to_ieee(
-                    &third,
+                    &bounded_rational(Integer::from(1_i64), Integer::from(3_i64)),
                     IeeeWidth::Binary32,
                     RoundingMode::NearestEven,
                     &owner.bounds,
@@ -2068,7 +2067,6 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             },
         );
     }
-    let decimal = Decimal::new(Integer::from(100_i64), 2);
     for (id, limits, expected) in [
         (
             "F28 decimal one",
@@ -2086,12 +2084,27 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "Decimal[0, 100; 0, 2; nearest-even]",
             "Float32[nearest-even]",
             "filament.op.ieee.from_exact",
-            Value::Decimal(decimal.clone()),
+            Value::Decimal({
+                let owner = support::request_owner::RequestOwner::new();
+                Decimal::from_coefficient(
+                    Integer::from(100_i64),
+                    2,
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("decimal input admits")
+            }),
             limits,
             expected,
             |owner| {
                 exact_to_ieee(
-                    &decimal,
+                    &Decimal::from_coefficient(
+                        Integer::from(100_i64),
+                        2,
+                        &owner.bounds,
+                        &owner.workspace,
+                    )
+                    .expect("decimal conversion input admits"),
                     IeeeWidth::Binary32,
                     RoundingMode::NearestEven,
                     &owner.bounds,
@@ -2101,7 +2114,6 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         );
     }
     let small = rational_domain((0_i64.into(), 1_i64.into()), (1_i64.into(), 2_i64.into()));
-    let half = bounded_rational(1_i64.into(), 2_i64.into());
     assert_rational_conversion(
         "F24 IEEE half",
         "Float32[nearest-even]",
@@ -2109,7 +2121,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary32(0x3f00_0000),
         &small,
         ieee_limits(32, 1),
-        Some(Outcome::Completed(Value::Rational(half.clone()))),
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
+            1_i64.into(),
+            2_i64.into(),
+        )))),
     );
     assert_rational_conversion(
         "F24 NaN undefined",
@@ -2125,10 +2140,15 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
     let tiny_denominator = bounded_power_of_two(1074);
     let large = rational_domain(
         (0_i64.into(), 1_i64.into()),
-        (1_i64.into(), tiny_denominator.clone()),
+        (1_i64.into(), bounded_power_of_two(1074)),
     );
-    let large_ty = format!("Rational[0, 1; 1, {tiny_denominator}]");
-    let tiny = bounded_rational(1_i64.into(), tiny_denominator);
+    let large_ty = {
+        let owner = support::request_owner::RequestOwner::new();
+        let text = tiny_denominator
+            .to_decimal_text(&owner.bounds, &owner.workspace)
+            .expect("denominator spelling admits");
+        format!("Rational[0, 1; 1, {}]", text.as_str())
+    };
     assert_rational_conversion(
         "F27 tiny exact",
         "Float64[nearest-even]",
@@ -2136,7 +2156,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary64(1),
         &large,
         ieee_limits(1075, 1),
-        Some(Outcome::Completed(Value::Rational(tiny))),
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
+            1_i64.into(),
+            bounded_power_of_two(1074),
+        )))),
     );
     assert_rational_conversion(
         "F27 tiny bit denial",
@@ -2199,7 +2222,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         ieee_limits(32, 1),
         Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             Refusal::IeeeRationalOutOfDomain {
-                target: Box::new(integral.clone()),
+                target: Box::new(rational_domain(
+                    (0_i64.into(), 1_i64.into()),
+                    (1_i64.into(), 1_i64.into()),
+                )),
             },
         )))),
     );

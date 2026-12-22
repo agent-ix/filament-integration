@@ -4,7 +4,7 @@ use fsl_replay::spine::{self, CheckedUnit};
 
 /// Check the authored operation source without reusing producer evaluation state.
 pub fn checked(source: &str) -> CheckedUnit {
-    let owner = super::request_owner::RequestOwner::new();
+    let owner = crate::support::request_owner::RequestOwner::new();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),

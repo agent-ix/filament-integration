@@ -6,12 +6,12 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    evaluate_decimal, order_numbers, planned_equality, Decimal, DecimalOperation, DecimalResult,
-    DecimalType, IllTypedCause, Integer, LimitKind, OrderedOperands, OrderingOperator, Outcome,
-    Rational, Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueLimits,
+    Decimal, DecimalOperation, DecimalResult, DecimalType, IllTypedCause, Integer, LimitKind,
+    OrderedOperands, OrderingOperator, Outcome, Rational, Refusal, RoundingMode, SemanticStop,
+    Stop, Undefined, Value, ValueLimits, evaluate_decimal, order_numbers, planned_equality,
 };
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -36,18 +36,81 @@ const UNLIMITED: ValueLimits = ValueLimits {
 };
 
 fn decimal(coefficient: i64, scale: u32) -> Decimal {
-    Decimal::new(Integer::from(coefficient), scale)
+    let owner = support::request_owner::RequestOwner::new();
+    Decimal::from_coefficient(
+        Integer::from(coefficient),
+        scale,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("authored decimal admits")
 }
 
 fn target(lower: i64, upper: i64, first: u64, last: u64, mode: RoundingMode) -> DecimalType {
-    DecimalType::new(
+    let owner = support::request_owner::RequestOwner::new();
+    DecimalType::from_bounds(
         Integer::from(lower),
         Integer::from(upper),
         first,
         last,
         mode,
+        &owner.bounds,
+        &owner.workspace,
     )
+    .expect("target construction is bounded")
     .expect("the target is well formed")
+}
+
+fn decimal_type_result(
+    lower: i64,
+    upper: i64,
+    first: u64,
+    last: u64,
+    mode: RoundingMode,
+) -> Result<Result<DecimalType, filament_exact::IllTyped>, Stop> {
+    let owner = support::request_owner::RequestOwner::new();
+    DecimalType::from_bounds(
+        Integer::from(lower),
+        Integer::from(upper),
+        first,
+        last,
+        mode,
+        &owner.bounds,
+        &owner.workspace,
+    )
+}
+
+fn exact_denominator(loss: &filament_exact::DecimalLoss) -> Integer {
+    let owner = support::request_owner::RequestOwner::new();
+    loss.exact_denominator(&owner.bounds, &owner.workspace)
+        .expect("exact denominator admits")
+}
+
+fn copy_decimal(value: &Decimal) -> Decimal {
+    let owner = support::request_owner::RequestOwner::new();
+    value
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("copy authored decimal")
+}
+
+fn copy_rational(value: &Rational) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    value
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("copy authored rational")
+}
+
+fn contains(ty: &DecimalType, value: &Decimal) -> bool {
+    let owner = support::request_owner::RequestOwner::new();
+    match value
+        .to_rational(&owner.bounds, &owner.workspace)
+        .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
+    {
+        Ok(_) => true,
+        Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain { .. })))
+        | Err(Stop::Semantic(SemanticStop::Refused(Refusal::InexactDecimal { .. }))) => false,
+        Err(stop) => panic!("membership decision stopped unexpectedly: {stop:?}"),
+    }
 }
 
 fn decimal_result(outcome: Outcome<DecimalResult>, coefficient: i64, scale: u32, has_loss: bool) {
@@ -96,12 +159,15 @@ fn qsl_binary(
     .expect("S1 parses the decimal function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the decimal function");
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the decimal function")
     .check(
@@ -111,11 +177,11 @@ fn qsl_binary(
     )
     .expect("S4 checks the decimal function");
     let package = CheckedPackage::link(graph);
-    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+                .expect("f is an identifier"),
             vec![Value::Decimal(left), Value::Decimal(right)],
             &ObjectEnvironment::default(),
             &mut context,
@@ -153,12 +219,15 @@ fn qsl_convert(
     .expect("S1 parses decimal conversion");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds decimal conversion");
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles decimal conversion")
     .check(
@@ -172,11 +241,11 @@ fn qsl_convert(
     )
     .expect("S4 checks decimal conversion");
     let package = CheckedPackage::link(graph);
-    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+                .expect("f is an identifier"),
             vec![input],
             &ObjectEnvironment::default(),
             &mut context,
@@ -213,12 +282,15 @@ fn qsl_decimal_literal(
     .expect("S1 parses Decimal literal source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds Decimal literal source");
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles Decimal literal source")
     .check(
@@ -227,11 +299,11 @@ fn qsl_decimal_literal(
         &fsl_eval::value::S6aRewardEvaluator,
     )?;
     let package = CheckedPackage::link(graph);
-    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+                .expect("f is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut context,
@@ -319,7 +391,9 @@ fn assert_decimal_agreement(
         (Outcome::Completed(expected), Outcome::Completed(Value::Decimal(actual))) => {
             assert_eq!(actual.representation(), expected.value().representation());
             match expected.loss() {
-                Some(loss) => assert_eq!(losses, [ValueLoss::Decimal(loss.clone())]),
+                Some(loss) => {
+                    assert!(matches!(losses, [ValueLoss::Decimal(actual)] if actual == loss))
+                }
                 None => assert!(losses.is_empty()),
             }
         }
@@ -429,8 +503,8 @@ fn d01() {
     let owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
     assert_eq!(
         planned_equality(
-            &Value::Decimal(left.clone()),
-            &Value::Decimal(right.clone()),
+            &Value::Decimal(copy_decimal(&left)),
+            &Value::Decimal(copy_decimal(&right)),
             &owner.bounds,
             &owner.workspace,
         ),
@@ -499,7 +573,7 @@ fn d03() {
                 loss.exact_numerator(),
                 &Integer::from(if coefficient < 0 { -5_i64 } else { 5_i64 })
             );
-            assert_eq!(loss.exact_denominator(), Integer::from(2_i64));
+            assert_eq!(exact_denominator(loss), Integer::from(2_i64));
             assert_eq!(loss.rounded_coefficient(), &Integer::from(coefficient));
             assert_eq!(loss.rounded_scale(), 0);
             assert_eq!(loss.mode(), mode);
@@ -566,7 +640,7 @@ fn d05() {
     );
     let loss = result.loss().expect("third records loss");
     assert_eq!(loss.exact_numerator(), &Integer::from(1_i64));
-    assert_eq!(loss.exact_denominator(), Integer::from(3_i64));
+    assert_eq!(exact_denominator(loss), Integer::from(3_i64));
     assert_eq!(loss.rounded_coefficient(), &Integer::from(33_i64));
     assert_eq!(loss.rounded_scale(), 2);
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
@@ -665,25 +739,19 @@ fn d09() {
 
 fn d10() {
     for (lo, hi, first, last) in [(3_i64, 2_i64, 0, 0), (0, 9, 2, 1), (0, 9, 0, 4_294_967_296)] {
-        assert!(DecimalType::new(
-            Integer::from(lo),
-            Integer::from(hi),
-            first,
-            last,
-            RoundingMode::Exact
-        )
-        .is_err());
+        assert!(
+            decimal_type_result(lo, hi, first, last, RoundingMode::Exact)
+                .expect("bounded malformed type check")
+                .is_err()
+        );
         assert!(!qsl_type_admitted(lo, hi, first, last));
     }
     for (lo, hi, first, last) in [(2_i64, 2_i64, 1, 1), (0, 9, 0, 4_294_967_295)] {
-        assert!(DecimalType::new(
-            Integer::from(lo),
-            Integer::from(hi),
-            first,
-            last,
-            RoundingMode::Exact
-        )
-        .is_ok());
+        assert!(
+            decimal_type_result(lo, hi, first, last, RoundingMode::Exact)
+                .expect("bounded valid type check")
+                .is_ok()
+        );
         assert!(qsl_type_admitted(lo, hi, first, last));
     }
 }
@@ -709,12 +777,15 @@ fn qsl_type_admitted(lo: i64, hi: i64, first: u64, last: u64) -> bool {
         parsed.diagnostics()
     );
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds D10 type declaration");
+    let owner = support::request_owner::RequestOwner::new();
     let declarations = match PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     ) {
         Ok(declarations) => declarations,
         Err(refusal) => {
@@ -768,12 +839,15 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
     .expect("S1 parses membership function");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds membership function");
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles membership function")
     .check(
@@ -783,11 +857,11 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
     )
     .expect("S4 checks membership function");
     let package = CheckedPackage::link(graph);
-    let owner = support::request_owner::RequestOwner::with_limits(limits);
     let mut context = owner.eval_context();
     match package.call(
-        &QualifiedName::unqualified("f").expect("f is an identifier"),
-        vec![Value::Decimal(value.clone())],
+        &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            .expect("f is an identifier"),
+        vec![Value::Decimal(copy_decimal(&value))],
         &ObjectEnvironment::default(),
         &mut context,
     ) {
@@ -815,12 +889,12 @@ fn d11() {
         decimal(1000, 3),
         decimal(9999, 2),
     ] {
-        assert!(wide.contains(&value));
+        assert!(contains(&wide, &value));
         assert!(qsl_membership("Decimal[0,10000;2,2;exact]", value));
     }
     let narrow = target(0, 9999, 2, 2, RoundingMode::Exact);
-    assert!(!narrow.contains(&decimal(100, 0)));
-    assert!(narrow.contains(&decimal(9999, 2)));
+    assert!(!contains(&narrow, &decimal(100, 0)));
+    assert!(contains(&narrow, &decimal(9999, 2)));
     assert!(!qsl_membership(
         "Decimal[0,9999;2,2;exact]",
         decimal(100, 0)
@@ -829,11 +903,14 @@ fn d11() {
         "Decimal[0,9999;2,2;exact]",
         decimal(9999, 2)
     ));
-    assert!(!target(-9, 9, 0, 2, RoundingMode::Exact).contains(&decimal(1, 3)));
+    assert!(!contains(
+        &target(-9, 9, 0, 2, RoundingMode::Exact),
+        &decimal(1, 3)
+    ));
     assert!(!qsl_membership("Decimal[-9,9;0,2;exact]", decimal(1, 3)));
     assert_eq!(
-        wide.contains(&decimal(1, 0)),
-        wide.contains(&decimal(1000, 3))
+        contains(&wide, &decimal(1, 0)),
+        contains(&wide, &decimal(1000, 3))
     );
 }
 
@@ -970,7 +1047,7 @@ fn d18_rt_only() {
     );
     let loss = result.loss().expect("D18 rounds");
     assert_eq!(loss.exact_numerator(), &Integer::from(617_i64));
-    assert_eq!(loss.exact_denominator(), Integer::from(1000_i64));
+    assert_eq!(exact_denominator(loss), Integer::from(1000_i64));
 
     assert!(matches!(
         rt(
@@ -996,8 +1073,8 @@ fn d19() {
         u64::from(u32::MAX),
         RoundingMode::Exact,
     );
-    assert!(ty.contains(&decimal(0, 0)));
-    assert!(!ty.contains(&decimal(1, 0)));
+    assert!(contains(&ty, &decimal(0, 0)));
+    assert!(!contains(&ty, &decimal(1, 0)));
     let qsl_type = "Decimal[0,10;4294967295,4294967295;exact]";
     let zero = limits(0, 0, 0, 0, 0, 0);
     assert!(qsl_membership_limited(qsl_type, decimal(0, 0), zero));
@@ -1028,8 +1105,8 @@ fn ordering(
         qsl_type,
         qsl_type,
         "Boolean",
-        left.clone(),
-        right.clone(),
+        copy_decimal(&left),
+        copy_decimal(&right),
         base,
     );
     assert!(matches!(qsl, Outcome::Completed(Value::Boolean(true))));
@@ -1111,8 +1188,8 @@ fn d22() {
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
-        one.clone(),
-        one.clone(),
+        copy_decimal(&one),
+        copy_decimal(&one),
         &ty,
         base,
     );
@@ -1135,8 +1212,8 @@ fn d22() {
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
-        one.clone(),
-        one.clone(),
+        copy_decimal(&one),
+        copy_decimal(&one),
         &ty,
         ValueLimits {
             integer_bits: 3322,
@@ -1162,7 +1239,7 @@ fn d22() {
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
         "Decimal[0,1;0,1000;exact]",
-        one.clone(),
+        copy_decimal(&one),
         one,
         &ty,
         ValueLimits {
@@ -1188,7 +1265,7 @@ fn d23() {
         "Decimal[0,1;0,4294967295;exact]",
         "Decimal[0,1;0,4294967295;exact]",
         "Decimal[0,1;0,4294967295;exact]",
-        one.clone(),
+        copy_decimal(&one),
         one,
         &ty,
         base,
@@ -1210,7 +1287,7 @@ fn d24() {
     );
     let loss = result.loss().expect("D24 rounds");
     assert_eq!(loss.exact_numerator(), &Integer::from(2_i64));
-    assert_eq!(loss.exact_denominator(), Integer::from(3_i64));
+    assert_eq!(exact_denominator(loss), Integer::from(3_i64));
     assert_eq!(loss.rounded_coefficient(), &Integer::from(67_i64));
     assert_eq!(loss.rounded_scale(), 2);
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
@@ -1238,8 +1315,14 @@ fn d24() {
         )))
     ));
 
-    let rational = Rational::new(Integer::from(2_i64), Integer::from(3_i64))
-        .expect("2/3 has a nonzero denominator");
+    let rational_owner = support::request_owner::RequestOwner::new();
+    let rational = Rational::from_parts(
+        &Integer::from(2_i64),
+        &Integer::from(3_i64),
+        &rational_owner.bounds,
+        &rational_owner.workspace,
+    )
+    .expect("2/3 has a nonzero denominator");
     for (result_type, target, run_limits) in [
         ("Decimal[0,100;2,2;nearest-even]", &rounded, base),
         (
@@ -1256,7 +1339,7 @@ fn d24() {
         let (qsl, losses) = qsl_convert(
             "Rational[0,2;1,3]",
             result_type,
-            Value::Rational(rational.clone()),
+            Value::Rational(copy_rational(&rational)),
             run_limits,
         );
         assert_decimal_agreement(kernel, qsl, &losses);
@@ -1287,12 +1370,15 @@ fn d25_source(body: &str, result: &str, r_type: &str) -> Result<(), Vec<Semantic
         parsed.diagnostics()
     );
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds D25 source");
+    let owner = support::request_owner::RequestOwner::new();
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles D25 source")
     .check(
@@ -1423,7 +1509,7 @@ fn d27() {
     );
     let loss = result.loss().expect("D27 rounds");
     assert_eq!(loss.exact_numerator(), &Integer::from(6_i64));
-    assert_eq!(loss.exact_denominator(), Integer::from(35_i64));
+    assert_eq!(exact_denominator(loss), Integer::from(35_i64));
     assert_eq!(loss.rounded_coefficient(), &Integer::from(2_i64));
     assert_eq!(loss.rounded_scale(), 1);
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
@@ -1513,19 +1599,28 @@ fn d29() {
             "Decimal[0,10;0,0]",
             "Decimal[0,10;0,0;exact]",
             "type P = Decimal[0,10;0,0];\nfunction f using v(p: P): P pure { p }\n",
-            0, 10, 0, 5,
+            0,
+            10,
+            0,
+            5,
         ),
         (
             "Decimal[0,100;2,2]",
             "Decimal[0,100;2,2;exact]",
             "function f using v(q: Rational[0,2;1,3]): Decimal[0,100;2,2;exact] pure { convert<Decimal[0,100;2,2]>(q) }\n",
-            0, 100, 2, 50,
+            0,
+            100,
+            2,
+            50,
         ),
         (
             "Decimal[-100,100;2,2]",
             "Decimal[-100,100;2,2;exact]",
             "dimension Length;\nunit m : Length = rational(1, 1);\ntype P = Quantity<m, Decimal[-100,100;2,2]>;\nfunction f using v(q: P): P pure { q }\n",
-            -100, 100, 2, 75,
+            -100,
+            100,
+            2,
+            75,
         ),
     ];
     for (index, (missing_mode, explicit_mode, body, lower, upper, scale, coefficient)) in
@@ -1567,12 +1662,15 @@ fn d29() {
         );
         let unit =
             fsl_forms::build_unit(&exact_parsed).expect("S2 builds the explicit exact source");
+        let owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
         let graph = PackageDeclarations::assemble(
             exact_parsed.source().reference().clone(),
             "ir-1344".to_owned(),
             unit,
             SelectedModels::default(),
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("S3 assembles the explicit exact source")
         .check(
@@ -1597,12 +1695,17 @@ fn d29() {
 
         if index == 1 {
             let package = CheckedPackage::link(graph);
-            let input = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
-            let owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
+            let input = Rational::from_parts(
+                &Integer::from(1_i64),
+                &Integer::from(2_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("half witness admits");
             let mut context = owner.eval_context();
             let evaluated = package
                 .call(
-                    &QualifiedName::unqualified("f").unwrap(),
+                    &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace).unwrap(),
                     vec![Value::Rational(input)],
                     &ObjectEnvironment::default(),
                     &mut context,

@@ -6,41 +6,39 @@ mod observation;
 use crate::support;
 
 use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration, ClockExactNumber, TemporalForm,
+    read_checked_package,
 };
 use filament_integration::temporal::{
-    project_tl, read_observation_revision, NativeProjectionInput, ObservationAdmissionLimits,
-    TlLimits, TlProjectionError, TlProjectionSelection, ValidatedTlProjection,
+    NativeProjectionInput, ObservationAdmissionLimits, TlLimits, TlProjectionError,
+    TlProjectionSelection, ValidatedTlProjection, project_tl, read_observation_revision,
 };
-use filament_mltl::observation::authority::{self as a, bundle, Limits, OpenClosed};
+use filament_mltl::observation::authority::{self as a, Limits, OpenClosed, bundle};
 use filament_mltl::request::ObservationInputs;
 use filament_mltl::tl::wire::OwnerLimits;
-use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
 use fsl_eval::temporal::{
+    ClockCover,
     evidence::{
         CompletenessRecord, EvidencePosition, EvidenceRef, EvidenceRequest, ExecutionDisposition,
         ExecutionOrigin, Payload, Relation, SemanticTriggerIdentity, TemporalEvidenceLimits,
         TraceBinding, TriggerEvidence,
     },
-    ClockCover,
 };
+use fsl_eval::temporal::{Valuation, evidence::native_atom_operands};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::{
-    mapping_support, temporal_subject, Classification, Closure, TemporalSubjectView,
+    Classification, Closure, TemporalSubjectView, mapping_support, temporal_subject,
 };
-use fsl_semantics::{
-    check::{RetainedCheckRefusal, SourceCheckedGraph},
-    model::accounting::ModelNormalizationLimits,
-};
+use fsl_semantics::{check::RetainedCheckRefusal, model::accounting::ModelNormalizationLimits};
 
 /// Parse and check original source without bypassing native temporal admission.
 pub(crate) fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<SourceCheckedGraph, Vec<RetainedCheckRefusal>> {
+    owner: &support::request_owner::RequestOwner,
+) -> Result<fsl_replay::spine::CheckedUnit, Vec<RetainedCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -65,7 +63,6 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
 "#
         )
     };
-    let cancel = fsl_replay::Cancel::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
@@ -73,14 +70,17 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             bytes: source.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("the real source stages admit the temporal unit");
+    let packages = fsl_model_intake::package_input([document], &owner.bounds, &owner.workspace)
+        .expect("the original domain document reads");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([document]).expect("the original domain document reads"),
+        &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the selected original model admits");
     match fsl_replay::spine::check(
@@ -90,10 +90,11 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             models.value(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     ) {
-        Ok(checked) => Ok(checked.value().package().checker_record().clone()),
+        Ok(checked) => Ok(checked.into_value()),
         Err(error) => match *error
             .into_refused()
             .expect("a native semantic check refusal")
@@ -212,8 +213,11 @@ pub(crate) fn packages(
     let document =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
-    let graph = checked_formula(formula, profile, &document).expect("the temporal package checks");
-    let selections: Vec<_> = graph
+    let owner = support::request_owner::RequestOwner::new();
+    let graph =
+        checked_formula(formula, profile, &document, &owner).expect("the temporal package checks");
+    let record = graph.package().checker_record();
+    let selections: Vec<_> = record
         .temporal_clause_facts()
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
@@ -251,15 +255,17 @@ pub(crate) fn packages(
             )
         })
         .collect();
-    let emitted = fsl_package::emit(
-        &fsl_package::CheckedPackage::link(graph),
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
-            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
-        ))
-        .selections(&selections),
-    )
-    .expect("the producer emits the temporal package");
-    assert!(emitted.omitted().is_empty());
+    let emitted =
+        fsl_replay::spine::package_with_temporal_selections::<fsl_package::UseEmissionBudget>(
+            &graph,
+            &selections,
+            fsl_replay::spine::PackageEmissionLimits::default()
+                .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            &owner.cancel,
+        )
+        .expect("the producer emits the temporal package");
+    let emitted = emitted.into_value();
+    assert!(emitted.package().omitted().is_empty());
     let bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emitted JSON");
     let mut evidence = CheckedPackageEvidence::new();
@@ -296,7 +302,7 @@ pub(crate) fn packages(
 pub(crate) const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 pub(crate) const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Case<'a> {
     pub(crate) owner: std::rc::Rc<support::request_owner::RequestOwner>,
     pub(crate) package: &'a CheckedPackageV2,
@@ -362,7 +368,9 @@ pub(crate) fn with_case_watermark(
     };
     let profile = if sample { SAMPLE } else { EVENT };
     let (package, _, clause, package_bytes) = packages(formula, profile);
-    let subject = temporal_subject(&package, &clause).expect("checked temporal subject");
+    let owner = std::rc::Rc::new(support::request_owner::RequestOwner::new());
+    let subject = temporal_subject(&package, &clause, &owner.bounds, &owner.workspace)
+        .expect("checked temporal subject");
     let classification = mapping_support(&subject, surrounding).expect("classification");
     let occurrence = &subject.occurrences()[0];
     let bridge_definition = filament_integration::temporal::read_tl_bridge_definition(
@@ -598,7 +606,7 @@ pub(crate) fn with_case_watermark(
         limits: TemporalEvidenceLimits::default(),
     };
     test(Case {
-        owner: std::rc::Rc::new(support::request_owner::RequestOwner::new()),
+        owner,
         package: &package,
         package_bytes: &package_bytes,
         subject: &subject,

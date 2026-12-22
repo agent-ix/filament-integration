@@ -4,16 +4,16 @@
 mod support;
 
 use filament_integration::temporal::{
-    project_tl, MappingBindingRefusal, NativeProjectionInput, TlInput, TlLimits, TlMissingPremise,
-    TlProjectionError, TlProjectionPremise, TL_CORRESPONDENCE_PROFILE,
+    MappingBindingRefusal, NativeProjectionInput, TL_CORRESPONDENCE_PROFILE, TlInput, TlLimits,
+    TlMissingPremise, TlProjectionError, TlProjectionPremise, project_tl,
 };
+use filament_mltl::OwnerReadErrorCode;
 use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::request::TemporalLane;
 use filament_mltl::syntax::PropositionId;
-use filament_mltl::OwnerReadErrorCode;
 use fsl_eval::temporal::Valuation;
 use fsl_foundation::progress::ProgressClosure;
-use fsl_package::checked_views::{mapping_support, temporal_subject, Closure};
+use fsl_package::checked_views::{Closure, mapping_support, temporal_subject};
 use ix_trace_rs::trace;
 
 #[path = "support/temporal_projection.rs"]
@@ -91,7 +91,14 @@ fn genuine_origin_complete_past_history_retains_values_and_clock() {
 fn local_subject_cannot_use_an_independently_admitted_equal_classification() {
     with_case("holds(true)", false, |case| {
         let (_, foreign, clause, _) = packages("holds(true)", EVENT);
-        let foreign_subject = temporal_subject(&foreign, &clause).expect("foreign checked subject");
+        let foreign_owner = support::request_owner::RequestOwner::new();
+        let foreign_subject = temporal_subject(
+            &foreign,
+            &clause,
+            &foreign_owner.bounds,
+            &foreign_owner.workspace,
+        )
+        .expect("foreign checked subject");
         let classification =
             mapping_support(&foreign_subject, Closure::Complete).expect("foreign classification");
         assert_eq!(case.classification.retained, classification.retained);
@@ -103,6 +110,7 @@ fn local_subject_cannot_use_an_independently_admitted_equal_classification() {
             case.native,
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("foreign admission refusal");
         assert!(matches!(
@@ -132,6 +140,7 @@ fn native_request_maps_have_one_value_per_position_and_atom() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("the current owner request has one explicit false value");
         let TlInput::Future(trace) = projected.input() else {
@@ -173,6 +182,7 @@ fn absent_cell_establishes_no_false_value_or_partial_projection() {
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect_err("no agreed Boolean value");
             assert!(matches!(
@@ -200,6 +210,7 @@ fn independent_native_premises_refuse_without_owner_outputs() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("request anchor names no admitted observation");
         assert!(matches!(
@@ -219,6 +230,7 @@ fn independent_native_premises_refuse_without_owner_outputs() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("independent decision closure mismatch");
         assert!(matches!(
@@ -238,6 +250,7 @@ fn independent_native_premises_refuse_without_owner_outputs() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("independent surrounding closure mismatch");
         assert!(matches!(
@@ -257,6 +270,7 @@ fn independent_native_premises_refuse_without_owner_outputs() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("revision mismatch");
         assert!(matches!(
@@ -283,6 +297,7 @@ fn past_projection_requires_authoritative_origin_and_complete_input() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("no origin history");
         assert!(matches!(
@@ -302,6 +317,7 @@ fn past_projection_requires_authoritative_origin_and_complete_input() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("no complete input");
         assert!(matches!(
@@ -328,6 +344,7 @@ fn supplied_occurrence_and_native_request_must_select_the_same_authored_occurren
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("foreign occurrence refuses");
         assert!(matches!(
@@ -351,6 +368,7 @@ fn supplied_occurrence_and_native_request_must_select_the_same_authored_occurren
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("request occurrence differs");
         assert!(matches!(
@@ -377,6 +395,7 @@ fn native_request_unknown_atoms_and_foreign_observation_revisions_are_refused() 
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("unknown atom");
         assert!(matches!(
@@ -399,6 +418,7 @@ fn native_request_unknown_atoms_and_foreign_observation_revisions_are_refused() 
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("foreign observation revision");
         assert!(matches!(
@@ -425,6 +445,7 @@ fn missing_semantic_instance_and_position_are_incomplete_not_successful_values()
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("no origin instance");
         assert!(matches!(
@@ -444,6 +465,7 @@ fn missing_semantic_instance_and_position_are_incomplete_not_successful_values()
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("no selected position");
         assert!(matches!(
@@ -522,7 +544,9 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
             ),
         ] {
             let (package, _, clause, _) = packages(formula, profile);
-            let subject = temporal_subject(&package, &clause).unwrap();
+            let subject =
+                temporal_subject(&package, &clause, &case.owner.bounds, &case.owner.workspace)
+                    .unwrap();
             let classification = mapping_support(&subject, Closure::Complete).unwrap();
             let result = project_tl(
                 &package,
@@ -532,6 +556,7 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
                 case.native,
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             );
             let Err(TlProjectionError::Unsupported(retained)) = result else {
                 panic!("original owner unsupported classification must refuse atomically");
@@ -549,7 +574,9 @@ fn finite_projection_retains_the_supported_infinite_target_before_reading_native
             "once[0,1] holds(true)",
             "filament.temporal.infinite-trace/v1",
         );
-        let subject = temporal_subject(&package, &clause).expect("original infinite subject");
+        let subject =
+            temporal_subject(&package, &clause, &case.owner.bounds, &case.owner.workspace)
+                .expect("original infinite subject");
         let classification =
             mapping_support(&subject, Closure::Complete).expect("owner classification");
         assert!(matches!(
@@ -567,6 +594,7 @@ fn finite_projection_retains_the_supported_infinite_target_before_reading_native
             case.native,
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         );
         let Err(TlProjectionError::Unsupported(retained)) = result else {
             panic!("the finite bridge must refuse before interpreting unrelated native premises");
@@ -668,7 +696,7 @@ fn missing(m: TlMissingPremise) -> impl Fn(&TlProjectionError) -> bool {
 )]
 #[test]
 fn each_request_failure_returns_its_assigned_code_and_premise() {
-    use fsl_eval::temporal::{evidence::TriggerEvidence, ClockCover};
+    use fsl_eval::temporal::{ClockCover, evidence::TriggerEvidence};
     type Check = Box<dyn Fn(&TlProjectionError) -> bool>;
     with_case("holds(true)", false, |case| {
         let cases: Vec<(&str, Mutation, Check)> = vec![
@@ -794,6 +822,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .err()
             .unwrap_or_else(|| panic!("{name}: must refuse"));
@@ -813,6 +842,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("foreign control");
         assert!(premise(TlProjectionPremise::Control)(&error), "{error:?}");
@@ -830,6 +860,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("foreign observation bundle");
         assert!(
@@ -850,6 +881,7 @@ fn each_request_failure_returns_its_assigned_code_and_premise() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("anchor without position");
         assert!(missing(TlMissingPremise::Anchor)(&error), "{error:?}");
@@ -876,6 +908,7 @@ fn request_valuation_maps_change_the_projected_owner_input() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("current request maps supply the values");
         assert_ne!(after.input().bytes(), before.input().bytes());
@@ -968,6 +1001,7 @@ fn exact_trace_output_ceiling_admits_and_one_less_retains_the_original_wire_refu
             case.native,
             below,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("bridge retains the wire owner's original refusal");
         let TlProjectionError::Owner(retained) = error else {
@@ -1024,6 +1058,7 @@ fn exact_assessment_output_ceiling_admits_and_one_less_retains_the_original_owne
             case.native,
             exact,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("exact assessment output ceiling");
         assert_eq!(admitted.request().bytes(), expected.bytes());
@@ -1043,6 +1078,7 @@ fn exact_assessment_output_ceiling_admits_and_one_less_retains_the_original_owne
             case.native,
             below,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect_err("bridge retains the assessment owner's refusal");
         let TlProjectionError::AssessmentOwner(retained) = error else {
@@ -1070,6 +1106,7 @@ fn run(
         },
         case.selection,
         TlLimits::default(),
+        &case.owner.eval_context(),
     )
     .map(|_| ())
 }

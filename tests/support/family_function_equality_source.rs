@@ -56,7 +56,7 @@ pub const SOURCE: &str = concat!(
 
 /// Independently check, emit and strictly admit the provided original source.
 pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
-    let owner = super::request_owner::RequestOwner::new();
+    let owner = crate::support::request_owner::RequestOwner::new();
     let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {

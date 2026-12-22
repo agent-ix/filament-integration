@@ -11,12 +11,12 @@ use std::sync::OnceLock;
 
 use filament_exact::{
     Cancel, CancelCause, CollectionKind, CollectionType, FieldValue, Integer, LimitKind, Outcome,
-    Stop, Value, ValueLimits, ValueType,
+    Presence, Stop, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     declaration::{
         CompositeDeclaration, CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration,
-        Presence, TypeEnvironment, TypeEnvironmentLimits,
+        TypeEnvironment, TypeEnvironmentLimits,
     },
     enumeration::EnumMemberIndex,
 };
@@ -51,7 +51,7 @@ fn producer_package() -> &'static CheckedPackageV2 {
 fn checked_source() -> fsl_replay::spine::CheckedUnit {
     use fsl_replay::spine;
 
-    let cancel = fsl_replay::Cancel::new();
+    let owner = support::request_owner::RequestOwner::new();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("local", "source:program.native"),
@@ -59,14 +59,15 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
             bytes: SOURCE.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("the same producer source parses");
     let models = spine::select(
         parsed.value(),
         &fsl_model_intake::ModelPackageInput::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the same source model selection admits");
     spine::check(
@@ -76,7 +77,8 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
             models.value(),
             &spine::DependencyInput::default(),
             spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("the same producer source checks")
@@ -84,6 +86,7 @@ fn checked_source() -> fsl_replay::spine::CheckedUnit {
 }
 
 fn declaration_key(package: &CheckedPackageV2, name: &str) -> filament_exact::NodeKey {
+    let owner = support::request_owner::RequestOwner::new();
     let nodes = package
         .resolved_graph()
         .nodes
@@ -105,9 +108,12 @@ fn declaration_key(package: &CheckedPackageV2, name: &str) -> filament_exact::No
         Some(CheckedNodeOwner::Source { identity, .. })
             if identity.as_ref() == "source:program.native"
     ));
-    package
+    let structural = package
         .structural_key(&node.node_id)
-        .expect("source declaration has a structural key")
+        .expect("source declaration has a structural key");
+    let wire = serde_json::to_value(structural).expect("source structural key serializes");
+    fsl_foundation::node_wire::node_key_from_json(&wire, &owner.bounds, &owner.workspace)
+        .expect("source declaration key admits")
 }
 
 #[trace("FR-276", "TC-098")]
@@ -124,7 +130,8 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
     let narrow = support::request_owner::RequestOwner::with_limits(narrow_limits);
     let stopped = checked
         .call(
-            &QualifiedName::unqualified("step".to_owned()).unwrap(),
+            &QualifiedName::unqualified("step".to_owned(), &narrow.bounds, &narrow.workspace)
+                .unwrap(),
             vec![Value::Integer(Integer::from(3_u64))],
             &ObjectEnvironment::default(),
             &mut narrow.eval_context(),
@@ -155,11 +162,17 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
         .location
         .as_ref()
         .expect("the stop names its original checked source node");
+    let retry = support::request_owner::RequestOwner::new();
     let admitted_sites = admitted
         .resolved_graph()
         .nodes
         .iter()
         .filter_map(|node| admitted.structural_key(&node.node_id))
+        .filter_map(|key| {
+            let wire = serde_json::to_value(key).expect("producer structural key serializes");
+            fsl_foundation::node_wire::node_key_from_json(&wire, &retry.bounds, &retry.workspace)
+                .ok()
+        })
         .collect::<Vec<_>>();
     assert!(admitted_sites.contains(source_site.node()));
     assert!(
@@ -170,10 +183,10 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
         "the stop retains the nested increment invocation frame"
     );
 
-    let retry = support::request_owner::RequestOwner::new();
     let completed = checked
         .call(
-            &QualifiedName::unqualified("step".to_owned()).unwrap(),
+            &QualifiedName::unqualified("step".to_owned(), &retry.bounds, &retry.workspace)
+                .unwrap(),
             vec![Value::Integer(Integer::from(3_u64))],
             &ObjectEnvironment::default(),
             &mut retry.eval_context(),
@@ -191,8 +204,11 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
 #[test]
 fn producer_call_observes_cancel_cause_and_fresh_request_retries_same_lexical_call() {
     let checked = checked_source().package();
-    let name = QualifiedName::unqualified("step".to_owned()).unwrap();
-    let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Requested);
+    let mut cancelled = support::request_owner::RequestOwner::new();
+    let name =
+        QualifiedName::unqualified("step".to_owned(), &cancelled.bounds, &cancelled.workspace)
+            .unwrap();
+    cancelled.cancel.cancel(CancelCause::Requested);
     let stopped = checked
         .call(
             &name,
@@ -262,7 +278,11 @@ fn depth_four_type(
         current = ValueType::collection(collection, &owner.bounds, &owner.workspace)
             .expect("one admitted sequence layer fits the request owner");
         layers.push(current);
-        current = layers.last().unwrap().clone();
+        current = layers
+            .last()
+            .unwrap()
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("copy admitted sequence layer");
     }
     (types, current, layers)
 }
@@ -311,7 +331,11 @@ fn depth_four_checked_equality_stops_on_workspace_and_cancellation_then_retries(
     let checked = types
         .check_equality(
             EqualityOperator::Equal,
-            EqualityOperand::typed(nested.clone()),
+            EqualityOperand::typed(
+                nested
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("copy admitted depth-four type"),
+            ),
             EqualityOperand::typed(nested),
             &EnumMemberIndex::default(),
             &owner.bounds,
