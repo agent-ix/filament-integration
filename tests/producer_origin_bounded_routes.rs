@@ -28,7 +28,7 @@ use ix_trace_rs::trace;
 const SOURCE_PATH: &str = "program.native";
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
-record Leaf { value: Integer; }\n\
+record Leaf { amount: Integer; }\n\
 function increment using v(x: Int[0,9]): Int[0,10] pure { x + 1 }\n\
 function step using v(x: Int[0,9]): Int[0,10] pure { increment(x) }\n\
 function equal4 using v(left: Sequence<Sequence<Sequence<Sequence<Leaf>>>>, right: Sequence<Sequence<Sequence<Sequence<Leaf>>>>): Boolean pure { left = right }\n";
@@ -260,7 +260,7 @@ fn depth_four_type(
         leaf.clone(),
         "Leaf",
         CompositeShape::Record(vec![FieldDeclaration::new(
-            "value",
+            "amount",
             ValueType::Integer,
             Presence::Required,
         )]),
@@ -300,7 +300,7 @@ fn nested_leaf(
         .record(
             leaf,
             vec![(
-                "value",
+                "amount",
                 FieldValue::Present(Value::Integer(Integer::from(value))),
             )],
             &owner.bounds,
