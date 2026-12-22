@@ -3,14 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    IllTyped, IllTypedCause, Integer, Quantity, Rational,
-};
+use filament_exact::{IllTyped, IllTypedCause, Integer, Quantity, Rational};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::quantity::{
-    evaluate_quantity, QuantityOperation, QuantityRefusal, UnitTable,
+    QuantityOperation, QuantityRefusal, UnitTable, evaluate_quantity,
 };
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
@@ -43,9 +41,10 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
     assert!(rows.next().is_none(), "U14 is unique");
     assert!(row.inputs.contains("L(0,0,0,0,0,0)"), "{}", row.inputs);
     assert!(row.expected.contains("ill_typed"), "{}", row.expected);
-    assert!(row
-        .expected
-        .contains("rather than reaching the runtime zero divisor"));
+    assert!(
+        row.expected
+            .contains("rather than reaching the runtime zero divisor")
+    );
 
     for (operation, left_unit, right_unit, right_value, divide, cause) in [
         (
@@ -89,6 +88,7 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
             IllTypedCause::DistinctUnits,
         ),
     ] {
+        let owner = request_owner::RequestOwner::new();
         assert!(row.inputs.contains(operation), "{}", row.inputs);
         let source = format!(
             "{DECLARATIONS}function candidate using v(): Quantity<m> pure {{ {operation} }}\n"
@@ -110,6 +110,8 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
             forms,
             SelectedModels::default(),
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("original U14 units assemble");
         let keys: BTreeMap<_, _> = declarations
@@ -131,16 +133,35 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
         assert!(unit("degC").is_affine());
         assert_eq!(
             unit("degC").canonical().offset(),
-            &Rational::new(Integer::from(5463_i64), Integer::from(20_i64)).expect("Celsius offset")
+            &Rational::from_parts(
+                &Integer::from(5463_i64),
+                &Integer::from(20_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("Celsius offset")
         );
         assert_eq!(
             unit("cm").canonical().scale(),
-            &Rational::new(Integer::from(1_i64), Integer::from(100_i64)).expect("centimetre scale")
+            &Rational::from_parts(
+                &Integer::from(1_i64),
+                &Integer::from(100_i64),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("centimetre scale")
         );
-        let table = UnitTable::declared(&declarations.units);
+        let table = UnitTable::declared(&declarations.units, &owner.bounds, &owner.workspace)
+            .expect("declared unit table admits");
         let quantity = |name, value| {
             Quantity::new(
-                Rational::from_integer(Integer::from(value)),
+                Rational::from_parts(
+                    &Integer::from(value),
+                    &Integer::one(),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("quantity magnitude admits"),
                 declarations
                     .units
                     .declared_unit_id(keys[name].clone())
@@ -156,7 +177,6 @@ fn original_u14_operations_refuse_at_their_source_occurrence() {
         } else {
             QuantityOperation::Add(left, right)
         };
-        let owner = request_owner::RequestOwner::new();
         assert_eq!(
             evaluate_quantity(quantity_operation, &owner.bounds, &owner.workspace),
             Err(QuantityRefusal::IllTyped(IllTyped { cause })),

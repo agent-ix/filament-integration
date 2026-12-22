@@ -9,8 +9,8 @@ mod support;
 
 use filament_eval::CallFailure;
 use filament_integration::temporal::{
-    join_tl, project_tl, read_tl_join, ExpectedTlJoin, NativeProjectionInput, TlJoinCause,
-    TlJoinDecision, TlJoinError, TlLimits, TlProjectionLimit, ValidatedTlProjection,
+    ExpectedTlJoin, NativeProjectionInput, TlJoinCause, TlJoinDecision, TlJoinError, TlLimits,
+    TlProjectionLimit, ValidatedTlProjection, join_tl, project_tl, read_tl_join,
 };
 use filament_mltl::observation::authority::OpenClosed;
 use filament_mltl::report::{self, AssessmentExecution, ResultRelationInput};
@@ -19,12 +19,12 @@ use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_eval::temporal::evidence::{
     ObligationKey, Relation, TemporalEvidenceSettlement as Settlement, Truth,
 };
-use fsl_package::checked_views::Closure;
 use fsl_package::BarePackage;
+use fsl_package::checked_views::Closure;
 use ix_trace_rs::trace;
 use owners::*;
 use projection_support::{with_case, with_case_scopes};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[trace("IT-022-SC-12", "IT-022-SC-15", "FR-350-AC-5", "FR-350-AC-6")]
 #[test]
@@ -34,12 +34,14 @@ fn genuine_equal_final_pairs_retain_actual_sources_and_their_boolean() {
             let projection = case.project(TlLimits::default()).expect("projection");
             let native = evaluate_native(&projection, case.package_bytes, &case.owner);
             let mapped = evaluate_mapped(&projection);
-            assert!(native
-                .as_ref()
-                .expect("successful owner evaluation")
-                .result()
-                .incomplete
-                .is_none());
+            assert!(
+                native
+                    .as_ref()
+                    .expect("successful owner evaluation")
+                    .result()
+                    .incomplete
+                    .is_none()
+            );
             assert_eq!(
                 native
                     .as_ref()
@@ -313,12 +315,14 @@ fn unavailable_precedes_native_incomplete_and_preserves_both_causes_in_order() {
         )
         .expect("projection does not evaluate the native request");
         let native = evaluate_native(&projection, case.package_bytes, &case.owner);
-        assert!(native
-            .as_ref()
-            .expect("successful owner evaluation")
-            .result()
-            .incomplete
-            .is_some());
+        assert!(
+            native
+                .as_ref()
+                .expect("successful owner evaluation")
+                .result()
+                .incomplete
+                .is_some()
+        );
         let joined = join_tl(
             &projection,
             Some(&native),
@@ -550,10 +554,7 @@ fn support_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_usage(
         let read = read_tl_join(first.bytes(), expected, exact, &case.owner.eval_context())
             .expect("exact strict-read ceilings");
         assert_eq!(read.usage(), usage);
-        for counter in [
-            TlProjectionLimit::Bytes,
-            TlProjectionLimit::Support,
-        ] {
+        for counter in [TlProjectionLimit::Bytes, TlProjectionLimit::Support] {
             let mut short = exact;
             let setting = match counter {
                 TlProjectionLimit::Bytes => &mut short.max_bytes,
@@ -616,9 +617,8 @@ fn join_preserves_the_callers_cancellation_stop() {
         let projection = case.project(TlLimits::default()).expect("projection");
         let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
-        let owner = support::request_owner::RequestOwner::cancelled(
-            filament_exact::CancelCause::Caller,
-        );
+        let owner =
+            support::request_owner::RequestOwner::cancelled(filament_exact::CancelCause::Requested);
         let error = join_tl(
             &projection,
             Some(&native),
@@ -630,7 +630,7 @@ fn join_preserves_the_callers_cancellation_stop() {
         .expect_err("join observes caller cancellation");
         assert!(matches!(
             error,
-            TlJoinError::NativePackage(fsl_package::PackageMismatch::Stopped(_))
+            TlJoinError::NativePackage(fsl_eval::temporal::evidence::PackageMismatch::Stopped(_))
         ));
     });
 }
@@ -670,12 +670,14 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
         )
         .expect("projection");
         let native = evaluate_native(&projection, case.package_bytes, &case.owner);
-        assert!(native
-            .as_ref()
-            .expect("successful owner evaluation")
-            .result()
-            .incomplete
-            .is_some());
+        assert!(
+            native
+                .as_ref()
+                .expect("successful owner evaluation")
+                .result()
+                .incomplete
+                .is_some()
+        );
         let first = join_tl(
             &projection,
             Some(&native),
@@ -939,12 +941,14 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
         .expect("failed assessment execution remains independent of projection premises");
         let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
-        assert!(native
-            .as_ref()
-            .expect("successful owner evaluation")
-            .result()
-            .incomplete
-            .is_none());
+        assert!(
+            native
+                .as_ref()
+                .expect("successful owner evaluation")
+                .result()
+                .incomplete
+                .is_none()
+        );
         assert_eq!(
             native
                 .as_ref()
@@ -1013,12 +1017,9 @@ fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
                 let mut request = actual_correction_request(&original, &prior, advanced);
                 let bare =
                     BarePackage::new(original.package()).with_canonical_bytes(case.package_bytes);
-                let package = EvidencePackage::from_package(
-                    &bare,
-                    &case.owner.bounds,
-                    &case.owner.workspace,
-                )
-                .unwrap();
+                let package =
+                    EvidencePackage::from_package(&bare, &case.owner.bounds, &case.owner.workspace)
+                        .unwrap();
                 for ceiling in [0, 1] {
                     request.limits.lineage = ceiling;
                     let issued = package
@@ -1281,12 +1282,8 @@ fn with_progress_correction(
             unchanged.decision_progress = input.request.decision_progress;
             unchanged.surrounding_progress = input.request.surrounding_progress;
             let bare = BarePackage::new(original.package()).with_canonical_bytes(package_bytes);
-            let package = EvidencePackage::from_package(
-                &bare,
-                &owner.bounds,
-                &owner.workspace,
-            )
-            .unwrap();
+            let package =
+                EvidencePackage::from_package(&bare, &owner.bounds, &owner.workspace).unwrap();
             let mut context = owner.eval_context();
             let refusal = package
                 .evaluate_temporal_evidence(
@@ -1303,8 +1300,11 @@ fn with_progress_correction(
             let subject = fsl_package::checked_views::temporal_subject(
                 original.package(),
                 &input.occurrence.node,
+                &owner.bounds,
+                &owner.workspace,
             )
-            .unwrap();
+            .expect("temporal subject view admission")
+            .expect("checked temporal subject");
             let corrected = project_tl(
                 original.package(),
                 &subject,
@@ -1361,12 +1361,14 @@ fn with_progress_correction(
                     .lineage
                     + 1
             );
-            assert!(issued
-                .as_ref()
-                .expect("successful correction call")
-                .result()
-                .incomplete
-                .is_none());
+            assert!(
+                issued
+                    .as_ref()
+                    .expect("successful correction call")
+                    .result()
+                    .incomplete
+                    .is_none()
+            );
             test(&corrected, issued);
         },
     );
@@ -1547,12 +1549,14 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
         )
         .expect("limited projection");
         let incomplete = evaluate_native(&limited_projection, case.package_bytes, &case.owner);
-        assert!(incomplete
-            .as_ref()
-            .expect("successful owner evaluation")
-            .result()
-            .incomplete
-            .is_some());
+        assert!(
+            incomplete
+                .as_ref()
+                .expect("successful owner evaluation")
+                .result()
+                .incomplete
+                .is_some()
+        );
         pair(
             &limited_projection,
             Some(&incomplete),
@@ -1621,7 +1625,8 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
             &case.owner.eval_context(),
         )
         .expect("failed limited projection");
-        let failed_incomplete = evaluate_native(&failed_limited_projection, case.package_bytes, &case.owner);
+        let failed_incomplete =
+            evaluate_native(&failed_limited_projection, case.package_bytes, &case.owner);
         pair(
             &failed_limited_projection,
             Some(&failed_incomplete),
@@ -1697,12 +1702,8 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         let projection = case.project(TlLimits::default()).unwrap();
         let mapped = evaluate_mapped(&projection);
         let bare = BarePackage::new(case.package).with_canonical_bytes(case.package_bytes);
-        let owner = EvidencePackage::from_package(
-            &bare,
-            &case.owner.bounds,
-            &case.owner.workspace,
-        )
-        .unwrap();
+        let owner = EvidencePackage::from_package(&bare, &case.owner.bounds, &case.owner.workspace)
+            .unwrap();
         let mut request = case.native.request.clone();
         request.binding.clock_name = "another-clock".into();
         let mut context = case.owner.eval_context();

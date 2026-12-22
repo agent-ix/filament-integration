@@ -5,6 +5,7 @@
 
 #![allow(dead_code)] // Each target uses a different subset of these helpers.
 
+use crate::support::request_owner::RequestOwner;
 use filament_eval::CallFailure;
 use filament_integration::temporal::ValidatedTlProjection;
 use filament_mltl::tl::wire::OwnerLimits;
@@ -14,7 +15,6 @@ use filament_mltl::{
 };
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_package::BarePackage;
-use crate::support::request_owner::RequestOwner;
 
 /// Lowercase hexadecimal spelling of owner bytes, as the records write them.
 pub(crate) fn hex(bytes: &[u8]) -> String {
