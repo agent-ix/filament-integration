@@ -4,7 +4,7 @@
 
 use super::*;
 use filament_integration::effect::observation::{
-    assessed_root, ObservationEvidence, ObservationOutcome, ObservationRefusal, OriginRecording,
+    ObservationEvidence, ObservationOutcome, ObservationRefusal, OriginRecording,
 };
 use filament_integration::effect::DocumentReference;
 
@@ -203,7 +203,7 @@ fn review_case(
         invocation[name]["identity"] = observer(name);
     }
     let reference: DocumentReference = serde_json::from_value(observer("post")).unwrap();
-    let root = assessed_root(&record["receiver"], &reference).unwrap();
+    let root = admitted_assessed_root(&record["receiver"], &reference).unwrap();
     let mut reentry = selected_case(choice);
     reentry.select_document("review-recording.json", &recording);
     reentry.select_document("invocation.json", &invocation);
@@ -254,6 +254,7 @@ fn review_case(
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
 fn arguments_follow_declaration_order_and_swapped_assignments_are_refused() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review_case(dir.path(), Choice::OrderedArguments);
     let receipt = delivered(adapter.outcome(&key).unwrap());
@@ -265,12 +266,12 @@ fn arguments_follow_declaration_order_and_swapped_assignments_are_refused() {
     let mut changed = evidence.clone();
     changed.invocation["parameters"] = json!({"lower":{"integer":"2"},"upper":{"integer":"1"}});
     assert_eq!(
-        adapter.observe(&key, &changed).unwrap(),
+        observe(&mut adapter, &key, &changed, &owner).unwrap(),
         ObservationOutcome::Refused(ObservationRefusal::ObservationSubjectMismatch)
     );
     assert_eq!(history_bytes(&adapter), original);
     assert_eq!(
-        adapter.observe(&key, &evidence).unwrap(),
+        observe(&mut adapter, &key, &evidence, &owner).unwrap(),
         ObservationOutcome::Advanced
     );
 }
@@ -278,6 +279,7 @@ fn arguments_follow_declaration_order_and_swapped_assignments_are_refused() {
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
 fn another_enabled_recommendation_or_application_is_not_the_approval() {
+    let owner = support::request_owner::RequestOwner::new();
     use filament_integration::effect::observation::receiver_fields;
     for choice in [Choice::OtherReceiver, Choice::OtherArgument] {
         let dir = tempfile::tempdir().unwrap();
@@ -318,7 +320,7 @@ fn another_enabled_recommendation_or_application_is_not_the_approval() {
             );
         }
         assert_eq!(
-            adapter.observe(&key, &evidence).unwrap(),
+            observe(&mut adapter, &key, &evidence, &owner).unwrap(),
             ObservationOutcome::Refused(ObservationRefusal::ObservationSubjectMismatch)
         );
         assert_eq!(history_bytes(&adapter), original);
@@ -329,6 +331,7 @@ fn another_enabled_recommendation_or_application_is_not_the_approval() {
 #[test]
 #[trace("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12", "FSpec-FR-520-AC-22")]
 fn attributed_origin_recording_advances_review_once() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
     let initial = delivered(adapter.outcome(&key).unwrap());
@@ -336,7 +339,7 @@ fn attributed_origin_recording_advances_review_once() {
         !adapter.recovered(&key, &evidence.origin).unwrap(),
         "untriggered"
     );
-    let outcome = adapter.observe(&key, &evidence).unwrap();
+    let outcome = observe(&mut adapter, &key, &evidence, &owner).unwrap();
     assert_eq!(outcome, ObservationOutcome::Advanced);
     let observed = delivered(adapter.outcome(&key).unwrap());
     assert_eq!(
@@ -385,10 +388,11 @@ fn attributed_origin_recording_advances_review_once() {
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
 fn replayed_observation_does_not_advance_twice() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
     assert_eq!(
-        adapter.observe(&key, &evidence).unwrap(),
+        observe(&mut adapter, &key, &evidence, &owner).unwrap(),
         ObservationOutcome::Advanced
     );
     let bytes = history_bytes(&adapter);
@@ -396,7 +400,7 @@ fn replayed_observation_does_not_advance_twice() {
     drop(adapter);
     let mut adapter = reopen(dir.path());
     assert_eq!(
-        adapter.observe(&key, &evidence).unwrap(),
+        observe(&mut adapter, &key, &evidence, &owner).unwrap(),
         ObservationOutcome::AlreadyObserved
     );
     assert_eq!(adapter.outcome(&key).unwrap(), receipt);
@@ -409,7 +413,7 @@ fn replayed_observation_does_not_advance_twice() {
     std::fs::write(dir.path().join(&last.name), canonical(&forged)).unwrap();
     drop(adapter);
     assert!(matches!(
-        EffectAdapter::open_existing(dir.path(), manifest(), limits()),
+        reopen_with(dir.path(), manifest(), limits()),
         Err(EffectFault::InvalidHistory)
     ));
 }
@@ -431,6 +435,7 @@ fn reenter(evidence: &ObservationEvidence) -> fsl::Case {
 #[test]
 #[trace("FSpec-FR-182-AC-12", "FSpec-FR-737-AC-17")]
 fn recording_without_the_advise_observation_does_not_advance() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, mut evidence) = review(dir.path());
     let original = history_bytes(&adapter);
@@ -447,7 +452,7 @@ fn recording_without_the_advise_observation_does_not_advance() {
         result.document
     );
     assert_eq!(
-        adapter.observe(&key, &evidence).unwrap(),
+        observe(&mut adapter, &key, &evidence, &owner).unwrap(),
         ObservationOutcome::Unobserved
     );
     assert_eq!(history_bytes(&adapter), original);
@@ -456,6 +461,7 @@ fn recording_without_the_advise_observation_does_not_advance() {
 #[test]
 #[trace("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4")]
 fn recording_header_mismatch_is_refused_for_authority_and_identity() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
     let original = history_bytes(&adapter);
@@ -480,7 +486,7 @@ fn recording_header_mismatch_is_refused_for_authority_and_identity() {
             format!("/execution_instance/{name}")
         );
         assert_eq!(
-            adapter.observe(&key, &changed).unwrap(),
+            observe(&mut adapter, &key, &changed, &owner).unwrap(),
             ObservationOutcome::Refused(ObservationRefusal::InstanceMismatch)
         );
     }
@@ -490,6 +496,7 @@ fn recording_header_mismatch_is_refused_for_authority_and_identity() {
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
 fn mismatched_observation_documents_write_nothing() {
+    let owner = support::request_owner::RequestOwner::new();
     use ObservationRefusal::*;
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
@@ -560,7 +567,7 @@ fn mismatched_observation_documents_write_nothing() {
         *changed.pointer_mut(pointer).expect(pointer) = value;
         let changed = serde_json::from_value(changed).unwrap();
         assert_eq!(
-            adapter.observe(&key, &changed).unwrap(),
+            observe(&mut adapter, &key, &changed, &owner).unwrap(),
             ObservationOutcome::Refused(expected),
             "{pointer}"
         );
@@ -570,7 +577,7 @@ fn mismatched_observation_documents_write_nothing() {
     other.origin.item["request"]["execution_instance"]["identity"] = json!([9]);
     other.origin.recording["execution_instance"]["identity"] = json!([9]);
     assert_eq!(
-        adapter.observe(&key, &other).unwrap(),
+        observe(&mut adapter, &key, &other, &owner).unwrap(),
         ObservationOutcome::Refused(InstanceMismatch)
     );
     assert_eq!(history_bytes(&adapter), original);
@@ -580,6 +587,7 @@ fn mismatched_observation_documents_write_nothing() {
 #[test]
 #[trace("FSpec-FR-182-AC-5", "FSpec-FR-182-AC-12")]
 fn failed_pending_or_unbound_attempts_do_not_advance() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review(dir.path());
     let original = history_bytes(&adapter);
@@ -587,7 +595,7 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
         let mut changed = evidence.clone();
         changed.origin.recording["observations"][1]["outcome"] = json!(outcome);
         assert_eq!(
-            adapter.observe(&key, &changed).unwrap(),
+            observe(&mut adapter, &key, &changed, &owner).unwrap(),
             ObservationOutcome::Unobserved
         );
     }
@@ -598,7 +606,7 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
             .unwrap()
             .remove(index);
         assert_eq!(
-            adapter.observe(&key, &changed).unwrap(),
+            observe(&mut adapter, &key, &changed, &owner).unwrap(),
             ObservationOutcome::Unobserved
         );
     }
@@ -610,7 +618,7 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
         .unwrap()
         .remove("instance_recovery");
     assert_eq!(
-        adapter.observe(&key, &missing).unwrap(),
+        observe(&mut adapter, &key, &missing, &owner).unwrap(),
         ObservationOutcome::Unobserved
     );
     assert_eq!(history_bytes(&adapter), original);
@@ -620,11 +628,12 @@ fn failed_pending_or_unbound_attempts_do_not_advance() {
 #[test]
 #[trace("FSpec-FR-182-AC-12")]
 fn original_review_with_refuted_blocked_control_does_not_advance() {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = tempfile::tempdir().unwrap();
     let (mut adapter, key, evidence) = review_case(dir.path(), Choice::Example);
     let original = history_bytes(&adapter);
     assert_eq!(
-        adapter.observe(&key, &evidence).unwrap(),
+        observe(&mut adapter, &key, &evidence, &owner).unwrap(),
         ObservationOutcome::Unobserved
     );
     assert_eq!(history_bytes(&adapter), original);

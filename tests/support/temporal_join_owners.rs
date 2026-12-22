@@ -6,7 +6,6 @@
 #![allow(dead_code)] // Each target uses a different subset of these helpers.
 
 use filament_eval::CallFailure;
-use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::ValidatedTlProjection;
 use filament_mltl::tl::wire::OwnerLimits;
 use filament_mltl::{
@@ -15,49 +14,31 @@ use filament_mltl::{
 };
 use fsl_eval::temporal::evidence::{EvaluatedEvidence, EvidencePackage};
 use fsl_package::BarePackage;
-use fsl_package::NativeJoinBudget;
+use crate::support::request_owner::RequestOwner;
 
 /// Lowercase hexadecimal spelling of owner bytes, as the records write them.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(crate) fn native_budget() -> NativeJoinBudget {
-    NativeJoinBudget::new(1 << 30, 1 << 30)
-}
-
-pub(crate) fn scalar_limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 1 << 20,
-        decimal_digits: 1 << 20,
-        scale_expansion: 1 << 20,
-        text_input_bytes: 1 << 20,
-        text_scalars: 1 << 20,
-        normalized_scalars: 1 << 20,
-        unit_edges: 1 << 20,
-        value_occurrences: 1 << 20,
-        work_units: 1 << 24,
-        result_units: 1 << 20,
-        projection_bytes: 1 << 20,
-    }
-}
-
 /// Evaluation is explicit fixture preparation, never hidden inside join or read.
 pub(crate) fn evaluate_native(
     projection: &ValidatedTlProjection<'_>,
     package_bytes: &[u8],
+    owner: &RequestOwner,
 ) -> Result<EvaluatedEvidence, CallFailure> {
-    evaluate_native_with_prior(projection, None, package_bytes)
+    evaluate_native_with_prior(projection, None, package_bytes, owner)
 }
 
 pub(crate) fn evaluate_native_with_prior(
     projection: &ValidatedTlProjection<'_>,
     prior: Option<&Result<EvaluatedEvidence, CallFailure>>,
     package_bytes: &[u8],
+    owner: &RequestOwner,
 ) -> Result<EvaluatedEvidence, CallFailure> {
     let input = projection.native();
     let bare = BarePackage::new(projection.package()).with_canonical_bytes(package_bytes);
-    let package = EvidencePackage::from_package(&bare, &mut native_budget())
+    let package = EvidencePackage::from_package(&bare, &owner.bounds, &owner.workspace)
         .expect("actual native package rows and capture projections");
     if let Some(prior) = prior {
         assert_eq!(
@@ -72,6 +53,7 @@ pub(crate) fn evaluate_native_with_prior(
             "correction fixture must supply the exact predecessor ledger in its request"
         );
     }
+    let mut context = owner.eval_context();
     package.evaluate_temporal_evidence(
         &fsl_eval::temporal::evidence::producer_bundle()
             .expect("original evaluator producer selection")
@@ -79,7 +61,7 @@ pub(crate) fn evaluate_native_with_prior(
             .expect("real evaluator producer admission"),
         &input.occurrence.node,
         input.request,
-        &mut Meter::new(scalar_limits()),
+        &mut context,
     )
 }
 

@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use filament_checked::{model::function::FormedUnits, node::CheckedNode};
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    ComparisonOperator, IllTyped, IllTypedCause, Integer, LimitKind, Meter, Outcome, Quantity,
-    Rational, ScalarLimits, Value,
+    ComparisonOperator, IllTyped, IllTypedCause, Integer, Outcome, Quantity, Rational, Value,
+    ValueLimits,
 };
 use filament_semantic_value::{
     checking::CheckingLimits,
@@ -32,26 +32,8 @@ mod observation;
 fn exact(n: i64) -> Rational {
     Rational::from_integer(n.into())
 }
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 100000,
-        decimal_digits: 100000,
-        scale_expansion: 100000,
-        text_input_bytes: 100000,
-        text_scalars: 100000,
-        normalized_scalars: 100000,
-        unit_edges: 100000,
-        value_occurrences: 100000,
-        work_units: 100000,
-        result_units: 100000,
-        projection_bytes: 100000,
-    }
-}
-fn no_charge(meter: &Meter) {
-    assert!(meter.admitted_charges().is_empty());
-    for kind in LimitKind::ALL {
-        assert_eq!(meter.consumed(kind), 0, "{kind:?}");
-    }
+fn limits() -> ValueLimits {
+    support::request_owner::test_value_limits()
 }
 fn mismatch(body: &str, clock: bool, selected: &str) {
     let source = model::source(body, clock);
@@ -209,7 +191,7 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
     let table = context.checker_record().scope().types().units();
     let rq = Quantity::new(exact(3), r.id());
     let fq = Quantity::new(exact(3), f.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     let ill = IllTyped {
         cause: IllTypedCause::IncompatibleDimensions,
     };
@@ -219,32 +201,32 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
                 table.resolve(&rq).expect("R"),
                 table.resolve(&fq).expect("F")
             ),
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(QuantityRefusal::IllTyped(ill))
     );
-    no_charge(&meter);
     assert_eq!(
         compare_quantity(
             ComparisonOperator::Less,
             table.resolve(&rq).expect("R"),
             table.resolve(&fq).expect("F"),
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(ill)
     );
-    no_charge(&meter);
     for target in [f.id(), d.id()] {
         assert_eq!(
             convert_quantity(
                 table.resolve(&rq).expect("R"),
                 table.get(target).expect("target"),
                 &QuantityTarget::Exact,
-                &mut meter
+                &owner.bounds,
+                &owner.workspace
             ),
             Err(ill)
         );
-        no_charge(&meter);
     }
 }
 
@@ -267,16 +249,17 @@ fn selected(package: &CheckedPackage, whole: bool) -> (CheckedNode<'_>, usize, &
     }
 }
 
-fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, native_meter: &Meter) {
+fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
     let (node, slots, formed_units) = selected(package, whole);
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
+    let mut context = owner.eval_context();
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
         node,
         slots,
         Vec::new(),
         formed_units,
-        &mut meter,
+        &mut context,
     )
     .expect("original closed FSL stage");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -288,7 +271,7 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, nati
         Outcome::Completed(value) => Outcome::Completed(Value::Quantity(value)),
         Outcome::Undefined(reason) => Outcome::Undefined(reason),
         Outcome::Refused(reason) => Outcome::Refused(reason),
-        Outcome::Incomplete(reason) => Outcome::Incomplete(reason),
+        Outcome::Stopped(reason) => Outcome::Stopped(reason),
     };
     let Outcome::Completed(Value::Quantity(quantity)) = &outcome else {
         panic!("original stage must complete with a quantity: {outcome:?}");
@@ -298,12 +281,7 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, nati
         &Outcome::Completed(quantity.clone()),
         "entire typed quantity outcome"
     );
-    let losses = Vec::<filament_semantic_value::loss::ValueLoss>::new();
-    assert_eq!(
-        observation::snapshot(&outcome, &losses, &meter),
-        observation::snapshot(&actual, &losses, native_meter),
-        "complete result, losses, ordered charges and all counters"
-    );
+    assert_eq!(outcome, actual, "typed source/native value outcome");
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]

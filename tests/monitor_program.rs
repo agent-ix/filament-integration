@@ -1280,7 +1280,6 @@ fn state_without_event_position_has_no_compatibility_path() {
 
 fn execution_budget() -> StepBudget {
     StepBudget {
-        work: 100_000,
         scalar: ScalarLimits {
             integer_bits: 100_000,
             decimal_digits: 100_000,
@@ -1290,7 +1289,6 @@ fn execution_budget() -> StepBudget {
             normalized_scalars: 100_000,
             unit_edges: 100_000,
             value_occurrences: 100_000,
-            work_units: 100_000,
             result_units: 100_000,
             projection_bytes: 1_000_000,
         },
@@ -1328,13 +1326,6 @@ fn executor_build_retains_owner_and_initializes_independent_state_slots() {
 #[test]
 fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     for (budget, resource) in [
-        (
-            StepBudget {
-                work: 0,
-                ..execution_budget()
-            },
-            StepResource::Work,
-        ),
         (
             StepBudget {
                 stack_frames: 0,
@@ -1378,7 +1369,6 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     assert_eq!(monitor.state() as *const Value, state);
     assert_eq!(Rc::as_ptr(monitor.program()), owner);
     let replacement = StepBudget {
-        work: 200_000,
         ..execution_budget()
     };
     monitor.set_step_budget(replacement).unwrap();
@@ -1671,40 +1661,13 @@ fn membership_probe_parts() -> ProgramParts {
 
 #[trace("TC-098", "IT-018-SC-05", "interface-003-AC-3")]
 #[test]
-fn executor_public_membership_work_stop_keeps_native_cause_and_arena() {
-    let budget = StepBudget {
-        work: 3,
-        ..execution_budget()
-    };
-    let expected = StepResource::Work;
-    let failure = match build(BuildPlan {
+fn executor_public_membership_accepts_the_original_native_argument() {
+    let monitor = build(BuildPlan {
         program: Program::try_new(membership_probe_parts()).unwrap(),
-        budget,
-    }) {
-        Err(failure) => failure,
-        Ok(_) => panic!("native argument admission must stop before invoking the helper"),
-    };
-    assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.unwrap();
-    assert_eq!(stop.resource, expected);
-    let native = failure
-        .admission
-        .expect("original native membership stop retained");
-    match (expected, native.failure) {
-        (
-            StepResource::Work,
-            filament_semantic_value::supplied_membership::SuppliedAdmissionError::Limit {
-                locus,
-                ..
-            },
-        ) => {
-            assert_eq!((stop.spent, stop.requested), (3, Integer::one()));
-            assert!(native.arena.resolve(locus).is_some());
-        }
-        _ => panic!("native cause must match the operating stop, without an invariant"),
-    }
-    assert!(failure.invariant.is_none());
-    assert!(failure.path_capacity.is_none());
+        budget: execution_budget(),
+    })
+    .expect("native argument admission completes under the caller's bounds");
+    assert_state_contents(monitor.state());
 }
 
 fn lexical_base() -> ProgramParts {
@@ -1830,23 +1793,19 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
     let monitor = build(BuildPlan {
         program: Rc::clone(&program),
         budget: StepBudget {
-            work: 7,
             ..execution_budget()
         },
     })
     .unwrap();
     assert_now(&monitor, 99);
-    let failure = match build(BuildPlan {
+    let second = build(BuildPlan {
         program,
         budget: StepBudget {
-            work: 6,
             ..execution_budget()
         },
-    }) {
-        Err(failure) => failure,
-        Ok(_) => panic!("seven required continuations cannot fit six units"),
-    };
-    assert_eq!(failure.resource.unwrap().resource, StepResource::Work);
+    })
+    .expect("the same lexical Program builds again without kernel work accounting");
+    assert_now(&second, 99);
 }
 
 #[trace("TC-098", "IT-018-SC-06", "interface-004-AC-1")]
@@ -2389,13 +2348,6 @@ fn boolean_operating_stops_are_never_boolean_results() {
     for (budget, expected) in [
         (
             StepBudget {
-                work: 5,
-                ..execution_budget()
-            },
-            StepResource::Work,
-        ),
-        (
-            StepBudget {
                 stack_frames: 3,
                 ..execution_budget()
             },
@@ -2926,19 +2878,6 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
     );
     input.functions[0].body = root;
     let program = Program::try_new(input).unwrap();
-    let mut budget = execution_budget();
-    budget.work = 4;
-    let failure = build(BuildPlan {
-        program: Rc::clone(&program),
-        budget,
-    })
-    .err()
-    .expect("native scalar slot membership must request work");
-    assert!(
-        failure.admission.is_some(),
-        "original native membership cause is retained"
-    );
-    assert_eq!(failure.resource.unwrap().resource, StepResource::Work);
     let monitor = build(BuildPlan {
         program,
         budget: execution_budget(),
@@ -2949,9 +2888,8 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
 
 #[trace("TC-098", "IT-018-SC-09", "interface-007-AC-1", "interface-007-AC-3")]
 #[test]
-fn record_dynamic_declaration_uses_its_own_order_and_charges_every_inspected_field() {
-    for (member, expected, required_work) in [("left_state", 11, 5_u64), ("right_state", 99, 6_u64)]
-    {
+fn record_dynamic_declaration_uses_its_own_order() {
+    for (member, expected) in [("left_state", 11), ("right_state", 99)] {
         let (mut input, literal) = record_parts(member);
         // Native edge is controlled; these are the original source-declared shapes.
         input.expressions[literal.0].operation = Operation::Literal(
@@ -2967,38 +2905,13 @@ fn record_dynamic_declaration_uses_its_own_order_and_charges_every_inspected_fie
                 .unwrap(),
         );
         let program = Program::try_new(input).unwrap();
-        let mut budget = execution_budget();
-        budget.work = required_work.checked_sub(1).unwrap();
-        let failure = build(BuildPlan {
-            program: Rc::clone(&program),
-            budget,
+        let monitor = build(BuildPlan {
+            program,
+            budget: execution_budget(),
         })
-        .err()
-        .expect("last scanned field or return is charged");
-        assert!(failure.admission.is_none());
-        assert!(failure.invariant.is_none());
-        let stop = failure.resource.unwrap();
-        assert_eq!(stop.resource, StepResource::Work);
-        assert_eq!(
-            (stop.spent, stop.requested),
-            (
-                u128::from(required_work.checked_sub(1).unwrap()),
-                Integer::one()
-            )
-        );
-        budget.work = required_work;
-        let monitor = build(BuildPlan { program, budget }).unwrap();
+        .unwrap();
         assert_now(&monitor, expected);
     }
-    let (input, _) = record_parts("left_state");
-    let mut budget = execution_budget();
-    budget.work = 4;
-    let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
-        budget,
-    })
-    .unwrap();
-    assert_now(&monitor, 11);
 }
 
 fn scalar_literal(input: &mut ProgramParts, value: &str) -> ExpressionId {
@@ -3161,10 +3074,6 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
     let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("original native shortage");
     };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::IntegerArithmeticOperands
-    );
     assert_eq!(cause.next_charge, Integer::from(2_u64));
 }
 
@@ -3293,10 +3202,6 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("native cumulative stop");
     };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::OrderingResultRetain
-    );
     budget.scalar.result_units = 4;
     assert_now(&build(BuildPlan { program, budget }).unwrap(), 99);
 
@@ -3322,7 +3227,6 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     input.functions[0].body = root;
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
-    budget.scalar.work_units = 0;
     budget.scalar.result_units = 0;
     assert_now(
         &build(BuildPlan {
@@ -3712,10 +3616,6 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
                 else {
                     panic!("original composite retention shortage");
                 };
-                assert_eq!(
-                    cause.charge_point,
-                    filament_exact::ChargePoint::CompositeResultRetain
-                );
             }
         }
     }
@@ -3771,7 +3671,7 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         let mut budget = execution_budget();
         budget.stack_frames = 32;
         if !invalid {
-            budget.work = 3;
+            budget.stack_frames = 3;
         }
         let failure = build(BuildPlan {
             program: Rc::clone(&program),
@@ -3794,9 +3694,8 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         } else {
             assert_eq!(failure.code, MonitorFailureCode::Resource);
             let stop = failure.resource.unwrap();
-            assert_eq!(stop.resource, StepResource::Work);
-            assert_eq!((stop.spent, stop.requested), (3, Integer::one()));
-            budget.work = 100_000;
+            assert_eq!(stop.resource, StepResource::Stack);
+            budget.stack_frames = 100_000;
             let later_failure = build(BuildPlan { program, budget })
                 .err()
                 .expect("successful first check reaches the recursive second member");
@@ -4631,7 +4530,7 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
 #[test]
-fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_value() {
+fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     let mut input = standard_parts("fold-init");
     let native_sequence = filament_exact::from_admitted(
         CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
@@ -4646,23 +4545,6 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
     let folded = digits_fold(&mut input, "fold-init", sequence, 4, 0);
     finish_integer_equal(&mut input, "fold-init", folded, "41");
     let program = Program::try_new(input).unwrap();
-    let mut budget = execution_budget();
-    budget.scalar.work_units = 0;
-    let failure = build(BuildPlan {
-        program: Rc::clone(&program),
-        budget,
-    })
-    .err()
-    .expect("first native visit must stop");
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native visit stop")
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CollectionVisit
-    );
-    assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(cause.next_charge, Integer::one());
     assert_now(
         &build(BuildPlan {
             program,
@@ -4683,17 +4565,12 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     let program = Program::try_new(input).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.work_units = 0;
     let failure = build(BuildPlan { program, budget })
         .err()
         .expect("first element charge occurs before evaluating the element");
     let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("native element stop")
     };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CollectionElement
-    );
 }
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
@@ -4740,10 +4617,6 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
         let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
             panic!("retain denial has no partial collection value");
         };
-        assert_eq!(
-            cause.charge_point,
-            filament_exact::ChargePoint::CollectionResultRetain
-        );
         assert_eq!(cause.limit_kind, limit_kind);
         assert_eq!(cause.next_charge, Integer::from(2_u64));
         assert_now(
@@ -4802,10 +4675,6 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
             let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
                 panic!("native Boolean retain")
             };
-            assert_eq!(
-                cause.charge_point,
-                filament_exact::ChargePoint::BooleanResultRetain
-            );
         }
     }
 }
@@ -5089,10 +4958,6 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
         panic!("original equality shortage")
     };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::EqualityPlanForm
-    );
     assert_eq!(cause.next_charge, Integer::one());
 
     let mut input = standard_parts("union-init");
@@ -5137,10 +5002,6 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
         panic!("original union retention shortage")
     };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CompositeResultRetain
-    );
     assert_eq!(cause.next_charge, Integer::one());
 }
 
@@ -6033,7 +5894,6 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
         .unwrap();
     let program = Program::try_new(input).unwrap();
     let mut budget = execution_budget();
-    budget.work = 300;
     let mut monitor = build(BuildPlan {
         program: Rc::clone(&program),
         budget,
@@ -6219,7 +6079,6 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     let complete = scope(false);
     let program = Program::try_new(input).unwrap();
     let mut budget = execution_budget();
-    budget.work = 300;
     let mut monitor = build(BuildPlan {
         program: Rc::clone(&program),
         budget,
@@ -7292,7 +7151,6 @@ fn seq_integers() -> ValueType {
 
 fn seq_budget() -> StepBudget {
     StepBudget {
-        work: 100_000,
         scalar: ScalarLimits {
             integer_bits: 100_000,
             decimal_digits: 100_000,
@@ -7302,7 +7160,6 @@ fn seq_budget() -> StepBudget {
             normalized_scalars: 100_000,
             unit_edges: 100_000,
             value_occurrences: 100_000,
-            work_units: 100_000,
             result_units: 100_000,
             projection_bytes: 1_000_000,
         },
@@ -7930,16 +7787,9 @@ fn seq_stop(
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-5")]
 #[test]
-fn exhausting_work_stack_or_scratch_stops_map_and_filter_as_it_stops_a_fold() {
+fn exhausting_stack_or_scratch_stops_map_and_filter_as_it_stops_a_fold() {
     let values = [3, 1, 4, 1, 5, 9, 2, 6];
     let tight = [
-        (
-            StepBudget {
-                work: 40,
-                ..seq_budget()
-            },
-            StepResource::Work,
-        ),
         (
             StepBudget {
                 stack_frames: 4,

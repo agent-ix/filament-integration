@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! IT-016 / TC-096: the exact consumer refuses an oversized producer unit identity.
 
+mod support;
+
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits};
+use filament_exact::{Integer, Outcome, Quantity, Rational};
 use filament_semantic_value::{
     quantity::{convert_quantity, HandoffRefusal, QuantityTarget, QuantityUnit, UnitScope},
     semantic_node::IdentityRefusal,
@@ -12,6 +14,7 @@ use filament_semantic_value::{
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use ix_trace_rs::trace;
+use crate::support::request_owner::RequestOwner;
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses
@@ -82,22 +85,6 @@ fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
     UnitGraph::from_checked_nodes(&dimensions, &units).expect("retained FSL graph is valid")
 }
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 1024,
-        decimal_digits: 1024,
-        scale_expansion: 1024,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 1024,
-        value_occurrences: 1024,
-        work_units: 100_000,
-        result_units: 100_000,
-        projection_bytes: 1024,
-    })
-}
-
 #[test]
 #[trace("IT-016-SC-03", "IT-016-SC-05", "TC-096", "FR-275-AC-23")]
 fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
@@ -150,17 +137,17 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     table.insert(source_unit).expect("empty source is held");
     let source = Quantity::new(Rational::from_integer(Integer::one()), source_id);
     let scope = UnitScope::new(&table);
-    let mut meter = meter();
+    let owner = RequestOwner::new();
     let Outcome::Completed(conversion) = convert_quantity(
         scope.resolve(&source).expect("source resolves"),
         &target,
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("normalized dimensions agree") else {
         panic!("exact conversion completes before identity encoding")
     };
-    let before = meter.admission_count();
     let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) =
         conversion.identified_quantity()
     else {
@@ -168,6 +155,5 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     };
     assert_eq!(bound, 16_777_216);
     assert!(required > bound);
-    assert_eq!(meter.admission_count(), before);
     assert!(scope.into_formed().ids().next().is_none());
 }

@@ -108,7 +108,6 @@ pub(super) fn formula_error(error: TlFormulaError) -> Error {
             limit: match counter {
                 TlFormulaLimit::Bytes => Limit::Bytes,
                 TlFormulaLimit::Nodes => Limit::Nodes,
-                TlFormulaLimit::Work => Limit::Work,
             },
             value,
             setting,
@@ -125,6 +124,7 @@ pub(super) fn construct(
     classification: &Classification,
     surrounding: Closure,
     selection: TlProjectionSelection<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
     facts: &Facts<'_, '_>,
     budget: &mut Budget,
 ) -> Result<Built, Error> {
@@ -136,14 +136,12 @@ pub(super) fn construct(
         TlFormulaLimits {
             max_bytes: budget.limits.max_bytes,
             max_nodes: budget.limits.max_nodes,
-            // The bridge counts formula nodes as work itself, below.
-            max_work: u64::MAX,
         },
+        context,
     )
     .map_err(formula_error)?;
     budget.charge(formula.formula().nodes().len(), Some(Limit::Nodes))?;
     budget.bytes(formula.bytes().len())?;
-    budget.charge(formula.leaves().len(), None)?;
     let mut entries = Vec::new();
     for leaf in formula.leaves() {
         entries.push(PropositionEntry {

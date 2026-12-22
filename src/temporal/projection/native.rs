@@ -61,6 +61,7 @@ pub(super) fn check<'subject, 'input>(
     native: NativeProjectionInput<'input>,
     selection: TlProjectionSelection<'_>,
     budget: &mut Budget,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Facts<'subject, 'input>, Error> {
     // Step 1: admission and support.
     super::super::validate_mapping_binding(package, subject, classification, surrounding)
@@ -262,7 +263,9 @@ pub(super) fn check<'subject, 'input>(
 
     // Step 9: native atom indices and instance scope come from the checked package.
     let operands = native_atom_operands(subject);
-    let reads = instance_bound_atoms(subject).map_err(|_| Error::NativePremise(Premise::Source))?;
+    let reads = instance_bound_atoms(subject, context.bounds(), context.builder())
+        .map_err(|stop| Error::Formula(super::super::TlFormulaError::Stopped(stop)))?
+        .map_err(|_| Error::NativePremise(Premise::Source))?;
     let bound = bound_atom_indices(subject.formula_graph(), &reads)
         .ok_or(Error::NativePremise(Premise::Source))?;
     for (position, supplied) in native.request.positions.iter().enumerate() {

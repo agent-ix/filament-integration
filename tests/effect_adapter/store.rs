@@ -67,7 +67,7 @@ fn reopen_refuses_an_unrelated_temporary_even_with_identical_bytes() {
     let pending = fs::read(&event).unwrap();
     fs::write(&temp, &pending).unwrap();
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        reopen_with(root.path(), manifest(), limits()),
         Err(EffectFault::InvalidHistory)
     ));
     assert_eq!(fs::read(event).unwrap(), pending);
@@ -91,16 +91,16 @@ fn reopen_checks_the_first_pending_before_reading_an_oversized_later_document() 
     )
     .unwrap();
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), bounded),
+        reopen_with(root.path(), manifest(), bounded),
         Err(EffectFault::Limit(I11Limit::HistoryBytes))
     ));
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        reopen_with(root.path(), manifest(), limits()),
         Err(EffectFault::Limit(I11Limit::DocumentBytes))
     ));
     fs::write(first, b"{}").unwrap();
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        reopen_with(root.path(), manifest(), limits()),
         Err(EffectFault::Decode(_))
     ));
 }

@@ -70,7 +70,6 @@ fn collect_clause(
 }
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
-    work: 100_000_000,
     storage: 100_000_000,
 };
 
@@ -79,9 +78,7 @@ const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
 fn genuine_plan_root_admits_authority_and_reads_the_selected_closure() {
     let cancel = Cancel::new();
     let mut rows = collect(LIMITS, &cancel).expect("genuine root admits");
-    let before = rows.budget().consumed();
-    assert!(before.work > 0);
-    let work = rows
+    rows
         .read_closure(&cancel, |authority, closure, _facts| {
             assert_eq!(
                 closure.authority().order_value(),
@@ -92,20 +89,16 @@ fn genuine_plan_root_admits_authority_and_reads_the_selected_closure() {
                 authority.progress_context()
             );
             assert!(!closure.exact_types().is_empty());
-            closure.work()
         })
         .expect("closure reads");
-    assert!(work > 0);
-    assert!(rows.budget().consumed().work > before.work);
 }
 
 #[trace("TC-033", "FR-019-AC-3")]
 #[test]
-fn a_starved_budget_stops_with_a_work_or_storage_code() {
+fn a_starved_budget_stops_with_a_storage_code() {
     let cancel = Cancel::new();
     let error = collect(
         MonitorPreparationLimits {
-            work: 1,
             storage: 1,
         },
         &cancel,
@@ -114,7 +107,7 @@ fn a_starved_budget_stops_with_a_work_or_storage_code() {
     .expect("starved");
     assert!(matches!(
         error.code(),
-        MonitorPreparationErrorCode::Work | MonitorPreparationErrorCode::Storage
+        MonitorPreparationErrorCode::Storage
     ));
 }
 
@@ -334,7 +327,6 @@ fn outcome_after(
     };
     let big = 1_000_000;
     let budget = StepBudget {
-        work: 100_000_000,
         scalar: ScalarLimits {
             integer_bits: big,
             decimal_digits: big,
@@ -344,7 +336,6 @@ fn outcome_after(
             normalized_scalars: big,
             unit_edges: big,
             value_occurrences: big,
-            work_units: big,
             result_units: big,
             projection_bytes: big,
         },
@@ -448,22 +439,16 @@ fn the_prepared_program_declares_its_tick_unit_in_the_unit_table() {
     assert_eq!(dimension, &layout.time_dimension);
 }
 
-/// The environment's own ceilings and reservation denials are work and
-/// storage failures; only a declaration refusal is a projection fault.
+/// The environment's reservation denials are storage failures; only a declaration refusal is a projection fault.
 #[trace("TC-033", "FR-017-AC-4")]
 #[test]
-fn environment_ceilings_and_denials_map_to_work_and_storage_codes() {
+fn environment_denials_map_to_storage_codes() {
     use filament_driver::monitor::MonitorPreparationError as Error;
     use filament_semantic_value::declaration::{
-        EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, StorageRequest, StorageUnit,
+        EnvironmentFailure, StorageRequest, StorageUnit,
     };
     let code = |failure| Error::TypeEnvironment(Box::new(failure)).code();
-    let limit = EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 1, 2);
     let request = StorageRequest::new(8, StorageUnit::Bytes);
-    assert_eq!(
-        code(EnvironmentFailure::Limit(limit)),
-        MonitorPreparationErrorCode::Work
-    );
     assert_eq!(
         code(EnvironmentFailure::Allocation(request)),
         MonitorPreparationErrorCode::Storage
@@ -516,7 +501,6 @@ fn lower_under(
     let cancel = Cancel::new();
     // The package read needs more than the lowering allowance under test.
     let ample = MonitorPreparationLimits {
-        work: 1 << 40,
         storage: 1 << 34,
     };
     let mut rows = collect_clause("C", clause, ample, &cancel).expect("genuine root admits");
@@ -526,7 +510,6 @@ fn lower_under(
             closure,
             facts,
             MonitorPreparationLimits {
-                work: 1 << 40,
                 storage,
             },
             &cancel,

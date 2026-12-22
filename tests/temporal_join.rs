@@ -8,7 +8,6 @@ mod projection_support;
 mod support;
 
 use filament_eval::CallFailure;
-use filament_exact::Meter;
 use filament_integration::temporal::{
     join_tl, project_tl, read_tl_join, ExpectedTlJoin, NativeProjectionInput, TlJoinCause,
     TlJoinDecision, TlJoinError, TlLimits, TlProjectionLimit, ValidatedTlProjection,
@@ -33,7 +32,7 @@ fn genuine_equal_final_pairs_retain_actual_sources_and_their_boolean() {
     for (formula, expected_value) in [("holds(true)", true), ("not holds(true)", false)] {
         with_case(formula, false, |case| {
             let projection = case.project(TlLimits::default()).expect("projection");
-            let native = evaluate_native(&projection, case.package_bytes);
+            let native = evaluate_native(&projection, case.package_bytes, &case.owner);
             let mapped = evaluate_mapped(&projection);
             assert!(native
                 .as_ref()
@@ -68,7 +67,7 @@ fn genuine_equal_final_pairs_retain_actual_sources_and_their_boolean() {
                 Some(&mapped),
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("equal final join");
             assert_eq!(joined.decision(), TlJoinDecision::EqualFinal);
@@ -133,7 +132,7 @@ fn equal_pending_requires_actual_open_decision_and_surrounding_scopes() {
             let projection = case
                 .project(TlLimits::default())
                 .expect("actual online prefix");
-            let native = evaluate_native(&projection, case.package_bytes);
+            let native = evaluate_native(&projection, case.package_bytes, &case.owner);
             let mapped = evaluate_mapped(&projection);
             assert_eq!(
                 native
@@ -162,7 +161,7 @@ fn equal_pending_requires_actual_open_decision_and_surrounding_scopes() {
                 Some(&mapped),
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("equal pending join");
             assert_eq!(joined.decision(), TlJoinDecision::EqualPending);
@@ -202,7 +201,7 @@ fn surrounding_closed_does_not_replace_open_decision_scope_or_hide_conflict() {
             let projection = case
                 .project(TlLimits::default())
                 .expect("separate closure axes");
-            let native = evaluate_native(&projection, case.package_bytes);
+            let native = evaluate_native(&projection, case.package_bytes, &case.owner);
             let mapped = evaluate_mapped(&projection);
             assert_eq!(
                 native
@@ -219,7 +218,7 @@ fn surrounding_closed_does_not_replace_open_decision_scope_or_hide_conflict() {
                 Some(&mapped),
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("genuine unequal result dimensions");
             assert_eq!(joined.decision(), TlJoinDecision::Conflict);
@@ -240,7 +239,7 @@ fn surrounding_closed_does_not_replace_open_decision_scope_or_hide_conflict() {
 fn absence_is_unavailable_and_never_an_equal_false_result() {
     with_case("not holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         for (left, right) in [(None, None), (Some(&native), None), (None, Some(&mapped))] {
             let joined = join_tl(
@@ -249,7 +248,7 @@ fn absence_is_unavailable_and_never_an_equal_false_result() {
                 right,
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("explicit unavailable join");
             assert_eq!(joined.decision(), TlJoinDecision::Unavailable);
@@ -266,7 +265,7 @@ fn absence_is_unavailable_and_never_an_equal_false_result() {
 fn genuine_tl_resource_incomplete_stays_non_value_and_collects_later_conflict_once() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let limits = OwnerLimits {
             max_evaluation_steps: 0,
             ..projection.selection().owner_limits
@@ -280,7 +279,7 @@ fn genuine_tl_resource_incomplete_stays_non_value_and_collects_later_conflict_on
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("incomplete join");
         assert_eq!(joined.decision(), TlJoinDecision::Incomplete);
@@ -310,9 +309,10 @@ fn unavailable_precedes_native_incomplete_and_preserves_both_causes_in_order() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("projection does not evaluate the native request");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         assert!(native
             .as_ref()
             .expect("successful owner evaluation")
@@ -325,7 +325,7 @@ fn unavailable_precedes_native_incomplete_and_preserves_both_causes_in_order() {
             None,
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("unavailable and incomplete");
         assert_eq!(joined.decision(), TlJoinDecision::Unavailable);
@@ -346,7 +346,7 @@ fn unavailable_precedes_native_incomplete_and_preserves_both_causes_in_order() {
 fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         let joined = join_tl(
             &projection,
@@ -354,7 +354,7 @@ fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value(
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("join");
         let expected = ExpectedTlJoin {
@@ -367,7 +367,7 @@ fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value(
             joined.bytes(),
             expected,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("strict expected-value read");
         assert_eq!(read.bytes(), joined.bytes());
@@ -394,7 +394,7 @@ fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value(
                     joined.bytes(),
                     alternate,
                     TlLimits::default(),
-                    &mut native_budget()
+                    &case.owner.eval_context()
                 ),
                 Err(TlJoinError::ExpectedMismatch)
             ));
@@ -412,7 +412,7 @@ fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value(
                     joined.bytes(),
                     alternate,
                     TlLimits::default(),
-                    &mut native_budget()
+                    &case.owner.eval_context()
                 ),
                 Err(TlJoinError::ExpectedMismatch)
             ));
@@ -425,7 +425,7 @@ fn canonical_join_roundtrip_requires_each_exact_expected_source_and_prior_value(
 fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         let joined = join_tl(
             &projection,
@@ -433,7 +433,7 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("join");
         let expected = ExpectedTlJoin {
@@ -485,7 +485,7 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
                         &changed,
                         expected,
                         TlLimits::default(),
-                        &mut native_budget()
+                        &case.owner.eval_context()
                     ),
                     Err(TlJoinError::ExpectedMismatch)
                 ),
@@ -497,7 +497,7 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
                 joined.bytes(),
                 expected,
                 TlLimits::default(),
-                &mut native_budget()
+                &case.owner.eval_context()
             )
             .expect("failed reads did not modify expected owners")
             .bytes(),
@@ -508,10 +508,10 @@ fn strict_join_reader_rejects_each_noncanonical_or_cross_wired_encoding() {
 
 #[trace("IT-022-SC-12", "FR-350-AC-5")]
 #[test]
-fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_usage() {
+fn support_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_usage() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         let first = join_tl(
             &projection,
@@ -519,16 +519,15 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("measure join");
         let usage = first.usage();
-        assert!(usage.bytes > 0 && usage.support > 0 && usage.work > 0);
+        assert!(usage.bytes > 0 && usage.support > 0);
         assert_eq!(usage.causes, 0);
         let exact = TlLimits {
             max_bytes: usage.bytes,
             max_support: usage.support,
-            max_work: usage.work,
             ..TlLimits::default()
         };
         let second = join_tl(
@@ -537,7 +536,7 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
             Some(&mapped),
             None,
             exact,
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("exact join ceilings");
         assert_eq!(second.bytes(), first.bytes());
@@ -548,19 +547,17 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
             mapped: Some(&mapped),
             previous: None,
         };
-        let read = read_tl_join(first.bytes(), expected, exact, &mut native_budget())
+        let read = read_tl_join(first.bytes(), expected, exact, &case.owner.eval_context())
             .expect("exact strict-read ceilings");
         assert_eq!(read.usage(), usage);
         for counter in [
             TlProjectionLimit::Bytes,
             TlProjectionLimit::Support,
-            TlProjectionLimit::Work,
         ] {
             let mut short = exact;
             let setting = match counter {
                 TlProjectionLimit::Bytes => &mut short.max_bytes,
                 TlProjectionLimit::Support => &mut short.max_support,
-                TlProjectionLimit::Work => &mut short.max_work,
                 _ => unreachable!(),
             };
             *setting -= 1;
@@ -571,17 +568,16 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
                 Some(&mapped),
                 None,
                 short,
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect_err("one-short join refuses");
             assert_limit(error, counter, configured);
-            let error = read_tl_join(first.bytes(), expected, short, &mut native_budget())
+            let error = read_tl_join(first.bytes(), expected, short, &case.owner.eval_context())
                 .expect_err("one-short read refuses");
             assert_limit(error, counter, configured);
         }
         let both_short = TlLimits {
             max_support: 0,
-            max_work: 0,
             ..exact
         };
         assert_limit(
@@ -591,7 +587,7 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
                 Some(&mapped),
                 None,
                 both_short,
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect_err("shared action crosses both ceilings"),
             TlProjectionLimit::Support,
@@ -604,12 +600,38 @@ fn support_work_and_byte_counters_accept_exact_and_refuse_one_short_with_fresh_u
                 Some(&mapped),
                 None,
                 exact,
-                &mut native_budget()
+                &case.owner.eval_context()
             )
             .expect("counters reset after refusal")
             .usage(),
             usage
         );
+    });
+}
+
+#[trace("IT-022-SC-12", "FR-350-AC-5")]
+#[test]
+fn join_preserves_the_callers_cancellation_stop() {
+    with_case("holds(true)", false, |case| {
+        let projection = case.project(TlLimits::default()).expect("projection");
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
+        let mapped = evaluate_mapped(&projection);
+        let owner = support::request_owner::RequestOwner::cancelled(
+            filament_exact::CancelCause::Caller,
+        );
+        let error = join_tl(
+            &projection,
+            Some(&native),
+            Some(&mapped),
+            None,
+            TlLimits::default(),
+            &owner.eval_context(),
+        )
+        .expect_err("join observes caller cancellation");
+        assert!(matches!(
+            error,
+            TlJoinError::NativePackage(fsl_package::PackageMismatch::Stopped(_))
+        ));
     });
 }
 
@@ -644,9 +666,10 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         assert!(native
             .as_ref()
             .expect("successful owner evaluation")
@@ -659,7 +682,7 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
             None,
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("two independent matching rows");
         assert_eq!(
@@ -681,7 +704,7 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
                 None,
                 None,
                 exact,
-                &mut native_budget()
+                &case.owner.eval_context()
             )
             .expect("exact cause ceiling")
             .bytes(),
@@ -697,7 +720,7 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
                     max_causes: 1,
                     ..exact
                 },
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect_err("second cause exceeds one"),
             TlProjectionLimit::Causes,
@@ -711,7 +734,7 @@ fn ordered_causes_have_their_own_exact_and_one_short_ceiling() {
 fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         let joined = join_tl(
             &projection,
@@ -719,7 +742,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("original join");
         let mut foreign = None;
@@ -728,7 +751,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
                 .project(TlLimits::default())
                 .expect("other projection");
             foreign = Some((
-                evaluate_native(&other_projection, other.package_bytes),
+                evaluate_native(&other_projection, other.package_bytes, &other.owner),
                 evaluate_mapped(&other_projection),
             ));
         });
@@ -754,7 +777,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
                     joined.bytes(),
                     changed,
                     TlLimits::default(),
-                    &mut native_budget()
+                    &case.owner.eval_context()
                 ),
                 Err(TlJoinError::ExpectedMismatch)
             ));
@@ -765,7 +788,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
             Some(&wrong_mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("foreign genuine TL request is a refused state");
         assert_eq!(refused.decision(), TlJoinDecision::Refused);
@@ -782,7 +805,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("native owner rejects foreign checked subject");
         assert_eq!(refused.decision(), TlJoinDecision::Refused);
@@ -796,7 +819,7 @@ fn wrong_genuine_native_and_mapped_results_do_not_authorize_the_expected_join() 
 fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
     with_case("holds(true)", false, |case| {
         let original = case.project(TlLimits::default()).unwrap();
-        let native = evaluate_native(&original, case.package_bytes);
+        let native = evaluate_native(&original, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&original);
         let prior = join_tl(
             &original,
@@ -804,7 +827,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .unwrap();
         let saved = format!(
@@ -832,7 +855,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
                     Some(&corrected_mapped),
                     Some(&prior),
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .unwrap();
                 assert_eq!(joined.decision(), TlJoinDecision::EqualFinal);
@@ -850,7 +873,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
                         previous: Some(&prior),
                     },
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .unwrap();
                 assert_eq!(read.bytes(), joined.bytes());
@@ -860,7 +883,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
                     Some(&corrected_mapped),
                     None,
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .unwrap();
                 assert_eq!(missing.decision(), TlJoinDecision::Conflict);
@@ -873,7 +896,7 @@ fn genuine_correction_pairs_preserve_original_carriers_and_reach_equal_final() {
                     Some(&original_mapped),
                     Some(&prior),
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .unwrap();
                 assert_eq!(mixed.decision(), TlJoinDecision::Conflict);
@@ -911,9 +934,10 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("failed assessment execution remains independent of projection premises");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         assert!(native
             .as_ref()
@@ -936,7 +960,7 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("actual failed-execution join");
         assert_eq!(joined.decision(), TlJoinDecision::Failed);
@@ -958,7 +982,7 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
                 previous: None,
             },
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("strict failed join read");
         assert_eq!(read.bytes(), joined.bytes());
@@ -971,7 +995,7 @@ fn native_failed_execution_precedes_equal_boolean_and_retains_all_causes() {
 fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
     with_case("holds(true)", false, |case| {
         let original = case.project(TlLimits::default()).unwrap();
-        let prior = evaluate_native(&original, case.package_bytes);
+        let prior = evaluate_native(&original, case.package_bytes, &case.owner);
         let saved = format!(
             "{:?}",
             prior
@@ -989,7 +1013,12 @@ fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
                 let mut request = actual_correction_request(&original, &prior, advanced);
                 let bare =
                     BarePackage::new(original.package()).with_canonical_bytes(case.package_bytes);
-                let package = EvidencePackage::from_package(&bare, &mut native_budget()).unwrap();
+                let package = EvidencePackage::from_package(
+                    &bare,
+                    &case.owner.bounds,
+                    &case.owner.workspace,
+                )
+                .unwrap();
                 for ceiling in [0, 1] {
                     request.limits.lineage = ceiling;
                     let issued = package
@@ -1000,7 +1029,7 @@ fn native_lineage_limit_is_the_owner_counter_and_preserves_prior_authority() {
                                 .expect("real evaluator producer admission"),
                             &original.native().occurrence.node,
                             &request,
-                            &mut Meter::new(scalar_limits()),
+                            &mut case.owner.eval_context(),
                         )
                         .unwrap();
                     assert_eq!(issued.result().lineage, 1);
@@ -1099,7 +1128,7 @@ fn actual_correction_request(
 fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_authority() {
     with_case("holds(true)", false, |case| {
         let original = case.project(TlLimits::default()).unwrap();
-        let original_native = evaluate_native(&original, case.package_bytes);
+        let original_native = evaluate_native(&original, case.package_bytes, &case.owner);
         let original_mapped = evaluate_mapped(&original);
         let prior = join_tl(
             &original,
@@ -1107,7 +1136,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
             Some(&original_mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .unwrap();
         with_progress_correction(
@@ -1126,7 +1155,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
                 let mut foreign = None;
                 with_case("not holds(true)", false, |other| {
                     let original = other.project(TlLimits::default()).unwrap();
-                    let native = evaluate_native(&original, other.package_bytes);
+                    let native = evaluate_native(&original, other.package_bytes, &other.owner);
                     let mapped = evaluate_mapped(&original);
                     with_progress_correction(
                         &original,
@@ -1165,7 +1194,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
                         Some(&corrected_mapped),
                         previous,
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     )
                     .expect("foreign native binding precedes missing/wrong predecessor");
                     assert_eq!(refused_native.decision(), TlJoinDecision::Refused);
@@ -1191,7 +1220,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
                             previous,
                         },
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     )
                     .unwrap();
                     assert_eq!(reread.decision(), TlJoinDecision::Refused);
@@ -1202,7 +1231,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
                 Some(&foreign_mapped),
                 previous,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("foreign corrected TL refusal precedes unavailable TL predecessor authority");
                     assert_eq!(refused_tl.decision(), TlJoinDecision::Refused);
@@ -1221,7 +1250,7 @@ fn foreign_corrected_native_and_tl_reads_remain_refused_before_correction_author
                             previous,
                         },
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     )
                     .unwrap();
                     assert_eq!(reread.decision(), TlJoinDecision::Refused);
@@ -1245,14 +1274,20 @@ fn with_progress_correction(
         OpenClosed::Closed,
         2,
         |advanced| {
+            let owner = support::request_owner::RequestOwner::new();
             let request = actual_correction_request(original, prior, advanced);
             let input = original.native();
             let mut unchanged = request.clone();
             unchanged.decision_progress = input.request.decision_progress;
             unchanged.surrounding_progress = input.request.surrounding_progress;
             let bare = BarePackage::new(original.package()).with_canonical_bytes(package_bytes);
-            let package = EvidencePackage::from_package(&bare, &mut native_budget()).unwrap();
-            let mut meter = Meter::new(scalar_limits());
+            let package = EvidencePackage::from_package(
+                &bare,
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .unwrap();
+            let mut context = owner.eval_context();
             let refusal = package
                 .evaluate_temporal_evidence(
                     &fsl_eval::temporal::evidence::producer_bundle()
@@ -1261,7 +1296,7 @@ fn with_progress_correction(
                         .expect("real evaluator producer admission"),
                     &input.occurrence.node,
                     &unchanged,
-                    &mut meter,
+                    &mut context,
                 )
                 .expect_err("ledger/relation alone must refuse unchanged input");
             assert!(matches!(refusal, filament_eval::CallFailure::Admission(_)));
@@ -1281,11 +1316,12 @@ fn with_progress_correction(
                 },
                 advanced.selection,
                 TlLimits::default(),
+                &owner.eval_context(),
             )
             .expect("actual advanced progress projects coherently");
             assert_eq!(corrected.native().request.decision_progress, Some(2));
             assert_ne!(corrected.request(), original.request());
-            let issued = evaluate_native_with_prior(&corrected, Some(prior), package_bytes);
+            let issued = evaluate_native_with_prior(&corrected, Some(prior), package_bytes, &owner);
             assert_ne!(
                 issued
                     .as_ref()
@@ -1342,7 +1378,7 @@ fn with_progress_correction(
 fn each_lineage_condition_reaches_conflict_in_its_own_case() {
     with_case("holds(true)", false, |case| {
         let original = case.project(TlLimits::default()).expect("projection");
-        let native0 = evaluate_native(&original, case.package_bytes);
+        let native0 = evaluate_native(&original, case.package_bytes, &case.owner);
         let mapped0 = evaluate_mapped(&original);
         let prior = join_tl(
             &original,
@@ -1350,7 +1386,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
             Some(&mapped0),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("original join");
         let conflict =
@@ -1369,7 +1405,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
                 Some(&mapped0),
                 Some(&prior),
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             ),
             "original with previous",
         );
@@ -1379,7 +1415,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
             None,
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("native-only join");
         with_progress_correction(
@@ -1401,7 +1437,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
                         Some(&mapped1),
                         None,
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     ),
                     "correction without previous",
                 );
@@ -1413,7 +1449,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
                         Some(&mapped1),
                         Some(&native_only),
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     ),
                     "TL missing-predecessor",
                 );
@@ -1426,7 +1462,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
                     Some(&different),
                     None,
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .expect("join over a foreign TL result");
                 conflict(
@@ -1436,7 +1472,7 @@ fn each_lineage_condition_reaches_conflict_in_its_own_case() {
                         Some(&mapped1),
                         Some(&wrong_tl),
                         TlLimits::default(),
-                        &mut native_budget(),
+                        &case.owner.eval_context(),
                     ),
                     "TL predecessor-mismatch",
                 );
@@ -1472,7 +1508,7 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
                 mapped,
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
             assert_eq!(joined.decision(), decision, "{name}");
@@ -1507,9 +1543,10 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("limited projection");
-        let incomplete = evaluate_native(&limited_projection, case.package_bytes);
+        let incomplete = evaluate_native(&limited_projection, case.package_bytes, &case.owner);
         assert!(incomplete
             .as_ref()
             .expect("successful owner evaluation")
@@ -1547,9 +1584,10 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("failed projection");
-        let failed_native = evaluate_native(&failed_projection, case.package_bytes);
+        let failed_native = evaluate_native(&failed_projection, case.package_bytes, &case.owner);
         let failed_mapped = evaluate_mapped(&failed_projection);
         pair(
             &failed_projection,
@@ -1580,9 +1618,10 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
             },
             case.selection,
             TlLimits::default(),
+            &case.owner.eval_context(),
         )
         .expect("failed limited projection");
-        let failed_incomplete = evaluate_native(&failed_limited_projection, case.package_bytes);
+        let failed_incomplete = evaluate_native(&failed_limited_projection, case.package_bytes, &case.owner);
         pair(
             &failed_limited_projection,
             Some(&failed_incomplete),
@@ -1601,7 +1640,7 @@ fn reachable_row_pairs_return_the_first_decision_and_both_causes() {
 fn a_native_correction_against_a_foreign_original_tl_result_is_refused_and_conflicting() {
     with_case("holds(true)", false, |case| {
         let original = case.project(TlLimits::default()).expect("projection");
-        let native0 = evaluate_native(&original, case.package_bytes);
+        let native0 = evaluate_native(&original, case.package_bytes, &case.owner);
         let mapped0 = evaluate_mapped(&original);
         let prior = join_tl(
             &original,
@@ -1609,7 +1648,7 @@ fn a_native_correction_against_a_foreign_original_tl_result_is_refused_and_confl
             Some(&mapped0),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("original join");
         let mut foreign = None;
@@ -1631,7 +1670,7 @@ fn a_native_correction_against_a_foreign_original_tl_result_is_refused_and_confl
                     Some(&foreign),
                     Some(&prior),
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .expect("join");
                 assert_eq!(joined.decision(), TlJoinDecision::Refused);
@@ -1658,10 +1697,15 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         let projection = case.project(TlLimits::default()).unwrap();
         let mapped = evaluate_mapped(&projection);
         let bare = BarePackage::new(case.package).with_canonical_bytes(case.package_bytes);
-        let owner = EvidencePackage::from_package(&bare, &mut native_budget()).unwrap();
+        let owner = EvidencePackage::from_package(
+            &bare,
+            &case.owner.bounds,
+            &case.owner.workspace,
+        )
+        .unwrap();
         let mut request = case.native.request.clone();
         request.binding.clock_name = "another-clock".into();
-        let mut meter = Meter::new(scalar_limits());
+        let mut context = case.owner.eval_context();
         let outcome = owner.evaluate_temporal_evidence(
             &fsl_eval::temporal::evidence::producer_bundle()
                 .expect("original evaluator producer selection")
@@ -1669,20 +1713,19 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
                 .expect("real evaluator producer admission"),
             &case.native.occurrence.node,
             &request,
-            &mut meter,
+            &mut context,
         );
         let original = outcome
             .as_ref()
             .expect_err("the actual owner refuses a different clock binding");
         assert!(matches!(original, CallFailure::Admission(_)));
-        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let joined = join_tl(
             &projection,
             Some(&outcome),
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .unwrap();
         assert_eq!(joined.decision(), TlJoinDecision::Refused);
@@ -1736,30 +1779,8 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
             .unwrap(),
             "typed native records retain the complete established canonical wire bytes"
         );
-        let work = u64::try_from(diagnostic.record.fields.len() + diagnostic.record.path.len() + 1)
-            .unwrap();
-        assert_eq!(joined.usage().work, work);
-        let mut limits = TlLimits {
-            max_work: work,
-            ..TlLimits::default()
-        };
-        let exact = join_tl(
-            &projection,
-            Some(&outcome),
-            Some(&mapped),
-            None,
-            limits,
-            &mut native_budget(),
-        )
-        .unwrap();
-        assert_eq!(exact.bytes(), joined.bytes());
-        limits.max_work = work - 1;
-        assert!(
-            matches!(join_tl(&projection, Some(&outcome), Some(&mapped), None, limits, &mut native_budget()),
-            Err(TlJoinError::LimitReached { limit: TlProjectionLimit::Work, value, setting }) if value == work && setting == work - 1)
-        );
         let bytes = u64::try_from(joined.bytes().len()).unwrap();
-        limits = TlLimits {
+        let mut limits = TlLimits {
             max_bytes: bytes,
             ..TlLimits::default()
         };
@@ -1770,7 +1791,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
                 Some(&mapped),
                 None,
                 limits,
-                &mut native_budget()
+                &case.owner.eval_context()
             )
             .unwrap()
             .bytes(),
@@ -1778,7 +1799,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
         );
         limits.max_bytes -= 1;
         assert!(
-            matches!(join_tl(&projection, Some(&outcome), Some(&mapped), None, limits, &mut native_budget()),
+            matches!(join_tl(&projection, Some(&outcome), Some(&mapped), None, limits, &case.owner.eval_context()),
             Err(TlJoinError::LimitReached { limit: TlProjectionLimit::Bytes, value, setting }) if value == bytes && setting == bytes - 1)
         );
 
@@ -1791,19 +1812,18 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
                 previous: None,
             },
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .unwrap();
         assert_eq!(reread.bytes(), joined.bytes());
         assert_eq!(reread.native_call_failure(), Some(original));
-        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 0);
         let absent = join_tl(
             &projection,
             None,
             Some(&mapped),
             None,
             TlLimits::default(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .unwrap();
         assert_eq!(absent.decision(), TlJoinDecision::Unavailable);
@@ -1816,7 +1836,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
                 .expect("real evaluator producer admission"),
             &case.native.occurrence.node,
             &request,
-            &mut meter,
+            &mut context,
         );
         assert!(different.is_err());
         assert!(matches!(
@@ -1829,7 +1849,7 @@ fn actual_native_call_refusal_is_retained_distinct_from_absence_without_evaluati
                     previous: None,
                 },
                 TlLimits::default(),
-                &mut native_budget()
+                &case.owner.eval_context()
             ),
             Err(TlJoinError::ExpectedMismatch)
         ));

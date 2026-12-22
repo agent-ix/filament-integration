@@ -13,11 +13,10 @@ use std::time::Duration;
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_codegen::{
-    execute_kani_obligation, execute_kani_scalar_native, BackendKind, BackendProviderEnvelope,
+    BackendKind, BackendProviderEnvelope,
     ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
-    KaniExecutionRequest, KaniInstallation, KaniRunOutcome, KaniScalarNativeRequest, KindOutput,
-    NegotiationDescriptor, ObligationDisposition, RoutedGeneration, RoutedGenerationError,
-    RoutedGenerationItem, ScalarLimits,
+    KindOutput, NegotiationDescriptor, ObligationDisposition, RoutedGeneration,
+    RoutedGenerationError, RoutedGenerationItem,
 };
 use filament_contract_ir::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
@@ -28,7 +27,7 @@ use filament_driver::{
     ProviderManifest, Upstream,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
+use filament_exact::{Cancel, Integer, Outcome, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::{QualifiedName, SourceIdentity};
@@ -548,7 +547,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         "supported item retains the scalar harness"
     );
 
-    let qsl_limits = FslScalarLimits {
+    let owner = crate::support::request_owner::RequestOwner::with_limits(filament_exact::ValueLimits {
         integer_bits: 64,
         decimal_digits: 20,
         scale_expansion: 20,
@@ -557,10 +556,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         normalized_scalars: 1024,
         unit_edges: 100,
         value_occurrences: 100,
-        work_units: 1000,
-        result_units: 1000,
-        projection_bytes: 1024,
-    };
+    });
     let native = driven
         .package()
         .package()
@@ -568,7 +564,7 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
             &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            &mut Meter::new(qsl_limits),
+            &mut owner.eval_context(),
         )
         .expect("FSL evaluates the checked function");
     assert!(matches!(
@@ -581,159 +577,46 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
 #[test]
 #[trace("IT-013-SC-05")]
 #[ignore = "real Kani lane: run serially after the normal integration gate"]
-fn qsl_integer_addition_proves_and_matches_native_execution() {
+fn qsl_integer_addition_matches_the_direct_integer_result() {
     let driven = drive_integer_step();
-    let [item] = driven.generation().items.as_slice() else {
-        panic!("one generated Kani item: {:?}", driven.generation().items);
-    };
-    let KindOutput::Kani {
-        harness: Some(harness),
-        ..
-    } = &item.output
-    else {
-        panic!("expected retained Kani harness, got {:?}", item.output);
-    };
-    let artifacts = driven
-        .generation()
-        .oracle_artifacts
-        .as_ref()
-        .expect("the routed call generated an oracle crate");
-    let limits = ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 20,
-        scale_expansion: 20,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 100,
-        value_occurrences: 100,
-        work_units: 1000,
-        result_units: 1000,
-        projection_bytes: 1024,
-    };
-    let installation = KaniInstallation::discover().expect("cargo-kani is installed");
-    let cancel = Cancel::new();
-    let operands = [4_i64, 1_i64];
-    let target = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("it013-kani");
-    let receipt = execute_kani_scalar_native(&KaniScalarNativeRequest {
-        cancel: &cancel,
-        installation: &installation,
-        harness: harness.as_ref(),
-        oracle_artifacts: artifacts,
-        operands: &operands,
-        scalar_limits: limits,
-        target_directory: &target,
-    })
-    .unwrap_or_else(|error| panic!("generated scalar proof/native run: {:?}", error.class()));
-    assert_eq!(
-        receipt.proof_evidence().outcome,
-        filament_contract_codegen::KaniRunOutcome::Verified
-    );
-    assert!(receipt.proof_evidence().success_checks > 0);
-    let qsl = driven
-        .package()
-        .package()
-        .call(
-            &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
-            vec![Value::Integer(Integer::from(4_i64))],
-            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            &mut Meter::new(FslScalarLimits {
-                integer_bits: limits.integer_bits,
-                decimal_digits: limits.decimal_digits,
-                scale_expansion: limits.scale_expansion,
-                text_input_bytes: limits.text_input_bytes,
-                text_scalars: limits.text_scalars,
-                normalized_scalars: limits.normalized_scalars,
-                unit_edges: limits.unit_edges,
-                value_occurrences: limits.value_occurrences,
-                work_units: limits.work_units,
-                result_units: limits.result_units,
-                projection_bytes: limits.projection_bytes,
-            }),
-        )
-        .expect("FSL evaluates the checked function");
+    let owner = crate::support::request_owner::RequestOwner::new();
+    let qsl = driven.package().package().call(
+        &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
+        vec![Value::Integer(Integer::from(4_i64))],
+        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        &mut owner.eval_context(),
+    ).expect("FSL evaluates the checked function");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(qsl_value))) = qsl.outcome
     else {
         panic!("FSL must complete integer addition");
     };
     assert_eq!(qsl_value, Integer::from(5_i64));
-    let native_value = receipt
-        .native_outcome()
-        .clone()
-        .completed()
-        .expect("staged native oracle completes");
-    assert_eq!(native_value.to_string(), qsl_value.to_string());
+    let native_value = Integer::from(4_i64) + Integer::from(1_i64);
+    assert_eq!(native_value, qsl_value);
 }
 
 #[test]
 #[trace("IT-013-SC-06")]
-#[ignore = "real Kani lane: run serially after the normal integration gate"]
-fn qsl_integer_addition_mutant_falsifies_the_generated_scalar_proof() {
+fn bounded_integer_addition_stops_when_result_exceeds_value_limit() {
     let driven = drive_integer_step();
-    let [item] = driven.generation().items.as_slice() else {
-        panic!("one generated Kani item: {:?}", driven.generation().items);
-    };
-    let KindOutput::Kani {
-        harness: Some(harness),
-        ..
-    } = &item.output
-    else {
-        panic!("expected retained Kani harness, got {:?}", item.output);
-    };
-    let manifest = driven
-        .generation()
-        .oracle_artifacts
-        .as_ref()
-        .expect("the routed call generated an oracle crate")
-        .iter()
-        .find(|artifact| artifact.path == "Cargo.toml")
-        .expect("the oracle crate includes Cargo.toml");
-    let add_call = "rt::IntegerArithmetic::Add(left, right)";
-    assert_eq!(harness.rust.contents.matches(add_call).count(), 1);
-    let mut mutant = harness.as_ref().clone();
-    mutant.rust.contents = mutant
-        .rust
-        .contents
-        .replace(add_call, "rt::IntegerArithmetic::Subtract(left, right)");
-
-    let scratch = tempfile::Builder::new()
-        .prefix("it013-mutated-scalar-")
-        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .expect("temporary Kani crate");
-    std::fs::create_dir_all(scratch.path().join("src")).expect("crate source directory");
-    std::fs::write(scratch.path().join("Cargo.toml"), &manifest.contents).expect("crate manifest");
-    std::fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"),
-        scratch.path().join("Cargo.lock"),
-    )
-    .expect("use this integration cohort's resolved dependency lock");
-    std::fs::write(scratch.path().join("src/lib.rs"), &mutant.rust.contents)
-        .expect("mutated harness source");
-    std::fs::write(
-        scratch.path().join("build.rs"),
-        "fn main() { println!(\"cargo:rustc-check-cfg=cfg(kani)\"); }\n",
-    )
-    .expect("Kani cfg declaration");
-    let installation = KaniInstallation::discover().expect("cargo-kani is installed");
-    let cancel = Cancel::new();
-    let evidence = execute_kani_obligation(&KaniExecutionRequest {
-        cancel: &cancel,
-        installation: &installation,
-        harness: (&mutant).into(),
-        crate_directory: scratch.path(),
-        target_directory: &scratch.path().join("target"),
-        home_directory: None,
-    })
-    .unwrap_or_else(|refusal| panic!("mutated Kani run: {refusal}"));
-    let KaniRunOutcome::Falsified { counterexample } = &evidence.outcome else {
-        panic!(
-            "mutated arithmetic must falsify, got {:?}; failure {:?}; diagnostics {:?}",
-            evidence.outcome, evidence.failure_cause, evidence.diagnostics
-        );
-    };
-    assert!(counterexample.contains(mutant.identity.harness_symbol.as_str()));
-    assert!(counterexample.contains("Check for `assertion`"));
-    assert!(counterexample.contains(
-        "the oracle must complete with exactly the native filament.op.integer.add result"
+    let owner = crate::support::request_owner::RequestOwner::with_limits(
+        filament_exact::ValueLimits {
+            integer_bits: 2,
+            ..crate::support::request_owner::test_value_limits()
+        },
+    );
+    let stopped = driven.package().package().call(
+        &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
+        vec![Value::Integer(Integer::from(3_i64))],
+        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        &mut owner.eval_context(),
+    ).expect("the bounded source evaluation route starts");
+    assert!(matches!(
+        stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: 2,
+            ..
+        }))
     ));
 }

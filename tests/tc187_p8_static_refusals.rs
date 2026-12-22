@@ -3,13 +3,11 @@
 
 mod support;
 
-use filament_exact::{
-    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
-};
+use filament_exact::{IllTyped, IllTypedCause, Integer, Quantity, Rational};
 use filament_semantic_value::{
     checking::CheckingLimits,
     location::{ExpressionLocation, ExpressionOwner},
-    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
+    quantity::{evaluate_quantity, QuantityOperation, QuantityRefusal, UnitTable},
     unit::{NominalUnitForm, Unit},
 };
 use filament_specification::{vectors_of, TestCase};
@@ -157,22 +155,6 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
     );
 }
 
-fn limits(allowance: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: allowance,
-        decimal_digits: allowance,
-        scale_expansion: allowance,
-        text_input_bytes: allowance,
-        text_scalars: allowance,
-        normalized_scalars: allowance,
-        unit_edges: allowance,
-        value_occurrences: allowance,
-        work_units: allowance,
-        result_units: allowance,
-        projection_bytes: allowance,
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Operator {
     Add,
@@ -206,31 +188,21 @@ fn native(
     let a = Quantity::new(one.clone(), left.id());
     let b = Quantity::new(one, right.id());
     let exponent = Integer::from(2_u64);
-    for allowance in [u64::MAX, 0] {
-        let a = table.resolve(&a).expect("original left unit ID");
-        let b = table.resolve(&b).expect("original right unit ID");
-        let operation = match operator {
-            Operator::Add => QuantityOperation::Add(a, b),
-            Operator::Subtract => QuantityOperation::Subtract(a, b),
-            Operator::Multiply => QuantityOperation::Multiply(a, b),
-            Operator::Divide => QuantityOperation::Divide(a, b),
-            Operator::Power => QuantityOperation::Power(a, &exponent),
-        };
-        let mut meter = Meter::new(limits(allowance));
-        assert_eq!(
-            evaluate_quantity_unit(operation, &mut meter),
-            Err(QuantityRefusal::IllTyped(IllTyped { cause })),
-            "{operator:?}, allowance {allowance}"
-        );
-        assert!(
-            meter.admitted_charges().is_empty(),
-            "{operator:?}: ordered charges"
-        );
-        assert_eq!(LimitKind::ALL.len(), 11);
-        for kind in LimitKind::ALL {
-            assert_eq!(meter.consumed(kind), 0, "{operator:?}: {kind:?}");
-        }
-    }
+    let a = table.resolve(&a).expect("original left unit ID");
+    let b = table.resolve(&b).expect("original right unit ID");
+    let operation = match operator {
+        Operator::Add => QuantityOperation::Add(a, b),
+        Operator::Subtract => QuantityOperation::Subtract(a, b),
+        Operator::Multiply => QuantityOperation::Multiply(a, b),
+        Operator::Divide => QuantityOperation::Divide(a, b),
+        Operator::Power => QuantityOperation::Power(a, &exponent),
+    };
+    let owner = support::request_owner::RequestOwner::new();
+    assert_eq!(
+        evaluate_quantity(operation, &owner.bounds, &owner.workspace),
+        Err(QuantityRefusal::IllTyped(IllTyped { cause })),
+        "{operator:?}"
+    );
 }
 
 #[trace("FSpec-TC-187", "TC-108")]

@@ -298,6 +298,7 @@ pub(crate) const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/
 
 #[derive(Clone, Copy)]
 pub(crate) struct Case<'a> {
+    pub(crate) owner: std::rc::Rc<support::request_owner::RequestOwner>,
     pub(crate) package: &'a CheckedPackageV2,
     pub(crate) package_bytes: &'a [u8],
     pub(crate) subject: &'a TemporalSubjectView<'a>,
@@ -311,6 +312,7 @@ impl<'a> Case<'a> {
         &self,
         limits: TlLimits,
     ) -> Result<ValidatedTlProjection<'a>, TlProjectionError> {
+        let context = self.owner.eval_context();
         project_tl(
             self.package,
             self.subject,
@@ -319,6 +321,7 @@ impl<'a> Case<'a> {
             self.native,
             self.selection,
             limits,
+            &context,
         )
     }
 }
@@ -595,6 +598,7 @@ pub(crate) fn with_case_watermark(
         limits: TemporalEvidenceLimits::default(),
     };
     test(Case {
+        owner: std::rc::Rc::new(support::request_owner::RequestOwner::new()),
         package: &package,
         package_bytes: &package_bytes,
         subject: &subject,

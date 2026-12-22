@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_replay::shared_wire::StateLocus;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -125,9 +126,15 @@ fn hex_of(octets: &[u8]) -> String {
 }
 
 /// Why an FR-331 `assessed_root` could not be written for a receiver.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("receiver reference has no FSL object reference")]
-pub struct UnreadableReceiver;
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum UnreadableReceiver {
+    /// The supplied reference is not an admitted FSL object reference.
+    #[error("receiver reference has no FSL object reference")]
+    Invalid,
+    /// FSL observed this request's cancellation or physical/value stop.
+    #[error("receiver reference conversion stopped: {0:?}")]
+    Stopped(Stop),
+}
 
 /// The FR-331 `assessed_root` `{observation, subject}` that names the object
 /// `receiver` refers to, as observed by `observation`.
@@ -144,28 +151,31 @@ pub struct UnreadableReceiver;
 pub fn assessed_root(
     receiver: &Value,
     observation: &super::DocumentReference,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, UnreadableReceiver> {
     let identity = receiver
         .get("identity")
         .and_then(Value::as_str)
         .and_then(octets_of_hex)
         .and_then(|octets| String::from_utf8(octets).ok())
-        .ok_or(UnreadableReceiver)?;
+        .ok_or(UnreadableReceiver::Invalid)?;
     let native = serde_json::json!({
         "identity": identity,
-        "object_type": receiver.get("object_type").ok_or(UnreadableReceiver)?,
-        "type": receiver.get("type").ok_or(UnreadableReceiver)?,
-        "universe": receiver.get("universe").ok_or(UnreadableReceiver)?,
+        "object_type": receiver.get("object_type").ok_or(UnreadableReceiver::Invalid)?,
+        "type": receiver.get("type").ok_or(UnreadableReceiver::Invalid)?,
+        "universe": receiver.get("universe").ok_or(UnreadableReceiver::Invalid)?,
     });
     let text = filament_canonical::to_vec(&native, filament_canonical::Limits::new(ROOT_BYTES))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or(UnreadableReceiver)?;
-    let object = fsl_eval::simulation::model::parse_reference(&text).ok_or(UnreadableReceiver)?;
+        .ok_or(UnreadableReceiver::Invalid)?;
+    let object = fsl_eval::simulation::model::parse_reference(&text, bounds, storage)
+        .map_err(UnreadableReceiver::Stopped)?
+        .ok_or(UnreadableReceiver::Invalid)?;
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: ROOT_BYTES,
-            output_bytes: ROOT_BYTES,
+            projected_nodes: 64,
         },
     );
     let mut path = fsl_replay::runtime_value_path_json(
@@ -178,14 +188,18 @@ pub fn assessed_root(
             steps: Vec::new(),
         },
         Some(&mut owner),
+        &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
     )
-    .map_err(|_| UnreadableReceiver)?;
+    .map_err(|error| match error {
+        fsl_replay::CauseCodecError::Stopped(stop) => UnreadableReceiver::Stopped(stop),
+        _ => UnreadableReceiver::Invalid,
+    })?;
     path.as_object_mut()
         .and_then(|members| members.remove("root"))
-        .ok_or(UnreadableReceiver)
+        .ok_or(UnreadableReceiver::Invalid)
 }
 
-/// Byte and work ceiling for writing one object root.
+/// Byte ceiling for writing one object root.
 const ROOT_BYTES: u64 = 1024 * 1024;
 
 #[implements("FSpec-FR-182-AC-12")]

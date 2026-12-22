@@ -113,7 +113,10 @@ pub(super) fn encode(
         .map(|node| {
             let (lower, upper) = match &node.interval {
                 Some(CheckedOperationInterval::Integer { lower, upper }) => {
-                    (dec(lower), upper.as_ref().map_or(Value::Null, dec))
+                    (
+                        dec(&**lower),
+                        upper.as_ref().map_or(Value::Null, |upper| dec(&**upper)),
+                    )
                 }
                 Some(CheckedOperationInterval::Timed { .. }) => {
                     return Err(Error::NativePremise(super::TlProjectionPremise::Interval))

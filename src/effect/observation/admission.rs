@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,7 +44,7 @@ pub struct ObservationEvidence {
 }
 
 /// Result of an observation submission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ObservationOutcome {
     /// A newly admitted change is durable.
     Advanced,
@@ -53,6 +54,8 @@ pub enum ObservationOutcome {
     Unobserved,
     /// A supplied document conflicts with the request or native application.
     Refused(ObservationRefusal),
+    /// The caller's request bounds or storage owner stopped this assessment.
+    Stopped(Stop),
 }
 
 /// Why the supplied observation cannot establish this effect.
@@ -70,6 +73,18 @@ pub enum ObservationRefusal {
     DomainChangeMismatch,
     /// A state key or a selected field could not be resolved uniquely.
     ObservationProjectionInvalid,
+}
+
+#[derive(Debug)]
+enum AssessmentError {
+    Refused(ObservationRefusal),
+    Stopped(Stop),
+}
+
+impl From<ObservationRefusal> for AssessmentError {
+    fn from(value: ObservationRefusal) -> Self {
+        Self::Refused(value)
+    }
 }
 
 use ObservationRefusal::{
@@ -212,11 +227,14 @@ impl ObservationEvidence {
         approval: &Approval,
         request: &EffectRequest,
         manifest: &EffectAdapterManifest,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> ObservationOutcome {
-        match self.check(approval, request, manifest) {
+        match self.check(approval, request, manifest, bounds, storage) {
             Ok(Some(())) => ObservationOutcome::Advanced,
             Ok(None) => ObservationOutcome::Unobserved,
-            Err(reason) => ObservationOutcome::Refused(reason),
+            Err(AssessmentError::Refused(reason)) => ObservationOutcome::Refused(reason),
+            Err(AssessmentError::Stopped(stop)) => ObservationOutcome::Stopped(stop),
         }
     }
 
@@ -226,7 +244,9 @@ impl ObservationEvidence {
         approval: &Approval,
         request: &EffectRequest,
         manifest: &EffectAdapterManifest,
-    ) -> Result<Option<()>, ObservationRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<()>, AssessmentError> {
         let decision = &approval.recommendation;
         let entry = decision["operation"]
             .as_str()
@@ -244,14 +264,14 @@ impl ObservationEvidence {
             &self.post["identity"],
         ] {
             if reference["authority"] != entry.observer {
-                return Err(ObservationAuthorityMismatch);
+                return Err(AssessmentError::Refused(ObservationAuthorityMismatch));
             }
         }
         let instance = &approval.occurrence.instance;
         if selected["execution_instance"] != json!(instance)
             || recording["execution_instance"] != json!(instance)
         {
-            return Err(InstanceMismatch);
+            return Err(AssessmentError::Refused(InstanceMismatch));
         }
         if origin.settled(instance).is_none() || origin.item["global"]["label"] == "refuted" {
             return Ok(None);
@@ -279,36 +299,40 @@ impl ObservationEvidence {
             || source["recommendation"] != *decision
             || !same_application(applied, decision)
         {
-            return Err(ObservationSubjectMismatch);
+            return Err(AssessmentError::Refused(ObservationSubjectMismatch));
         }
         let receiver = &decision["receiver"];
         let post: DocumentReference = serde_json::from_value(self.post["identity"].clone())
-            .map_err(|_| ObservationSubjectMismatch)?;
-        if post.identity.is_empty()
-            || assessed_root(receiver, &post).map_err(|_| ObservationProjectionInvalid)? != *root
-        {
-            return Err(ObservationSubjectMismatch);
+            .map_err(|_| AssessmentError::Refused(ObservationSubjectMismatch))?;
+        let assessed = assessed_root(receiver, &post, bounds, storage).map_err(|error| match error {
+            super::UnreadableReceiver::Invalid => {
+                AssessmentError::Refused(ObservationProjectionInvalid)
+            }
+            super::UnreadableReceiver::Stopped(stop) => AssessmentError::Stopped(stop),
+        })?;
+        if post.identity.is_empty() || assessed != *root {
+            return Err(AssessmentError::Refused(ObservationSubjectMismatch));
         }
         let fields = self
             .resolve(decision, request)
-            .ok_or(ObservationSubjectMismatch)?;
+            .ok_or(AssessmentError::Refused(ObservationSubjectMismatch))?;
         let pre = self
             .snapshot(&self.pre, "pre", &fields)
-            .ok_or(ObservationSubjectMismatch)?;
+            .ok_or(AssessmentError::Refused(ObservationSubjectMismatch))?;
         let post = self
             .snapshot(&self.post, "post", &fields)
-            .ok_or(ObservationSubjectMismatch)?;
+            .ok_or(AssessmentError::Refused(ObservationSubjectMismatch))?;
         if pre == post {
-            return Err(NoDomainChange);
+            return Err(AssessmentError::Refused(NoDomainChange));
         }
         let native = |i: usize| {
             receiver_fields(&prefix[i]["post_state"], receiver, &fields)
-                .map_err(|_| ObservationProjectionInvalid)
+                .map_err(|_| AssessmentError::Refused(ObservationProjectionInvalid))
         };
         let before = native(apply - 1)?;
         let after = native(apply)?;
         if pre != before || post != after {
-            return Err(DomainChangeMismatch);
+            return Err(AssessmentError::Refused(DomainChangeMismatch));
         }
         Ok(Some(()))
     }

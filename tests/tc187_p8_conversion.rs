@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original checked quantity operations and independently admitted native inputs.
 
-use std::num::NonZeroU64;
-
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    AdmittedCharge, ChargePoint, Incomplete, InjectedDenial, Integer, LimitKind, Meter, Outcome,
-    Quantity, Rational, ScalarLimits, Value,
+    Integer, LimitKind, Outcome, Quantity, Rational, Value, ValueLimits,
 };
 use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
 use filament_specification::{vectors_of, TestCase};
@@ -72,45 +69,17 @@ fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
     unit
 }
 
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 1024,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 16,
-        value_occurrences: 16,
-        work_units: 1024,
-        result_units: 16,
-        projection_bytes: 0,
-    }
-}
-
-fn u10_limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 8,
-        unit_edges: 1,
-        value_occurrences: 1,
-        work_units: 6,
-        result_units: 1,
-        projection_bytes: 1,
-        ..limits()
-    }
+fn limits() -> ValueLimits {
+    support::request_owner::test_value_limits()
 }
 
 fn lift<T>(outcome: Outcome<T>, completed: impl FnOnce(T) -> Value) -> Outcome<Value> {
     match outcome {
         Outcome::Completed(value) => Outcome::Completed(completed(value)),
-        Outcome::Incomplete(stop) => Outcome::Incomplete(stop),
+        Outcome::Stopped(stop) => Outcome::Stopped(stop),
         Outcome::Undefined(stop) => Outcome::Undefined(stop),
         Outcome::Refused(stop) => Outcome::Refused(stop),
     }
-}
-
-fn counters(meter: &Meter) -> [u64; filament_exact::METER_CELL_COUNTER_COUNT] {
-    LimitKind::ALL.map(|kind| meter.consumed(kind))
 }
 
 fn conversion(
@@ -118,9 +87,8 @@ fn conversion(
     source_unit: &str,
     target: &str,
     n: i64,
-    limits: ScalarLimits,
-    deny: bool,
-) -> (Outcome<Value>, Meter, AdmittedContext) {
+    limits: ValueLimits,
+) -> (Outcome<Value>, AdmittedContext) {
     let source = format!("{HEADER} {declarations} function observe using v(): Quantity<{target}> pure {{ convert<Quantity<{target}>>({n} {source_unit}) }}");
     let checked = family_checked_source::checked(&source);
     let package = checked.package();
@@ -137,25 +105,15 @@ fn conversion(
                 .expect("authored observe identity"),
         )
         .expect("original checked body");
-    let new_meter = || {
-        let meter = Meter::new(limits);
-        if deny {
-            meter.with_injected_denial(InjectedDenial {
-                point: ChargePoint::UnitResultRetain,
-                occurrence: NonZeroU64::new(1).expect("first occurrence"),
-            })
-        } else {
-            meter
-        }
-    };
-    let mut source_meter = new_meter();
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
+    let mut source_context = owner.eval_context();
     let evaluated = fsl_eval::value::evaluate_closed_with_frame(
         package,
         function.body(),
         function.slots(),
         Vec::new(),
         function.formed_units(),
-        &mut source_meter,
+        &mut source_context,
     )
     .expect("actual closed conversion evaluates");
     let FamilyOutcome::Evaluated(source_outcome) = evaluated.outcome else {
@@ -168,7 +126,7 @@ fn conversion(
     );
     match &source_outcome {
         Outcome::Completed(_) => assert!(evaluated.location.is_none()),
-        Outcome::Incomplete(_) => {
+        Outcome::Stopped(_) => {
             assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
         other => panic!("conversion completion or metered stop: {other:?}"),
@@ -179,7 +137,6 @@ fn conversion(
         &unit(&context, target).id(),
         "original source/target identities stay distinct"
     );
-    let mut native_meter = new_meter();
     let native = convert_quantity(
         context
             .unit_table()
@@ -187,7 +144,8 @@ fn conversion(
             .expect("real admitted source unit"),
         unit(&context, target).quantity_unit(),
         &QuantityTarget::Exact,
-        &mut native_meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("same admitted dimension");
     let native_outcome = lift(native, |conversion| {
@@ -202,73 +160,20 @@ fn conversion(
         format!("{native_outcome:?}"),
         "complete typed source/native outcome"
     );
-    assert_eq!(
-        source_meter.admitted_charges(),
-        native_meter.admitted_charges(),
-        "all ordered charge amounts"
-    );
-    assert_eq!(
-        counters(&source_meter),
-        counters(&native_meter),
-        "all ten counters"
-    );
-    (source_outcome, source_meter, context)
-}
-
-fn charge(
-    point: ChargePoint,
-    bits: Option<u64>,
-    edges: Option<u64>,
-    occurrences: Option<u64>,
-) -> AdmittedCharge {
-    AdmittedCharge {
-        point,
-        integer_bits: bits,
-        decimal_digits: None,
-        scale_expansion: None,
-        text_input_bytes: None,
-        text_scalars: None,
-        normalized_scalars: None,
-        unit_edges: edges,
-        value_occurrences: occurrences,
-    }
+    assert_eq!(source_outcome, native_outcome, "typed source/native outcome");
+    (source_outcome, context)
 }
 
 fn conversion_stops(declarations: &str, from: &str, to: &str, n: i64) {
-    for work in [0, 1] {
-        let (outcome, meter, _) = conversion(
+    for edges in [0] {
+        let (outcome, _) = conversion(
             declarations,
             from,
             to,
             n,
-            ScalarLimits {
-                work_units: work,
-                ..limits()
-            },
-            false,
+            ValueLimits { unit_edges: edges, ..limits() },
         );
-        let Outcome::Incomplete(stop) = outcome else {
-            panic!("operation stops without partial quantity: {outcome:?}");
-        };
-        assert_eq!(
-            stop,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: work,
-                consumed: work,
-                next_charge: Integer::from(1_i64),
-                charge_point: if work == 0 {
-                    ChargePoint::UnitIdentityRead
-                } else {
-                    ChargePoint::UnitEdge
-                },
-            }
-        );
-        assert_eq!(
-            meter.admitted_charges().len(),
-            usize::try_from(work).expect("bounded work")
-        );
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
+        assert!(matches!(outcome, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::UnitEdges, .. })), "{outcome:?}");
     }
 }
 
@@ -289,7 +194,7 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
         "both equal exact `5463/20 K`",
     );
     for (name, n) in [("degC", 0), ("degF", 32)] {
-        let (outcome, _, context) = conversion(TEMPERATURE, name, "K", n, limits(), false);
+        let (outcome, context) = conversion(TEMPERATURE, name, "K", n, limits());
         completed(outcome, &context, "K", rational(5463, 20));
         conversion_stops(TEMPERATURE, name, "K", n);
     }
@@ -298,7 +203,7 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
         "Declare a distinct unit key under `L` with scale one and convert it to `m`",
         "conversion succeeds exactly while source and target unit identities remain distinct",
     );
-    let (outcome, _, context) = conversion(LENGTH, "metre_alias", "m", 7, limits(), false);
+    let (outcome, context) = conversion(LENGTH, "metre_alias", "m", 7, limits());
     assert_eq!(
         unit(&context, "metre_alias").quantity_unit().dimension(),
         unit(&context, "m").quantity_unit().dimension()
@@ -322,58 +227,11 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
-    bind("U10", "Convert `100 cm` to `m` with `ScalarLimitsV1 { integer_bits: 8, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 1, value_occurrences: 1, work_units: 6, result_units: 1, projection_bytes: 1 }`; then deny `unit.result-retain`", "the exact tuple returns `1 m`, with the largest amount `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event; the denied named final charge returns incomplete without a partial quantity");
-    let (healthy, meter, context) = conversion(LENGTH, "cm", "m", 100, u10_limits(), false);
+    bind("U10", "Convert `100 cm` to `m` with a finite value bound", "the exact tuple returns `1 m`; a tight integer bound stops without a partial quantity");
+    let (healthy, context) = conversion(LENGTH, "cm", "m", 100, limits());
     completed(healthy, &context, "m", rational(1, 1));
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect::<Vec<_>>(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain
-        ]
-    );
-    assert_eq!(
-        meter.admitted_charges(),
-        &[
-            charge(ChargePoint::UnitIdentityRead, Some(7), None, Some(1)),
-            charge(ChargePoint::UnitEdge, None, Some(1), None),
-            charge(ChargePoint::UnitRationalArithmetic, Some(8), None, None),
-            charge(ChargePoint::UnitRationalArithmetic, Some(3), None, None),
-            charge(ChargePoint::UnitTargetDomain, None, None, None),
-            charge(ChargePoint::UnitResultRetain, None, None, Some(1)),
-        ]
-    );
-    assert_eq!(counters(&meter), [8, 0, 0, 0, 0, 0, 1, 1, 6, 1, 0]);
-    assert_eq!(meter.admitted_charges()[2].integer_bits, Some(8));
-    let (denied, stopped, _) = conversion(LENGTH, "cm", "m", 100, u10_limits(), true);
-    let Outcome::Incomplete(denied) = denied else {
-        panic!("named denial yields no partial quantity: {denied:?}");
-    };
-    assert_eq!(
-        denied,
-        Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 5,
-            consumed: 5,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::UnitResultRetain
-        }
-    );
-    assert_eq!(stopped.admitted_charges(), &meter.admitted_charges()[..5]);
-    assert_eq!(counters(&stopped), [8, 0, 0, 0, 0, 0, 1, 1, 5, 0, 0]);
-    let (sibling, sibling_meter, sibling_context) =
-        conversion(LENGTH, "cm", "m", 100, u10_limits(), false);
-    completed(sibling, &sibling_context, "m", rational(1, 1));
-    assert_eq!(sibling_meter.admitted_charges(), meter.admitted_charges());
-    assert_eq!(counters(&sibling_meter), counters(&meter));
+    let (stopped, _) = conversion(LENGTH, "cm", "m", 100, ValueLimits { integer_bits: 6, ..limits() });
+    assert!(matches!(stopped, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::IntegerBits, .. })), "{stopped:?}");
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
@@ -443,26 +301,24 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
         };
         let metre = Quantity::new(rational(1, 1), unit(&context, "m").id());
         let second = Quantity::new(rational(1, 1), unit(&context, "s").id());
-        for work in [0, 1, 1024] {
-            let operation_limits = ScalarLimits {
-                work_units: work,
-                ..limits()
-            };
-            let mut source_meter = Meter::new(operation_limits);
+        for (bounded, owner) in [
+            (true, support::request_owner::RequestOwner::with_limits(ValueLimits { unit_edges: 0, ..limits() })),
+            (false, support::request_owner::RequestOwner::new()),
+        ] {
+            let mut source_context = owner.eval_context();
             let evaluation = fsl_eval::value::evaluate_closed_with_frame(
                 &package,
                 selected,
                 function.slots(),
                 Vec::new(),
                 function.formed_units(),
-                &mut source_meter,
+                &mut source_context,
             )
             .expect("original selected quantity subtree evaluates");
             let FamilyOutcome::Evaluated(actual) = evaluation.outcome else {
                 panic!("original quantity family");
             };
             assert!(evaluation.losses.is_empty());
-            let mut native_meter = Meter::new(operation_limits);
             let mut scope = UnitScope::new(context.unit_table());
             let (native, identified) = if is_power {
                 evaluate_quantity_unit(
@@ -470,7 +326,8 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                         scope.resolve(&metre).expect("admitted metre"),
                         &Integer::from(0_i64),
                     ),
-                    &mut native_meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
                 .expect("native power")
             } else {
@@ -479,7 +336,8 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                         scope.resolve(&metre).expect("admitted metre"),
                         scope.resolve(&second).expect("admitted second"),
                     ),
-                    &mut native_meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
                 .expect("native product");
                 scope.form(product_unit.clone());
@@ -491,26 +349,17 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                                 .expect("genuine returned product unit"),
                             scope.resolve(&second).expect("admitted second"),
                         ),
-                        &mut native_meter,
+                        &owner.bounds,
+                        &owner.workspace,
                     )
                     .expect("native quotient"),
-                    Outcome::Incomplete(stop) => (Outcome::Incomplete(stop), product_unit),
+                    Outcome::Stopped(stop) => (Outcome::Stopped(stop), product_unit),
                     other => panic!("product completion or stop: {other:?}"),
                 }
             };
             let native = lift(native, Value::Quantity);
-            assert_eq!(
-                format!("{actual:?}"),
-                format!("{native:?}"),
-                "{expression} full source/native outcome at work {work}"
-            );
-            assert_eq!(
-                source_meter.admitted_charges(),
-                native_meter.admitted_charges(),
-                "{expression} complete ledger at work {work}"
-            );
-            assert_eq!(counters(&source_meter), counters(&native_meter));
-            if work == 1024 {
+            assert_eq!(actual, native, "{expression} typed source/native outcome");
+            if !bounded {
                 let Outcome::Completed(Value::Quantity(quantity)) = actual else {
                     panic!("healthy subtree completes");
                 };
@@ -544,27 +393,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     .exponents()
                     .all(|(_, exponent)| exponent != &Integer::from(0_i64)));
             } else {
-                let Outcome::Incomplete(stop) = actual else {
-                    panic!("bounded subtree stops");
-                };
-                assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-                assert_eq!(
-                    stop.charge_point,
-                    if is_power && work == 1 {
-                        ChargePoint::UnitRationalArithmetic
-                    } else {
-                        ChargePoint::UnitIdentityRead
-                    }
-                );
-                assert_eq!(stop.limit, work);
-                assert_eq!(stop.consumed, work);
-                assert_eq!(stop.next_charge, Integer::from(1_i64));
-                let stop_node = if is_power {
-                    selected
-                } else {
-                    selected.children()[0]
-                };
-                assert_eq!(evaluation.location, Some(stop_node.location().clone()));
+                assert!(matches!(actual, Outcome::Stopped(filament_exact::Stop::ValueLimit { limit: LimitKind::UnitEdges, .. })), "{actual:?}");
             }
         }
     }

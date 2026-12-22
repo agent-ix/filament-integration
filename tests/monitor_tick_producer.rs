@@ -44,7 +44,7 @@
 //! - Step 11 / AC-13 (partial): `step_11_each_step_budget_field_one_below_its_use_reports_the_exact_stop`
 //!   (build and a real event). The exact set of fields drawn on is asserted per phase
 //!   (`EXERCISED`: work, stack_frames, scratch_elements, scratch_bytes, integer_bits,
-//!   value_occurrences, work_units, result_units); skipped as never drawn on by this clause:
+//!   value_occurrences, result_units); skipped as never drawn on by this clause:
 //!   decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars,
 //!   unit_edges. The event phase samples only the first event (tick 0), not every event kind.
 //!   The bisection over each field takes about 12 s per run. Plus the
@@ -130,7 +130,6 @@ const CLAUSE: &str = r#"temporal C using timed over (candidate: Selected::Config
 const GUARD_CAPTURE: &str = "guard";
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
-    work: 100_000_000,
     storage: 100_000_000,
 };
 
@@ -349,7 +348,6 @@ fn prepare(uncertainty: u64) -> Prepared {
 fn budget() -> StepBudget {
     let big = 1_000_000;
     StepBudget {
-        work: 100_000_000,
         scalar: ScalarLimits {
             integer_bits: big,
             decimal_digits: big,
@@ -359,7 +357,6 @@ fn budget() -> StepBudget {
             normalized_scalars: big,
             unit_edges: big,
             value_occurrences: big,
-            work_units: big,
             result_units: big,
             projection_bytes: big,
         },
@@ -1334,7 +1331,6 @@ fn step_5_a_foreign_source_selection_is_refused_at_driver_admission() {
 fn step_5_a_starved_initialization_fails_typed_with_no_monitor() {
     let program = prepare(0).program;
     let starved = StepBudget {
-        work: 0,
         ..budget()
     };
     let failure = build(BuildPlan {
@@ -1643,13 +1639,13 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     let before = fingerprint(run.monitor.state());
     run.monitor
         .set_step_budget(StepBudget {
-            work: 1,
+            scratch_bytes: 0,
             ..budget()
         })
         .expect("budget replacement");
     let stop = run
         .event_atoms(65530, &[ack])
-        .expect_err("one on_event does not fit in one unit of work");
+        .expect_err("one on_event does not fit in the admitted scratch ceiling");
     assert_eq!(stop.code, MonitorFailureCode::Resource);
     assert!(stop.resource.is_some() && stop.invariant.is_none());
     assert_eq!(fingerprint(run.monitor.state()), before, "state unchanged");
@@ -2104,7 +2100,6 @@ type BudgetField = (&'static str, fn(&mut StepBudget, u64), StepResource);
 fn budget_fields() -> Vec<BudgetField> {
     use filament_exact::LimitKind;
     vec![
-        ("work", |b, v| b.work = v, StepResource::Work),
         (
             "stack_frames",
             |b, v| b.stack_frames = v as usize,
@@ -2161,11 +2156,6 @@ fn budget_fields() -> Vec<BudgetField> {
             StepResource::Scalar(LimitKind::ValueOccurrences),
         ),
         (
-            "work_units",
-            |b, v| b.scalar.work_units = v,
-            StepResource::Scalar(LimitKind::WorkUnits),
-        ),
-        (
             "result_units",
             |b, v| b.scalar.result_units = v,
             StepResource::Scalar(LimitKind::ResultUnits),
@@ -2218,13 +2208,11 @@ fn stop_under(
 
 /// The fields both phases draw on; the others of `budget_fields` are never drawn on by this clause.
 const EXERCISED: &[&str] = &[
-    "work",
     "stack_frames",
     "scratch_elements",
     "scratch_bytes",
     "integer_bits",
     "value_occurrences",
-    "work_units",
     "result_units",
 ];
 
@@ -2268,11 +2256,9 @@ fn step_11_each_step_budget_field_one_below_its_use_reports_the_exact_stop() {
             assert!(stop.spent + requested > u128::from(used - 1), "{name}");
             // ...and, for the cumulative counters, it is exactly the last unit of the use.
             if [
-                "work",
                 "stack_frames",
                 "scratch_elements",
                 "scratch_bytes",
-                "work_units",
             ]
             .contains(&name)
             {
