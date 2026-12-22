@@ -187,6 +187,53 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
     assert!(completed.location.is_none());
 }
 
+#[trace("FR-276", "TC-098")]
+#[test]
+fn producer_call_observes_cancel_cause_and_fresh_request_retries_same_lexical_call() {
+    let checked = checked_source().package();
+    let name = QualifiedName::unqualified("step".to_owned()).unwrap();
+    let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Requested);
+    let stopped = checked
+        .call(
+            &name,
+            vec![Value::Integer(Integer::from(3_u64))],
+            &ObjectEnvironment::default(),
+            &mut cancelled.eval_context(),
+        )
+        .expect("the producer-owned call reports a typed stop");
+    assert!(matches!(
+        stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        }))
+    ));
+    let location = stopped
+        .location
+        .as_ref()
+        .expect("cancellation keeps the active producer source site");
+    assert!(matches!(
+        &location.origin,
+        filament_semantic_value::location::ExpressionOwner::Body { function, .. }
+            if function == "step" || function == "increment"
+    ));
+
+    let retry = support::request_owner::RequestOwner::new();
+    let completed = checked
+        .call(
+            &name,
+            vec![Value::Integer(Integer::from(3_u64))],
+            &ObjectEnvironment::default(),
+            &mut retry.eval_context(),
+        )
+        .expect("a new request can retry the lexical call");
+    assert!(matches!(
+        completed.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(4_u64)
+    ));
+    assert!(completed.location.is_none());
+}
+
 fn depth_four_type(
     leaf: filament_exact::NodeKey,
     owner: &support::request_owner::RequestOwner,
