@@ -15,7 +15,7 @@ use filament_integration::effect::{
 };
 use filament_integration::i11::{I11Limit, I11Limits};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 mod support;
 
@@ -1107,7 +1107,9 @@ fn an_accepted_receipt_uses_the_manifest_spelling_and_carries_no_observation() {
     assert_eq!(document["decision"], recommendation());
     assert_eq!(
         members(&document["authority_grant"]),
-        ["action", "actor", "approval", "expiry", "issued", "rights", "scope", "subject"]
+        [
+            "action", "actor", "approval", "expiry", "issued", "rights", "scope", "subject"
+        ]
     );
     assert_eq!(
         members(&document["authority_grant"]["approval"]),
@@ -1150,8 +1152,6 @@ fn an_accepted_receipt_uses_the_manifest_spelling_and_carries_no_observation() {
     assert!(document.get("effect_observation").is_none());
 }
 
-mod support;
-
 /// FSL's public `native-analyze/1` entry over the documented
 /// `examples/protocol-recommendation` workflow, read from the locked FSL
 /// checkout into a private working directory.
@@ -1160,9 +1160,9 @@ mod fsl {
     use fsl_analyze::analyze::document::Negotiate;
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_replay::Cancel;
-    use fsl_route::routing::RouteDisposition;
     use fsl_route::CandidateOutcome;
-    use serde_json::{json, Value};
+    use fsl_route::routing::RouteDisposition;
+    use serde_json::{Value, json};
 
     use super::support::fsl_root;
 
@@ -1255,17 +1255,14 @@ mod fsl {
         pub fn assessed_item(&self) -> Value {
             use fsl_analyze::provider::ProviderOptions;
             use fsl_command::command::{
-                with_analyze_execution, AnalyzeReadLimits, CommandLimits, RunLimits,
+                AnalyzeReadLimits, CommandLimits, RunLimits, with_analyze_execution,
             };
             use fsl_foundation::{Setting, SettingLimits};
 
             let path = self.directory.path().join("analyze.json");
             std::fs::write(&path, self.request.to_string()).unwrap();
             let mut caller = CommandLimits::analyze();
-            for setting in [
-                Setting::I2NativeJoinStorage,
-                Setting::I2ReadStorageBytes,
-            ] {
+            for setting in [Setting::I2NativeJoinStorage, Setting::I2ReadStorageBytes] {
                 assert!(SettingLimits::set_bound(
                     &mut caller,
                     setting,
@@ -1452,7 +1449,7 @@ fn an_i11_qualification_receipt_keeps_the_shared_v1_envelope() {
 #[trace("FSpec-FR-182-AC-12")]
 fn malformed_or_ambiguous_post_state_projection_is_refused() {
     use filament_integration::effect::observation::{
-        receiver_fields, ObservationProjectionInvalid,
+        ObservationProjectionInvalid, receiver_fields,
     };
 
     let outcome = fsl::Case::example().analyze();
@@ -1590,16 +1587,16 @@ fn review_recording_case(root: Value) -> fsl::Case {
 #[test]
 #[trace("FSpec-FR-182-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn assessed_root_is_admitted_before_lifecycle_matching() {
-    use filament_integration::effect::observation::UnreadableReceiver;
     use filament_integration::effect::DocumentReference;
+    use filament_integration::effect::observation::UnreadableReceiver;
 
     let record = fsl::recommendation(&fsl::Case::example().analyze());
     let observation = DocumentReference {
         authority: "example".to_owned(),
         identity: "recommendation-source-post".to_owned(),
     };
-    let root = admitted_assessed_root(&record["receiver"], &observation)
-        .expect("FSL writes the root");
+    let root =
+        admitted_assessed_root(&record["receiver"], &observation).expect("FSL writes the root");
     let mut other = record["receiver"].clone();
     other["identity"] = json!("6f7468657");
     assert_eq!(
@@ -1607,8 +1604,7 @@ fn assessed_root_is_admitted_before_lifecycle_matching() {
         Err(UnreadableReceiver::Invalid)
     );
     other["identity"] = json!("6f74686572");
-    let other_root =
-        admitted_assessed_root(&other, &observation).expect("FSL writes another root");
+    let other_root = admitted_assessed_root(&other, &observation).expect("FSL writes another root");
 
     let admitted = review_recording_case(root.clone()).analyze();
     let item = &admitted.document["items"][0];

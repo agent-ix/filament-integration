@@ -7,18 +7,18 @@ use std::fs;
 
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckingLimits;
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::wire_id::structural_id;
-use fsl_package::{emit, CheckedPackage, EmitRequest};
+use fsl_package::{CheckedPackage, EmitRequest, emit};
 use fsl_semantics::{
     check::{Owner, PackageDeclarations},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
     value::nominal_payload::NominalPayload,
 };
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const MODEL_IDENTITY: &str = "acme/orders";
 const MODEL_PATH: &str = "tests/fixtures/spine-model.semantic-ir.json";
@@ -151,8 +151,6 @@ fn public_u11r_imported_root_checks_and_emits_with_exact_scale() {
             filament_semantic_value::checking::CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
-            &owner.bounds,
-            &owner.workspace,
         )
         .expect("the imported unit and its using function check");
     let graph_nodes = checked.semantic_graph().nodes().collect::<Vec<_>>();

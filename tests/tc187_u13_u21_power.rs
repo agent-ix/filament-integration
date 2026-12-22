@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 integer-power values and typed value-limit refusals.
 
-#[path = "support/mod.rs"]
-mod support;
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{LimitKind, Outcome, Stop, Value};
+use filament_exact::{Integer, LimitKind, Outcome, Rational, SemanticStop, Stop, Undefined, Value};
 use ix_trace_rs::trace;
 
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
@@ -36,9 +36,8 @@ fn public_u13_power_refuses_before_an_unbounded_result_is_constructed() {
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
 #[test]
 fn public_u21_zero_power_is_one_and_negative_power_is_undefined() {
-    let zero = source::original(
-        "function zero_power using v(): Boolean pure { 0 m ^ 0 = 0 m ^ 0 }",
-    );
+    let zero =
+        source::original("function zero_power using v(): Boolean pure { 0 m ^ 0 = 0 m ^ 0 }");
     let owner = support::request_owner::RequestOwner::new();
     let evaluation = source::evaluate(&zero, "zero_power", true, &owner);
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) =
@@ -46,19 +45,31 @@ fn public_u21_zero_power_is_one_and_negative_power_is_undefined() {
     else {
         panic!("zero power: {:?}", evaluation.outcome);
     };
-    assert_eq!(quantity.magnitude().to_string(), "1/1");
-    assert!(quantity
-        .unit()
-        .compound_terms()
-        .is_some_and(|terms| terms.is_empty()));
-
-    let negative = source::original(
-        "function negative_power using v(): Boolean pure { 0 m ^ -1 = 0 m ^ -1 }",
+    assert_eq!(
+        quantity.magnitude(),
+        &Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("one admits")
     );
+    assert!(
+        quantity
+            .unit()
+            .compound_terms()
+            .is_some_and(|terms| terms.is_empty())
+    );
+
+    let negative =
+        source::original("function negative_power using v(): Boolean pure { 0 m ^ -1 = 0 m ^ -1 }");
     let owner = support::request_owner::RequestOwner::new();
     let evaluation = source::evaluate(&negative, "negative_power", true, &owner);
     assert!(matches!(
         evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(filament_exact::Undefined::DivisionByZero))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero,
+        ))))
     ));
 }

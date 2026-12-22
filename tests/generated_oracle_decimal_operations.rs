@@ -222,7 +222,8 @@ fn original_decimal_operations_agree_with_checked_fsl_results() {
             row.name, row.params, row.result, row.expr
         ));
     }
-    let authority = family_checked_source::checked(&source).package();
+    let checked = family_checked_source::checked(&source);
+    let authority = checked.package();
     for row in ROWS {
         for case in row.cases {
             let owner = support::request_owner::RequestOwner::new();
