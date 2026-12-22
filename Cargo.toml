@@ -30,10 +30,10 @@ fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", br
 fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec", default-features = false }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519", default-features = false }
 filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 filament-contract-ir = { package = "filament-contract-model", git = "https://github.com/agent-ix/filament-contract-ir", branch = "track/bounded-exec" }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2ed01ae6234e353e8daa93cbd1040aea34cc5fc1" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "1baa84e2ea6a1b7b8fe685562e3dcd36c80cd83c" }
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a" }
 
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", features = ["serde"] }
@@ -53,8 +53,8 @@ fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", branch =
 fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec", default-features = false }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec", default-features = false }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519", default-features = false }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519", default-features = false }
 filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", branch = "track/bounded-exec", features = ["exact"] }
 filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "block/bx-codegen" }
 serde_json = "1"
