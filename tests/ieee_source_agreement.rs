@@ -456,6 +456,14 @@ fn rational_domain(
     denominator: (Integer, Integer),
 ) -> RationalDomain {
     let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
+    rational_domain_owned(numerator, denominator, &owner)
+}
+
+fn rational_domain_owned(
+    numerator: (Integer, Integer),
+    denominator: (Integer, Integer),
+    owner: &support::request_owner::RequestOwner,
+) -> RationalDomain {
     let numerator =
         IntegerInterval::construct(numerator.0, numerator.1, &owner.bounds, &owner.workspace)
             .expect("ordered numerator bounds");
@@ -468,6 +476,16 @@ fn rational_domain(
     .expect("ordered denominator bounds");
     RationalDomain::construct(numerator, denominator, &owner.bounds, &owner.workspace)
         .expect("positive denominator bounds")
+}
+
+fn admitted_rational_domain(
+    numerator: (Integer, Integer),
+    denominator: (Integer, Integer),
+) -> filament_exact::StorageBox<RationalDomain> {
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
+    let domain = rational_domain_owned(numerator, denominator, &owner);
+    filament_exact::StorageBox::admitted(domain, &owner.bounds, &owner.workspace)
+        .expect("authored rational domain owner admits")
 }
 
 fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
@@ -2222,10 +2240,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         ieee_limits(32, 1),
         Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             Refusal::IeeeRationalOutOfDomain {
-                target: Box::new(rational_domain(
+                target: admitted_rational_domain(
                     (0_i64.into(), 1_i64.into()),
                     (1_i64.into(), 1_i64.into()),
-                )),
+                ),
             },
         )))),
     );

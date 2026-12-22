@@ -146,15 +146,9 @@ fn assert_derived_dimension(
         .units
         .dimension(keys[derived_name].clone())
         .expect("the derived dimension is retained");
-    let exponents: Vec<_> = dimension
-        .exponents()
-        .map(|(base, power)| (base, power.to_owned()))
-        .collect();
-    assert_eq!(
-        exponents,
-        vec![(keys["L"].clone(), Integer::from(exponent))],
-        "{id}"
-    );
+    let exponents: Vec<_> = dimension.exponents().collect();
+    let expected_power = Integer::from(exponent);
+    assert_eq!(exponents, vec![(&keys["L"], &expected_power)], "{id}");
     let derived_unit = package
         .units
         .unit(keys[unit_name].clone())
@@ -208,6 +202,6 @@ fn public_u11g_derived_maps_refuse_unanchored_l_and_admit_anchored_controls() {
         "dimension L; dimension Area = L ^ 2; dimension Vol = Area * Area; unit m4 : Vol = rational(1, 1);",
         "m4",
         "Vol",
-        "4",
+        4,
     );
 }

@@ -169,7 +169,8 @@ fn original_integer_operations_agree_with_checked_fsl_results() {
             row.name, row.parameters, row.expression
         ));
     }
-    let authority = family_checked_source::checked(&source).package();
+    let checked_source = family_checked_source::checked(&source);
+    let authority = checked_source.package();
     for row in ROWS {
         for (arguments, expected) in cases(row) {
             let owner = support::request_owner::RequestOwner::new();

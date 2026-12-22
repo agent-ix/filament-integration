@@ -103,6 +103,7 @@ fn copy_rational(value: &Rational) -> Rational {
 fn contains(ty: &DecimalType, value: &Decimal) -> bool {
     let owner = support::request_owner::RequestOwner::new();
     match value
+        .representation()
         .to_rational(&owner.bounds, &owner.workspace)
         .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
     {

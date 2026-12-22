@@ -98,6 +98,7 @@ fn local_subject_cannot_use_an_independently_admitted_equal_classification() {
             &foreign_owner.bounds,
             &foreign_owner.workspace,
         )
+        .expect("foreign subject view admission")
         .expect("foreign checked subject");
         let classification =
             mapping_support(&foreign_subject, Closure::Complete).expect("foreign classification");
@@ -494,6 +495,7 @@ fn projection_reader_requires_complete_canonical_expected_value() {
                     selection: case.selection,
                 },
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
         };
         let admitted = read(projection.bytes()).expect("strict expected projection");
@@ -546,7 +548,8 @@ fn actual_unsupported_classes_retain_every_owner_dimension_without_projection() 
             let (package, _, clause, _) = packages(formula, profile);
             let subject =
                 temporal_subject(&package, &clause, &case.owner.bounds, &case.owner.workspace)
-                    .unwrap();
+                    .expect("subject view admission")
+                    .expect("checked subject");
             let classification = mapping_support(&subject, Closure::Complete).unwrap();
             let result = project_tl(
                 &package,
@@ -577,6 +580,7 @@ fn finite_projection_retains_the_supported_infinite_target_before_reading_native
         let subject =
             temporal_subject(&package, &clause, &case.owner.bounds, &case.owner.workspace)
                 .expect("original infinite subject");
+        let subject = subject.expect("checked subject");
         let classification =
             mapping_support(&subject, Closure::Complete).expect("owner classification");
         assert!(matches!(
