@@ -65,7 +65,7 @@ impl RequestOwner {
     pub(crate) fn eval_context(&self) -> fsl_eval::context::EvalContext<'_> {
         fsl_eval::context::EvalContext::route_root(
             &self.bounds,
-            fsl_eval::StorageLimits {
+            filament_eval::StorageLimits {
                 pending_bytes: self.workspace.bound(),
                 builder_bytes: self.workspace.bound(),
             },

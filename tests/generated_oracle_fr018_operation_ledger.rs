@@ -9,10 +9,10 @@ mod request_support;
 use family_function_selection::body;
 
 use filament_contract_codegen::{
-    ClaimDisposition, CompositeEqualityItem, CompositeEqualityRefusal,
+    generate_composite_equality_oracles, routed_contract_lowering_profile, ClaimDisposition,
+    CompositeEqualityItem, CompositeEqualityRefusal, CompositeOperationProvenance,
     ContractDriverResultSelection, ContractRequestPosition, EqualityOperandDescriptor,
-    EqualityOperatorKind, OperationProvenance, generate_composite_equality_oracles,
-    routed_contract_lowering_profile,
+    EqualityOperatorKind, UpstreamBlocker,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -24,8 +24,8 @@ use filament_exact::{Outcome, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::{
-    CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-    StageLimits, acquire_checked_closure,
+    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
+    SourceIdentity, StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -111,6 +111,7 @@ fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
             path: "fr018-ledger.native",
             bytes: SOURCE.as_bytes(),
         },
+        &[],
         &fsl_model_intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
@@ -252,7 +253,15 @@ fn assert_claim_provenance_and_conversion_descriptors() {
             nodes.push(node_id);
         }
     }
-    let lowered = package.lower(&nodes, &routed_contract_lowering_profile());
+    let owner = request_support::request_owner::RequestOwner::new();
+    let lowered = package
+        .lower(
+            &nodes,
+            &routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("source-derived equality nodes lower under request bounds");
     let ContractPackageReadResult::Admitted(contract) = ContractPackageWireV1::read_with_source(
         lowered
             .package
@@ -295,7 +304,12 @@ fn assert_claim_provenance_and_conversion_descriptors() {
         let [claim] = claims.as_slice() else {
             panic!("one generated claim for {node_id:?}");
         };
-        assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
+        assert_eq!(
+            claim.operation.provenance,
+            CompositeOperationProvenance::CallerDeclared {
+                blocked_on: UpstreamBlocker::OperationIdentityNotConsumed,
+            }
+        );
         assert!(matches!(&claim.result, ClaimDisposition::Generated(_)));
     }
 }
@@ -330,7 +344,15 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
             }
         })
         .collect::<Vec<_>>();
-    let lowered = package.lower(&nodes, &routed_contract_lowering_profile());
+    let owner = request_support::request_owner::RequestOwner::new();
+    let lowered = package
+        .lower(
+            &nodes,
+            &routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("changed descriptor equality nodes lower under request bounds");
     let ContractPackageReadResult::Admitted(contract) = ContractPackageWireV1::read_with_source(
         lowered.package.canonical_bytes().expect("lowered contract"),
         CheckedPackageReadLimits::bounded(),
@@ -408,6 +430,7 @@ fn changed_operand_descriptor_refuses_without_disturbing_a_sibling() {
 }
 
 fn family_checked(source: &str) -> fsl_package::CheckedPackage {
+    let owner = request_support::request_owner::RequestOwner::new();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "fr018-ledger"),
@@ -425,6 +448,8 @@ fn family_checked(source: &str) -> fsl_package::CheckedPackage {
             unit,
             fsl_semantics::model::intake::SelectedModels::default(),
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("original source assembles")
         .check(

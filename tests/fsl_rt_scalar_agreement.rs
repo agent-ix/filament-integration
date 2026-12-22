@@ -3,7 +3,8 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    DivisionMember, DivisionProfile, Integer, LimitKind, Outcome, Value, ValueLimits,
+    DivisionMember, DivisionProfile, Integer, LimitKind, Outcome, SemanticStop, Stop, Undefined,
+    Value, ValueLimits,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -239,12 +240,16 @@ fn integer_division_profile_rows_match_runtime() {
         let zero = division(profile, DivisionMember::Quotient, 7, 0);
         assert!(matches!(
             zero.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::DivisionByZero
+            ))))
         ));
         let remainder_zero = division(profile, DivisionMember::Remainder, 7, 0);
         assert!(matches!(
             remainder_zero.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::DivisionByZero
+            ))))
         ));
         let quotient = division(profile, DivisionMember::Quotient, i64::MIN, -1);
         assert!(
@@ -311,7 +316,9 @@ fn zero_divisor_is_undefined() {
     for member in [DivisionMember::Quotient, DivisionMember::Remainder] {
         assert!(matches!(
             division(DivisionProfile::Truncating, member, 7, 0).outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::DivisionByZero
+            ))))
         ));
     }
 }
@@ -438,15 +445,13 @@ fn integer_operator_source_spans_survive_form_building() {
 fn rational_slash_never_becomes_integer_division() {
     assert_fspec_row("DIV-18");
     let integer_source = assembled_source("function op using v(): Integer pure { 7 / 3 }");
-    assert!(
-        integer_source
-            .check(
-                filament_semantic_value::checking::CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator
-            )
-            .is_err()
-    );
+    assert!(integer_source
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator
+        )
+        .is_err());
     let package = checked_package(
         "function op using v(): Rational[0,7;1,3] pure { 7 / 3 }",
         None,

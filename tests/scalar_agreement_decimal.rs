@@ -8,7 +8,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{
     evaluate_decimal, order_numbers, planned_equality, Decimal, DecimalOperation, DecimalResult,
     DecimalType, IllTypedCause, Integer, LimitKind, OrderedOperands, OrderingOperator, Outcome,
-    Rational, Refusal, RoundingMode, Stop, Undefined, Value, ValueLimits,
+    Rational, Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueLimits,
 };
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{vectors_of, TestCase};
@@ -323,8 +323,14 @@ fn assert_decimal_agreement(
                 None => assert!(losses.is_empty()),
             }
         }
-        (Outcome::Undefined(expected), Outcome::Undefined(actual)) => assert_eq!(actual, expected),
-        (Outcome::Refused(expected), Outcome::Refused(actual)) => assert_eq!(actual, expected),
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(expected))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(actual))),
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(expected))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(actual))),
+        ) => assert_eq!(actual, expected),
         (Outcome::Stopped(expected), Outcome::Stopped(actual)) => assert_eq!(actual, expected),
         (expected, actual) => {
             panic!("FSL/RT decimal disagreement: RT {expected:?}, FSL {actual:?}")
@@ -509,7 +515,9 @@ fn d03() {
     for operand in [decimal(25, 1), decimal(-25, 1)] {
         assert!(matches!(
             rt(DecimalOperation::Round(&operand), &ty, UNLIMITED),
-            Outcome::Refused(Refusal::InexactDecimal { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::InexactDecimal { .. }
+            )))
         ));
     }
     d03_exact_fsl_agreement();
@@ -543,7 +551,9 @@ fn d05() {
     let exact = target(-1000, 1000, 0, 2, RoundingMode::Exact);
     assert!(matches!(
         rt(DecimalOperation::Divide(&left, &right), &exact, UNLIMITED),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
     let rounded = target(-1000, 1000, 0, 2, RoundingMode::NearestEven);
     let outcome = rt(DecimalOperation::Divide(&left, &right), &rounded, UNLIMITED);
@@ -581,7 +591,9 @@ fn d06() {
     let ty = target(-1000, 1000, 0, 2, RoundingMode::NearestEven);
     assert_eq!(
         rt(DecimalOperation::Divide(&left, &right), &ty, UNLIMITED),
-        Outcome::Undefined(Undefined::DivisionByZero)
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
     );
 }
 
@@ -591,7 +603,9 @@ fn d07() {
     let outcome = rt(DecimalOperation::Round(&operand), &ty, UNLIMITED);
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
     d07_fsl_agreement();
 }
@@ -611,7 +625,9 @@ fn d08() {
         let value = decimal(coefficient, 0);
         assert!(matches!(
             rt(DecimalOperation::Round(&value), &ty, UNLIMITED),
-            Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DecimalOutOfDomain { .. }
+            )))
         ));
     }
     d08_fsl_agreement();
@@ -835,7 +851,9 @@ fn d12_rt_only() {
     let narrow = target(-10, 10, 0, 2, RoundingMode::NearestEven);
     assert!(matches!(
         rt(DecimalOperation::Divide(&left, &right), &narrow, UNLIMITED),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
 }
 
@@ -874,7 +892,9 @@ fn d14() {
     let outcome = rt(DecimalOperation::Divide(&left, &right), &ty, base);
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
     literal_division_agreement(
         "decimal(1,0) / decimal(3,0)",
@@ -892,7 +912,12 @@ fn d15() {
     let ty = target(-1000, 1000, 0, 2, RoundingMode::NearestEven);
     let base = limits(8, 3, 2, 2, 1, 1);
     let outcome = rt(DecimalOperation::Divide(&left, &zero), &ty, base);
-    assert_eq!(outcome, Outcome::Undefined(Undefined::DivisionByZero));
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
+    );
 }
 
 fn d16() {
@@ -902,7 +927,9 @@ fn d16() {
     let outcome = rt(DecimalOperation::Round(&value), &ty, base);
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
     d16_fsl_agreement();
 }
@@ -1206,7 +1233,9 @@ fn d24() {
     let outcome = rt(DecimalOperation::Divide(&two, &three), &exact, base);
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
 
     let rational = Rational::new(Integer::from(2_i64), Integer::from(3_i64))

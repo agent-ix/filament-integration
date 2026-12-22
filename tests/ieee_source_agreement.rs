@@ -6,21 +6,22 @@ use filament_eval::FamilyOutcome;
 mod support;
 
 use filament_exact::{
-    CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
-    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerInterval,
-    Outcome, Rational, RationalDomain, Refusal, RoundingMode, Undefined, Value, ValueLimits,
-    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact,
+    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, CancelCause,
+    Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
+    IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic, IntegerInterval,
+    Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value,
+    ValueLimits,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use filament_specification::{QualificationVector, TestCase, vectors_of};
+use filament_specification::{vectors_of, QualificationVector, TestCase};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{CheckedPackage, EmitRequest, emit};
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{DefinitionRole, admit_ieee_profile};
+use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
 const LIMITS: ValueLimits = ValueLimits {
@@ -171,6 +172,8 @@ fn observed_binary(
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE source");
     declarations.ieee_profile = Some(
@@ -188,7 +191,8 @@ fn observed_binary(
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("add").expect("add is an identifier"),
+            &QualifiedName::unqualified("add", &owner.bounds, &owner.workspace)
+                .expect("add is an identifier"),
             vec![Value::Float(left), Value::Float(right)],
             &ObjectEnvironment::default(),
             &mut owner.eval_context(),
@@ -250,6 +254,8 @@ fn observed_sqrt(
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE square-root source");
     declarations.ieee_profile = Some(
@@ -267,7 +273,8 @@ fn observed_sqrt(
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("root").expect("root is an identifier"),
+            &QualifiedName::unqualified("root", &owner.bounds, &owner.workspace)
+                .expect("root is an identifier"),
             vec![Value::Float(operand)],
             &ObjectEnvironment::default(),
             &mut owner.eval_context(),
@@ -295,7 +302,8 @@ fn observed_float_source(
     let package = checked_float_source(function);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+                .expect("f is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut owner.eval_context(),
@@ -330,12 +338,15 @@ fn checked_float_source(function: &str) -> CheckedPackage {
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE callable source");
     declarations.ieee_profile = Some(
@@ -422,8 +433,8 @@ fn assert_float_conversion(
         }
         (
             ConversionExpectation::Refused(code, cause),
-            Outcome::Refused(qsl_refusal),
-            Outcome::Refused(native_refusal),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(qsl_refusal))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(native_refusal))),
         ) => {
             assert_eq!(qsl_refusal, native_refusal, "{id} typed refusal");
             assert_eq!(qsl_refusal.code(), Some(code), "{id} refusal code");
@@ -444,11 +455,46 @@ fn rational_domain(
     numerator: (Integer, Integer),
     denominator: (Integer, Integer),
 ) -> RationalDomain {
-    RationalDomain::new(
-        IntegerInterval::new(numerator.0, numerator.1).expect("ordered numerator bounds"),
-        IntegerInterval::new(denominator.0, denominator.1).expect("ordered denominator bounds"),
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
+    let numerator =
+        IntegerInterval::construct(numerator.0, numerator.1, &owner.bounds, &owner.workspace)
+            .expect("ordered numerator bounds");
+    let denominator = IntegerInterval::construct(
+        denominator.0,
+        denominator.1,
+        &owner.bounds,
+        &owner.workspace,
     )
-    .expect("positive denominator bounds")
+    .expect("ordered denominator bounds");
+    RationalDomain::construct(numerator, denominator, &owner.bounds, &owner.workspace)
+        .expect("positive denominator bounds")
+}
+
+fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(&numerator, &denominator, &owner.bounds, &owner.workspace)
+        .expect("the selected rational fixture is admitted")
+}
+
+fn bounded_power_of_two(exponent: usize) -> Integer {
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(
+        exponent as u64 + 1,
+        exponent as u64 + 1,
+    ));
+    let two = Integer::from(2_i64);
+    let mut value = Integer::one();
+    for _ in 0..exponent {
+        value = match filament_exact::evaluate_integer_arithmetic(
+            IntegerArithmetic::Multiply(&value, &two),
+            None,
+            &owner.bounds,
+            &owner.workspace,
+        ) {
+            Outcome::Completed(value) => value,
+            Outcome::Stopped(stop) => panic!("fixture power is bounded: {stop:?}"),
+        };
+    }
+    value
 }
 
 fn assert_rational_conversion(
@@ -486,11 +532,17 @@ fn assert_rational_conversion(
                 assert!(losses.is_empty(), "{id} lossless conversion");
             }
         }
-        (Outcome::Undefined(fsl_value), Outcome::Undefined(native_value)) => {
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(fsl_value))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(native_value))),
+        ) => {
             assert_eq!(fsl_value, native_value, "{id} undefined cause");
             assert!(losses.is_empty());
         }
-        (Outcome::Refused(fsl_value), Outcome::Refused(native_value)) => {
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(fsl_value))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(native_value))),
+        ) => {
             assert_eq!(fsl_value, native_value, "{id} typed refusal");
             assert!(losses.is_empty());
         }
@@ -506,10 +558,16 @@ fn assert_rational_conversion(
                 Outcome::Completed(Value::Rational(actual)),
                 Outcome::Completed(Value::Rational(expected)),
             ) => assert_eq!(actual, expected, "{id} FSpec result"),
-            (Outcome::Undefined(actual), Outcome::Undefined(expected)) => {
+            (
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(actual))),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(expected))),
+            ) => {
                 assert_eq!(actual, expected, "{id} FSpec undefined")
             }
-            (Outcome::Refused(actual), Outcome::Refused(expected)) => {
+            (
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(actual))),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(expected))),
+            ) => {
                 assert_eq!(actual, expected, "{id} FSpec refusal")
             }
             (actual, expected) => panic!("{id} FSpec expected {expected:?}, got {actual:?}"),
@@ -784,14 +842,14 @@ fn assert_binary_observation(
         }
         (
             Err(would_be),
-            Outcome::Refused(Refusal::IeeeNotExact {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
                 target: qsl_width,
                 would_be: qsl_flags,
-            }),
-            Outcome::Refused(Refusal::IeeeNotExact {
+            }))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
                 target: runtime_width,
                 would_be: runtime_flags,
-            }),
+            }))),
         ) => {
             assert_eq!(qsl_width, left.width(), "{id} FSL target width");
             assert_eq!(runtime_width, left.width(), "{id} runtime target width");
@@ -885,6 +943,8 @@ fn observed_numeric_equal(
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE comparison source");
     declarations.ieee_profile = Some(
@@ -902,7 +962,8 @@ fn observed_numeric_equal(
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("equal").expect("equal is an identifier"),
+            &QualifiedName::unqualified("equal", &owner.bounds, &owner.workspace)
+                .expect("equal is an identifier"),
             vec![
                 Value::Float(IeeeValue::binary32(left)),
                 Value::Float(IeeeValue::binary32(right)),
@@ -1062,12 +1123,15 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the mixed-width source");
     declarations.ieee_profile = Some(
@@ -1167,12 +1231,15 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
         parsed.diagnostics()
     );
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the F20 admission source");
     declarations.ieee_profile = Some(
@@ -1212,10 +1279,13 @@ fn tc193_f20_admission_refusals_are_typed() {
         IeeeWidth::Binary64,
         RoundingMode::NearestEven,
     ));
+    let owner = support::request_owner::RequestOwner::new();
     let expected = [
         CheckCause::OperandTypeMismatch {
             operator: fsl_forms::BinaryOperator::Equal,
-            left_type: Box::new(float32.clone()),
+            left_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven),
+            )),
             right_type: Box::new(float64),
         },
         CheckCause::IllTyped(IllTypedCause::TypeMismatch),
@@ -1225,7 +1295,13 @@ fn tc193_f20_admission_refusals_are_typed() {
             operator: fsl_forms::BinaryOperator::Add,
             left_type: Box::new(float32),
             right_type: Box::new(filament_exact::ValueType::Int(
-                IntegerInterval::new(Integer::zero(), Integer::one()).expect("authored Int[0,1]"),
+                IntegerInterval::construct(
+                    Integer::zero(),
+                    Integer::one(),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("authored Int[0,1]"),
             )),
         },
         CheckCause::IllTyped(IllTypedCause::TypeMismatch),
@@ -1295,7 +1371,10 @@ fn tc193_ieee_deadline_stop_is_owned_and_retryable() {
     let Outcome::Stopped(stop) = exact else {
         panic!("cancelled exact IEEE route stops");
     };
-    assert_eq!(source, Outcome::Stopped(stop));
+    let Outcome::Stopped(source_stop) = source else {
+        panic!("cancelled source IEEE route stops");
+    };
+    assert_eq!(source_stop, stop);
     assert!(losses.is_empty());
 
     let retry_owner = support::request_owner::RequestOwner::new();
@@ -1954,7 +2033,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "{id} remains published"
         );
     }
-    let third = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("one third");
+    let third = bounded_rational(Integer::from(1_i64), Integer::from(3_i64));
     for (id, limits, expected) in [
         (
             "F24 one third",
@@ -2022,7 +2101,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         );
     }
     let small = rational_domain((0_i64.into(), 1_i64.into()), (1_i64.into(), 2_i64.into()));
-    let half = Rational::new(1_i64.into(), 2_i64.into()).expect("half");
+    let half = bounded_rational(1_i64.into(), 2_i64.into());
     assert_rational_conversion(
         "F24 IEEE half",
         "Float32[nearest-even]",
@@ -2039,16 +2118,17 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary32(0x7fc0_0000),
         &small,
         ieee_limits(32, 1),
-        Some(Outcome::Undefined(Undefined::IeeeNotFinite)),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::IeeeNotFinite,
+        )))),
     );
-    let tiny_denominator = Integer::from(2_i64).pow(&Integer::from(1074_i64));
+    let tiny_denominator = bounded_power_of_two(1074);
     let large = rational_domain(
         (0_i64.into(), 1_i64.into()),
         (1_i64.into(), tiny_denominator.clone()),
     );
     let large_ty = format!("Rational[0, 1; 1, {tiny_denominator}]");
-    let tiny =
-        Rational::new(1_i64.into(), tiny_denominator).expect("smallest subnormal exact value");
+    let tiny = bounded_rational(1_i64.into(), tiny_denominator);
     assert_rational_conversion(
         "F27 tiny exact",
         "Float64[nearest-even]",
@@ -2075,8 +2155,9 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary32(0x8000_0000),
         &zero,
         ieee_limits(32, 1),
-        Some(Outcome::Completed(Value::Rational(Rational::from_integer(
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
             0_i64.into(),
+            1_i64.into(),
         )))),
     );
     assert_rational_conversion(
@@ -2095,7 +2176,9 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary32(0x7f80_0000),
         &small,
         ieee_limits(32, 1),
-        Some(Outcome::Undefined(Undefined::IeeeNotFinite)),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::IeeeNotFinite,
+        )))),
     );
     assert_rational_conversion(
         "F27 infinity operand denial",
@@ -2114,9 +2197,11 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         IeeeValue::binary32(0x3f00_0000),
         &integral,
         ieee_limits(32, 1),
-        Some(Outcome::Refused(Refusal::IeeeRationalOutOfDomain {
-            target: Box::new(integral.clone()),
-        })),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IeeeRationalOutOfDomain {
+                target: Box::new(integral.clone()),
+            },
+        )))),
     );
     assert_rational_conversion(
         "F27 exact intermediate denial",

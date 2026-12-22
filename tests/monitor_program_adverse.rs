@@ -52,10 +52,17 @@ fn producer_rekeys_a_genuinely_reachable_unsupported_initializer() {
     assert!(reachable_modulo(&healthy.package, original.init().node_id()).is_empty());
     // This constructor locates the original premise; it does not compare a
     // target, refuse preparation, or decide runtime support.
-    let independent_target = producer::target();
+    let owner = support::request_owner::RequestOwner::new();
+    let independent_target = producer::target(&owner);
     assert_eq!(
         independent_target.uncertainty,
-        Rational::from_integer(Integer::zero())
+        Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded zero uncertainty")
     );
     assert_eq!(original.uncertainty().numerator.as_ref(), "0");
     assert_eq!(original.uncertainty().denominator.as_ref(), "1");

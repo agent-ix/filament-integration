@@ -2,6 +2,7 @@
 //! TC-113: source/native selected-model quantity subcells; generated remains Planned.
 #[path = "support/tc187_p8_model_values.rs"]
 mod model;
+mod support;
 
 use ix_trace_rs::trace;
 
@@ -16,19 +17,26 @@ use filament_exact::{
 use filament_semantic_value::{
     checking::CheckingLimits,
     quantity::{
-        QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
-        compare_quantity, convert_quantity, evaluate_quantity_unit,
+        compare_quantity, convert_quantity, evaluate_quantity_unit, QuantityOperation,
+        QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
     },
 };
-use fsl_package::CheckedPackage;
 use fsl_package::wire_id::structural_id;
+use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     PackageDeclarations,
 };
 
 fn exact(n: i64) -> Rational {
-    Rational::from_integer(n.into())
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        &Integer::from(n),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("the test rational fits the shared owner limits")
 }
 fn limits() -> ValueLimits {
     support::request_owner::test_value_limits()
@@ -76,7 +84,7 @@ fn original_local(
     package: &PackageDeclarations,
     source: &str,
     name: &str,
-) -> filament_semantic_value::unit::Unit {
+) -> &filament_semantic_value::unit::Unit {
     let keys: Vec<_> = package
         .nominal_spans
         .iter()
@@ -86,11 +94,7 @@ fn original_local(
     let [key] = keys.as_slice() else {
         panic!("one original {name}: {keys:?}");
     };
-    package
-        .units
-        .unit(key.clone())
-        .expect("actual local unit")
-        .clone()
+    package.units.unit(key.clone()).expect("actual local unit")
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
@@ -203,8 +207,9 @@ fn u36_native_incompatibility_preserves_typed_refusals() {
                 table.resolve(&rq).expect("R"),
                 table.resolve(&fq).expect("F")
             ),
+            filament_canonical::Limits::default(),
             &owner.bounds,
-            &owner.workspace
+            &owner.workspace,
         ),
         Err(QuantityRefusal::IllTyped(ill))
     );
@@ -269,11 +274,9 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
     };
     assert!(evaluation.location.is_none());
     assert!(evaluation.losses.is_empty());
-    let actual = match native.clone() {
-        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(value)),
-        Outcome::Undefined(reason) => Outcome::Undefined(reason),
-        Outcome::Refused(reason) => Outcome::Refused(reason),
-        Outcome::Stopped(reason) => Outcome::Stopped(reason),
+    let actual = match native {
+        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(value.clone())),
+        Outcome::Stopped(reason) => Outcome::Stopped(reason.clone()),
     };
     let Outcome::Completed(Value::Quantity(quantity)) = &outcome else {
         panic!("original stage must complete with a quantity: {outcome:?}");
@@ -349,10 +352,14 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
             QuantityOperation::Multiply(a, b)
         };
         let owner = support::request_owner::RequestOwner::new();
-        let (outcome, unit) = evaluate_quantity_unit(operation, &owner.bounds, &owner.workspace)
-            .expect("native original operation");
-        let Outcome::Completed(quantity) = &outcome else {
-            panic!("complete original quantity: {outcome:?}");
+        let Outcome::Completed((quantity, unit)) = evaluate_quantity_unit(
+            operation,
+            filament_canonical::Limits::default(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("native original operation") else {
+            panic!("complete original quantity");
         };
         assert_eq!(quantity.magnitude(), &exact(expected));
         assert_eq!(quantity.unit(), &unit.id());
@@ -371,18 +378,18 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, n)| (key, n.clone()))
+                .map(|(key, n)| (key, n.to_owned()))
                 .collect::<BTreeMap<_, _>>(),
             expected_dimensions
         );
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, n)| (key, n.clone()))
+                .map(|(key, n)| (key, n.to_owned()))
                 .collect::<BTreeMap<_, _>>(),
             expected_units
         );
-        agree(&package, false, &outcome);
+        agree(&package, false, &Outcome::Completed(quantity.clone()));
         if !divide {
             products.push(unit);
         }
@@ -422,29 +429,31 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     let three = Quantity::new(exact(3), r.id());
     let one = Quantity::new(exact(1), r.id());
     let owner = support::request_owner::RequestOwner::new();
-    let (product, product_unit) = evaluate_quantity_unit(
+    let Outcome::Completed((product, product_unit)) = evaluate_quantity_unit(
         QuantityOperation::Multiply(
             scope.resolve(&three).expect("R three"),
             scope.resolve(&one).expect("R one"),
         ),
+        filament_canonical::Limits::default(),
         &owner.bounds,
         &owner.workspace,
     )
-    .expect("native product");
-    let Outcome::Completed(product) = product else {
+    .expect("native product") else {
         panic!("product must complete before quotient");
     };
-    scope.form(product_unit);
-    let (bound, bound_unit) = evaluate_quantity_unit(
+    scope
+        .form(product_unit, &owner.bounds, &owner.workspace)
+        .expect("form product unit");
+    let Outcome::Completed((bound, bound_unit)) = evaluate_quantity_unit(
         QuantityOperation::Divide(
             scope.resolve(&product).expect("actual formed product"),
             scope.resolve(&one).expect("R one"),
         ),
+        filament_canonical::Limits::default(),
         &owner.bounds,
         &owner.workspace,
     )
-    .expect("native quotient");
-    let Outcome::Completed(bound) = bound else {
+    .expect("native quotient") else {
         panic!("quotient must complete before conversion");
     };
     assert_eq!(bound.magnitude(), &exact(3));
@@ -454,7 +463,7 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     assert_eq!(
         compound
             .terms()
-            .map(|(key, n)| (key, n.clone()))
+            .map(|(key, n)| (key, n.to_owned()))
             .collect::<Vec<_>>(),
         [(r.root(), Integer::from(1_i64))]
     );
@@ -462,11 +471,13 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
         compound
             .dimension()
             .exponents()
-            .map(|(key, n)| (key, n.clone()))
+            .map(|(key, n)| (key, n.to_owned()))
             .collect::<Vec<_>>(),
         [(r.dimension_node(), Integer::from(1_i64))]
     );
-    scope.form(bound_unit);
+    scope
+        .form(bound_unit, &owner.bounds, &owner.workspace)
+        .expect("form bound unit");
     let converted = convert_quantity(
         scope.resolve(&bound).expect("actual formed binding"),
         scope.get(d.id()).expect("actual Dur unit"),
@@ -479,7 +490,11 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
         panic!("bridge must complete");
     };
     let (result, unit) = converted
-        .identified_quantity()
+        .identified_quantity(
+            filament_canonical::Limits::default(),
+            &owner.bounds,
+            &owner.workspace,
+        )
         .expect("exact original native conversion handoff");
     assert_eq!(result, Quantity::new(exact(3), d.id()));
     assert_eq!(unit.unit(), scope.get(d.id()).expect("original Dur target"));

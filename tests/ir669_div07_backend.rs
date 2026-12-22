@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The finite backend settles an integer modulus over inferred domains as supported with one Kani harness.
 
+mod support;
+
 use std::num::NonZeroU64;
 use std::time::Duration;
 
 use filament_contract_codegen::ProofCeilings;
 use filament_driver::{
-    CompileInput, FslCg, GenerationInput, KaniInput, ProviderManifest, build_registry, drive,
+    build_registry, drive, CompileInput, FslCg, GenerationInput, KaniInput, ProviderManifest,
 };
-use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use ix_trace_rs::trace;
@@ -31,6 +32,7 @@ fn finite_kani_registry() -> filament_driver::AdmittedRegistry {
 #[test]
 #[trace("TC-097", "IT-017-SC-04")]
 pub(crate) fn inferred_modulus_domains_settle_supported_with_one_harness_without_execution() {
+    let owner = support::request_owner::RequestOwner::new();
     let declaration = "function op using v(a: Int[0, 9], b: Int[1, 3]): Integer pure { a mod b }";
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -45,7 +47,7 @@ pub(crate) fn inferred_modulus_domains_settle_supported_with_one_harness_without
             package_name: "ir-669-div07",
             packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
-            cancel: Cancel::new(),
+            cancel: owner.cancel.clone(),
         },
         &finite_kani_registry(),
         None,

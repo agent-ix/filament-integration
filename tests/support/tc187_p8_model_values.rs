@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original model inputs and public intake for this selected-model cohort.
 
+use crate::support::request_owner::RequestOwner;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_model_intake::package_input;
-use fsl_package::CheckedPackage;
 use fsl_package::wire_id::structural_id;
+use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::{AssemblyRefusal, PackageDeclarations},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
 pub const RF: &str = "dimension R::Time ~ F::Time by 1 R::s = 1000 F::ms;";
@@ -65,6 +66,15 @@ pub fn assemble(
     text: &str,
     missing_mass_root: bool,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let owner = RequestOwner::new();
+    assemble_with_owner(text, missing_mass_root, &owner)
+}
+
+fn assemble_with_owner(
+    text: &str,
+    missing_mass_root: bool,
+    owner: &RequestOwner,
+) -> Result<PackageDeclarations, AssemblyRefusal> {
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "tc113-model-values"),
@@ -72,7 +82,7 @@ pub fn assemble(
             bytes: text.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &fsl_replay::Cancel::new(),
+        &owner.cancel,
     )
     .expect("original source parses");
     let unit = parsed.value().unit().clone();
@@ -81,12 +91,18 @@ pub fn assemble(
         document("acme/flow", missing_mass_root),
         document("acme/clock", false),
     ];
-    let input =
-        package_input(documents.iter().map(Vec::as_slice)).expect("original model identities");
+    let input = package_input(
+        documents.iter().map(Vec::as_slice),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original model identities");
     let selected = admit_unit(
         &unit.selections().models,
         &input,
         ModelNormalizationLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("original models admit");
     PackageDeclarations::assemble(
@@ -95,17 +111,22 @@ pub fn assemble(
         unit,
         selected,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
 }
 
 pub fn checked(body: &str, clock: bool) -> CheckedPackage {
+    let owner = RequestOwner::new();
     CheckedPackage::link(
-        assemble(&source(body, clock), false)
+        assemble_with_owner(&source(body, clock), false, &owner)
             .expect("original assembly")
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
+                &owner.bounds,
+                &owner.workspace,
             )
             .expect("original quantity source checks"),
     )
@@ -139,11 +160,11 @@ pub fn bind(id: &str, inputs: &[&str], expected: &[&str]) {
     }
 }
 
-pub fn imported_unit(
-    package: &PackageDeclarations,
+pub fn imported_unit<'a>(
+    package: &'a PackageDeclarations,
     identity: &str,
     name: &str,
-) -> filament_semantic_value::unit::Unit {
+) -> &'a filament_semantic_value::unit::Unit {
     package
         .units
         .units()
@@ -158,5 +179,4 @@ pub fn imported_unit(
                 ])
         })
         .expect("original imported unit")
-        .clone()
 }

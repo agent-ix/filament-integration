@@ -39,9 +39,10 @@ Integration dispatches each ID to executable behavior, including distinct
 operations within a mixed row; an unknown ID fails. It consumes that API
 without reading or reconstructing FSpec's Markdown. FSL parses, checks, and links original
 native source into a checked package; `CheckedPackageEvaluation` or
-evaluate_closed evaluates checked expressions with the shared exact Meter.
-The runtime side calls public exact and semantic-value operations with the
-same admitted operands, types, owner identities, and ScalarLimitsV1. Any
+evaluate_closed evaluates checked expressions with the request's shared bounds,
+cancellation handle, and storage owner. The runtime side calls public exact and
+semantic-value operations with the same admitted operands, types, and owner
+identities. Any
 identity originates in FSL admission, never locally constructed bytes.
 
 ## Preconditions
