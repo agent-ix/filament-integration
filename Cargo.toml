@@ -56,7 +56,7 @@ fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", bran
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519", default-features = false }
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519", default-features = false }
 filament-contract-runtime = { git = "https://github.com/agent-ix/filament-contract-runtime", branch = "track/bounded-exec", features = ["exact"] }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "block/bx-codegen" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", branch = "track/bounded-exec" }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
