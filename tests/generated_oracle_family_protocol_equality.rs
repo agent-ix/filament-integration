@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original protocol-stage equality evaluated by the checked FSL route.
 
+#[path = "support/cargo_command.rs"]
+mod cargo_command;
 #[path = "support/mod.rs"]
 mod request_support;
 #[path = "support/fsl_root.rs"]
 mod support;
 use filament_contract_codegen::{
-    ClaimDisposition, CompositeEqualityItem, ContractDriverResultSelection,
-    ContractRequestPosition, EqualityOperandDescriptor, EqualityOperatorKind, OperationProvenance,
+    ClaimDisposition, CompositeEqualityItem, CompositeOperationProvenance,
+    ContractDriverResultSelection, ContractRequestPosition, EqualityOperandDescriptor,
+    EqualityOperatorKind, UpstreamBlocker,
 };
 use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
@@ -62,9 +65,15 @@ fn original_protocol_finish_equality_retains_its_source_occurrence() {
             .position(|binder| binder.name() == "outcome")
             .expect("outcome slot");
         let constructor_owner = request_support::request_owner::RequestOwner::new();
+        let constructor_name = QualifiedName::unqualified(
+            "makePair".to_owned(),
+            &constructor_owner.bounds,
+            &constructor_owner.workspace,
+        )
+        .expect("constructor name");
         let constructor = checked
             .call(
-                &QualifiedName::unqualified("makePair".to_owned()).expect("constructor name"),
+                &constructor_name,
                 Vec::new(),
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut constructor_owner.eval_context(),
@@ -77,7 +86,9 @@ fn original_protocol_finish_equality_retains_its_source_occurrence() {
         };
         assert!(constructor.location.is_none());
         assert!(constructor.losses.is_empty());
-        let mut frame = vec![None; protocol.slots().scopes().binders().len()];
+        let mut frame = std::iter::repeat_with(|| None)
+            .take(protocol.slots().scopes().binders().len())
+            .collect::<Vec<_>>();
         frame[outcome_slot] = Some(input);
         let owner = request_support::request_owner::RequestOwner::new();
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
@@ -145,13 +156,15 @@ fn assert_generated_claim_provenance(
     let [correspondence] = correspondences.as_slice() else {
         panic!("one original protocol equality occurrence");
     };
+    let owner = request_support::request_owner::RequestOwner::new();
     assert_eq!(
         package
-            .protocol_location(
+            .protocol_location_bounded(
                 &correspondence.application,
                 &correspondence.occurrence,
                 correspondence.term_ordinal,
-                1024,
+                &owner.bounds,
+                &owner.workspace,
             )
             .expect("the original protocol occurrence is retained"),
         *correspondence
@@ -182,24 +195,35 @@ fn assert_generated_claim_provenance(
         left: operand(0),
         right: operand(1),
     };
-    let acquisition = fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
-            package_name: "agent-ix/protocol-equality".to_owned(),
-            path: "protocol-equality.native",
-            bytes: source.as_bytes(),
-        },
-        &fsl_model_intake::package_input([model]).expect("model intake"),
-        &fsl_replay::DependencyInput::default(),
-        Default::default(),
-        Default::default(),
-    ))
+    let owner = request_support::request_owner::RequestOwner::new();
+    let model_input = fsl_model_intake::package_input([model], &owner.bounds, &owner.workspace)
+        .expect("model intake");
+    let exec = owner.fsl_exec();
+    let acquisition = fsl_replay::compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: fsl_replay::SourceIdentity::new("agent-ix", "protocol-equality"),
+                package_name: "agent-ix/protocol-equality".to_owned(),
+                path: "protocol-equality.native",
+                bytes: source.as_bytes(),
+            },
+            &model_input,
+            &fsl_replay::DependencyInput::default(),
+            Default::default(),
+            Default::default(),
+        ),
+        &exec,
+    )
     .expect("independent source acquisition");
     assert_eq!(acquisition.package().bytes(), emission.package().bytes());
-    let lowered = package.lower(
-        std::slice::from_ref(&item.node_id),
-        &filament_contract_codegen::routed_contract_lowering_profile(),
-    );
+    let lowered = package
+        .lower(
+            std::slice::from_ref(&item.node_id),
+            &filament_contract_codegen::routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded protocol lowering");
     let ContractPackageReadResult::Admitted(contract) = ContractPackageWireV1::read_with_source(
         lowered
             .package
@@ -223,16 +247,24 @@ fn assert_generated_claim_provenance(
         &[0],
         &[item],
         Default::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("protocol equality generation");
     let [claim] = output.claim_map.items.as_slice() else {
         panic!("one protocol equality claim");
     };
-    assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
+    assert_eq!(
+        claim.operation.provenance,
+        CompositeOperationProvenance::CallerDeclared {
+            blocked_on: UpstreamBlocker::OperationIdentityNotConsumed,
+        }
+    );
     assert!(matches!(&claim.result, ClaimDisposition::Generated(_)));
 }
 
 fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
+    let owner = request_support::request_owner::RequestOwner::new();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "protocol-equality"),
@@ -243,10 +275,14 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("source forms");
+    let model_input = fsl_model_intake::package_input([model], &owner.bounds, &owner.workspace)
+        .expect("model input");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([model]).expect("model input"),
+        &model_input,
         Default::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("model selection");
     fsl_package::CheckedPackage::link(
@@ -256,6 +292,8 @@ fn checked(source: &str, model: &[u8]) -> fsl_package::CheckedPackage {
             unit,
             models,
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("package assembly")
         .check(

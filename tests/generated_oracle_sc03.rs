@@ -3,6 +3,8 @@
 
 #[path = "support/generated_oracle.rs"]
 mod generated_oracle;
+#[path = "support/mod.rs"]
+mod request_support;
 
 #[path = "support/family_function_selection.rs"]
 mod family_function_selection;
@@ -62,6 +64,8 @@ fn emitted_source(artifacts: &[filament_contract_codegen::Artifact]) -> &str {
 #[trace("TC-099", "IT-019-SC-03")]
 #[test]
 fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
+    let owner = request_support::request_owner::RequestOwner::new();
+    let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "oracle-function"),
@@ -73,6 +77,7 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &exec,
     )
     .expect("independent public source acquisition");
     let mut evidence = CheckedPackageEvidence::new();
@@ -106,7 +111,14 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
     );
 
     let requested = [function_body.clone(), call_a.clone(), call_b.clone()];
-    let lowered = package.lower(&requested, &routed_contract_lowering_profile());
+    let lowered = package
+        .lower(
+            &requested,
+            &routed_contract_lowering_profile(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded lowering completes");
     let contract = match ContractPackageWireV1::read_with_source(
         lowered
             .package
@@ -164,6 +176,8 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
         std::slice::from_ref(&declaration),
         &[1, 2],
         &[wrong_occurrence, healthy.clone()],
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("one malformed item cannot fail healthy generation");
     assert_eq!(mixed.claim_map.items.len(), 2);
@@ -196,6 +210,8 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
         std::slice::from_ref(&declaration),
         &[2],
         &[healthy],
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("healthy item generates alone");
     let [standalone_claim] = standalone.claim_map.items.as_slice() else {
@@ -229,6 +245,8 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
             function: "combine".to_owned(),
             argument_node_ids: args_a.clone(),
         }],
+        &owner.bounds,
+        &owner.workspace,
     );
     assert!(
         matches!(
@@ -254,6 +272,8 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
             function: "combine".to_owned(),
             argument_node_ids: args_a,
         }],
+        &owner.bounds,
+        &owner.workspace,
     );
     assert!(
         matches!(
