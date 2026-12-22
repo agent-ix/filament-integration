@@ -357,7 +357,8 @@ fn prepare_fixture(
     let atoms = holds.into_iter().map(|(_, index)| index).collect();
     let mut source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
-    let (progress, subject) = observation::admitted(Some(vec![observation::row(&root)]));
+    let (progress, subject) =
+        observation::admitted(Some(vec![observation::row_with_owner(&root, &owner)]));
     selection(&mut source);
     let clock = observation::clock();
     let observation_source = observation::source();
@@ -427,13 +428,19 @@ struct Settled {
 }
 
 /// The value of the named field of a composite, by its declared name.
-fn field<'v>(program: &Program, value: &'v Value, name: &str) -> &'v Value {
+fn field<'v>(
+    owner: &support::request_owner::RequestOwner,
+    program: &Program,
+    value: &'v Value,
+    name: &str,
+) -> &'v Value {
     let Value::Composite(composite) = value else {
         panic!("a composite value");
     };
     let declaration = program
         .types()
-        .composite(composite.declaration().clone())
+        .composite(composite.declaration(), &owner.bounds, &owner.workspace)
+        .expect("composite lookup is admitted")
         .expect("a declared composite");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -469,14 +476,14 @@ fn settled(
         .elements()
         .iter()
         .map(|result| {
-            let instance = field(program, result, "instance");
-            let Value::Integer(subformula) = field(program, instance, "subformula") else {
+            let instance = field(owner, program, result, "instance");
+            let Value::Integer(subformula) = field(owner, program, instance, "subformula") else {
                 panic!("integer subformula");
             };
-            let Value::Integer(origin_tick) = field(program, instance, "origin") else {
+            let Value::Integer(origin_tick) = field(owner, program, instance, "origin") else {
                 panic!("integer origin");
             };
-            let Value::Union(outcome) = field(program, result, "outcome") else {
+            let Value::Union(outcome) = field(owner, program, result, "outcome") else {
                 panic!("an outcome union");
             };
             let texts = outcome
@@ -577,7 +584,12 @@ impl Run {
         let program = &self.program;
         let declaration = program
             .types()
-            .composite(program.layout().inputs.key.clone())
+            .composite(
+                &program.layout().inputs.key,
+                &self.owner.bounds,
+                &self.owner.workspace,
+            )
+            .expect("capture lookup is admitted")
             .expect("declared captures");
         let filament_semantic_value::declaration::CompositeShape::Record(fields) =
             declaration.shape()
@@ -590,26 +602,23 @@ impl Run {
     /// Captures where exactly the atoms with the given formula node indices hold.
     fn captures(&self, holding: &[usize]) -> Value {
         let program = &self.program;
-        let values = self
-            .capture_fields()
-            .into_iter()
+        let names = self.capture_fields();
+        let values = names
+            .iter()
             .map(|name| {
                 let holds = if name == GUARD_CAPTURE {
                     true
                 } else {
                     holding.contains(&name[1..].parse::<usize>().expect("a<node index>"))
                 };
-                (name, FieldValue::Present(Value::Boolean(holds)))
+                (name.as_str(), FieldValue::Present(Value::Boolean(holds)))
             })
             .collect::<Vec<_>>();
         program
             .types()
             .record(
                 program.layout().inputs.key.clone(),
-                values
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v.clone()))
-                    .collect(),
+                values,
                 &self.owner.bounds,
                 &self.owner.workspace,
             )
@@ -633,26 +642,23 @@ impl Run {
         guard: bool,
     ) -> Result<Vec<Settled>, filament_contract_runtime::monitor::MonitorFailure> {
         let program = ValueArc::clone(&self.program);
-        let values = self
-            .capture_fields()
-            .into_iter()
+        let names = self.capture_fields();
+        let values = names
+            .iter()
             .map(|name| {
                 let holds = if name == GUARD_CAPTURE {
                     guard
                 } else {
                     holding.contains(&name[1..].parse::<usize>().expect("a<node index>"))
                 };
-                (name, FieldValue::Present(Value::Boolean(holds)))
+                (name.as_str(), FieldValue::Present(Value::Boolean(holds)))
             })
             .collect::<Vec<_>>();
         let captures = program
             .types()
             .record(
                 program.layout().inputs.key.clone(),
-                values
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v.clone()))
-                    .collect(),
+                values,
                 &self.owner.bounds,
                 &self.owner.workspace,
             )
@@ -1494,13 +1500,16 @@ fn step_6_invalid_event_and_progress_inputs_change_nothing() {
     let boundary = Integer::from(3001_u64);
     let failure = run
         .monitor
-        .watermark(Watermark {
-            context: context(&program),
-            progress_context: &layout.progress_context,
-            assertion: b"",
-            inclusive_boundary: &boundary,
-            scope: &scope,
-        })
+        .watermark(
+            Watermark {
+                context: context(&program),
+                progress_context: &layout.progress_context,
+                assertion: b"",
+                inclusive_boundary: &boundary,
+                scope: &scope,
+            },
+            &run.owner.cancel,
+        )
         .err()
         .expect("progress without an assertion is refused");
     assert_eq!(failure.input, Some(InputRefusal::MissingProgress));
@@ -1657,10 +1666,13 @@ fn step_6_open_and_closed_interval_endpoints_agree_with_the_reference_evaluator(
 impl Run {
     /// The named Integer field of the monitor's State.
     fn state_integer(&self, name: &str) -> Integer {
-        let Value::Integer(value) = field(&self.program, self.monitor.state(), name) else {
+        let Value::Integer(value) = field(&self.owner, &self.program, self.monitor.state(), name)
+        else {
             panic!("integer State field {name}");
         };
-        value.clone()
+        value
+            .checked_copy(&self.owner.bounds, &self.owner.workspace)
+            .expect("state integer copies under request owner")
     }
 }
 
@@ -2240,9 +2252,14 @@ fn step_4_the_admitted_program_retains_its_layout_entries_and_declared_types() {
             "entry {entry:?} is retained"
         );
     }
+    let owner = support::request_owner::RequestOwner::new();
     for binding in [&layout.state, &layout.inputs, &layout.scope] {
         assert!(
-            program.types().composite(binding.key.clone()).is_some(),
+            program
+                .types()
+                .composite(&binding.key, &owner.bounds, &owner.workspace)
+                .expect("declared type lookup is admitted")
+                .is_some(),
             "a declared composite for each layout type"
         );
     }

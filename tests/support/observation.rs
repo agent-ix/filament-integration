@@ -188,6 +188,14 @@ fn node(key: filament_exact::NodeKey) -> progress::NodeIdentity {
 }
 
 pub fn row(root: &PlanRoot) -> progress::AssociationRow {
+    let owner = crate::support::request_owner::RequestOwner::new();
+    row_with_owner(root, &owner)
+}
+
+pub fn row_with_owner(
+    root: &PlanRoot,
+    owner: &crate::support::request_owner::RequestOwner,
+) -> progress::AssociationRow {
     let source = &root
         .checked_unit()
         .package()
@@ -206,8 +214,16 @@ pub fn row(root: &PlanRoot) -> progress::AssociationRow {
             TimeSourceKind::Tick { operation, period } => progress::TimeSource::Tick {
                 operation: operation.clone(),
                 operation_node: node(source.tick_operation_anchor.as_ref().unwrap().clone()),
-                period_numerator: period.numerator().to_string(),
-                period_denominator: period.denominator().to_string(),
+                period_numerator: period
+                    .numerator()
+                    .to_decimal_text(&owner.bounds, &owner.workspace)
+                    .expect("period numerator formats under observation owner")
+                    .to_string(),
+                period_denominator: period
+                    .denominator()
+                    .to_decimal_text(&owner.bounds, &owner.workspace)
+                    .expect("period denominator formats under observation owner")
+                    .to_string(),
             },
         },
         unit: source.unit.clone(),
