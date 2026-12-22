@@ -11,10 +11,10 @@ use self::family_function_selection::{body, declared};
 
 use filament_contract_codegen::oracle::operator_catalog::IntegerOperator;
 use filament_contract_codegen::{
-    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
+    ClaimDisposition, ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, ExactFunctionRefusal, FunctionParameter,
-    OracleGenerationError, PackageRequestError,
+    OracleGenerationError, PackageRequestError, generate_exact_function_oracles,
+    routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -22,8 +22,8 @@ use filament_contract_ir::{
     ContractPackageWireV1,
 };
 use fsl_replay::{
-    acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-    StageLimits,
+    CompileUnit, DependencyInput, ReplayLimits, SourceIdentity, StageLimits,
+    acquire_checked_closure,
 };
 use ix_trace_rs::trace;
 
@@ -274,9 +274,13 @@ fn wrong_occurrence_refuses_without_changing_the_healthy_native_call() {
         "include!(\"family_function_selection.rs\");",
         include_str!("support/family_function_selection.rs"),
     );
+    let driver = driver.replace(
+        "include!(\"request_owner.rs\");",
+        include_str!("support/request_owner.rs"),
+    );
     let observations = generated_oracle::execute(&mixed.artifacts, &driver);
     assert_eq!(
         observations,
-        ["whole-function-envelope: 3 exact comparisons"]
+        ["whole-function-envelope: direct checked call, typed size stop, source input refusals"]
     );
 }

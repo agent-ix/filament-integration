@@ -557,12 +557,9 @@ fn limit(counter: TlProjectionLimit, setting: u64) -> TlProjectionError {
 }
 
 /// Reject any interval the TL formula domain cannot preserve.
-fn check_intervals(
-    subject: &TemporalSubjectView<'_>,
-    budget: &mut Budget,
-) -> Result<(), TlProjectionError> {
-    use fsl_package::checked_views::FormulaOperation as Op;
+fn check_intervals(subject: &TemporalSubjectView<'_>) -> Result<(), TlProjectionError> {
     use fsl_package::CheckedOperationInterval as Interval;
+    use fsl_package::checked_views::FormulaOperation as Op;
     for node in subject.formula_graph() {
         if !matches!(
             node.kind(),
@@ -653,7 +650,7 @@ fn project_with<'a>(
         }),
         TlProjectionError::NativePremise(TlProjectionPremise::Source),
     )?;
-    check_intervals(subject, &mut budget)?;
+    check_intervals(subject)?;
     let built = owners::construct(
         package,
         subject,

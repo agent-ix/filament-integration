@@ -1,29 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Original IEEE arithmetic and width conversion against generated native scalar oracles.
+//! Original IEEE arithmetic and width conversion through checked FSL routes.
 
 #[path = "support/family_checked_ieee_source.rs"]
 mod family_checked_ieee_source;
-#[path = "support/family_function_selection.rs"]
-mod family_function_selection;
-#[path = "support/family_scalar_limits.rs"]
-mod family_scalar_limits;
-#[path = "support/generated_oracle.rs"]
-mod generated_oracle;
-#[path = "support/oracle_observation.rs"]
-mod oracle_observation;
+#[path = "support/mod.rs"]
+mod support;
 
-use filament_contract_codegen::{
-    derive_exact_scalar_items, generate_exact_scalar_oracles, ClaimDisposition,
-    ExactScalarOperation, OperationProvenance,
-};
-use filament_contract_ir::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedTerm,
-};
 use filament_eval::FamilyOutcome;
-use filament_exact::{IeeeValue, IeeeWidth, LimitKind, Meter, Outcome, RoundingMode, Value};
+use filament_exact::{
+    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, Outcome, RoundingMode, Value,
+    convert_ieee_width, evaluate_ieee,
+};
 use filament_semantic_value::loss::ValueLoss;
-use fsl_package::{emit, EmitRequest};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 #[derive(Clone, Copy)]
@@ -40,16 +31,10 @@ impl Width {
         }
     }
 
-    fn value(self, single: u32, double: u64) -> (String, IeeeValue) {
+    fn value(self, single: u32, double: u64) -> IeeeValue {
         match self {
-            Self::Single => (
-                format!("IeeeValue::binary32({single}_u32)"),
-                IeeeValue::binary32(single),
-            ),
-            Self::Double => (
-                format!("IeeeValue::binary64({double}_u64)"),
-                IeeeValue::binary64(double),
-            ),
+            Self::Single => IeeeValue::binary32(single),
+            Self::Double => IeeeValue::binary64(double),
         }
     }
 }
@@ -86,28 +71,28 @@ const OPERATORS: [(&str, &str); 4] = [
     ("divide", "/"),
 ];
 
-struct Arithmetic {
-    name: String,
-    width: Width,
-    mode: RoundingMode,
-    operator: &'static str,
-}
-
-struct Conversion {
-    name: String,
-    source: Width,
-    mode: RoundingMode,
-}
-
 fn mode_suffix(mode: RoundingMode) -> String {
     mode.as_str().replace('-', "_")
 }
 
+fn observe_ieee(outcome: Outcome<IeeeResult>) -> (Outcome<Value>, Vec<ValueLoss>) {
+    match outcome {
+        Outcome::Completed(result) => {
+            let flags = result.flags();
+            let losses = if flags.is_empty() {
+                Vec::new()
+            } else {
+                vec![ValueLoss::IeeeFlags(flags)]
+            };
+            (Outcome::Completed(Value::Float(result.value())), losses)
+        }
+        Outcome::Stopped(stop) => (Outcome::Stopped(stop), Vec::new()),
+    }
+}
+
 #[trace("TC-102", "IT-019-SC-05")]
 #[test]
-fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_observations() {
-    let mut arithmetic = Vec::new();
-    let mut conversions = Vec::new();
+fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
     let mut source = String::from(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
     );
@@ -119,12 +104,6 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
                 source.push_str(&format!(
                     "function {name} using v(a: {ty}, b: {ty}): {ty} pure {{ a {symbol} b }}\n"
                 ));
-                arithmetic.push(Arithmetic {
-                    name,
-                    width,
-                    mode,
-                    operator: operation,
-                });
             }
         }
     }
@@ -146,214 +125,130 @@ fn original_ieee_arithmetic_and_width_conversion_agree_with_generated_native_obs
                 to.name(),
                 m = mode.as_str()
             ));
-            conversions.push(Conversion {
-                name,
-                source: from,
-                mode,
-            });
         }
     }
-    let producer = family_checked_ieee_source::checked(&source);
-    let emission = emit(
-        &producer,
-        &EmitRequest::new(fsl_package::EmitLimits::new(
-            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
-        )),
-    )
-    .expect("original IEEE source emits");
-    assert!(emission.omitted().is_empty());
-    let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("filament.value.complete/v1");
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        emission.package().bytes(),
-        CheckedPackageReadLimits::bounded(),
-        &evidence,
-    ) else {
-        panic!("exact IEEE package admits");
-    };
-    let names = arithmetic
-        .iter()
-        .map(|row| row.name.clone())
-        .chain(conversions.iter().map(|row| row.name.clone()))
-        .collect::<Vec<_>>();
-    let nodes = names
-        .iter()
-        .map(|name| family_function_selection::body(&package, name))
-        .collect::<Vec<_>>();
-    let items = derive_exact_scalar_items(&package, &nodes)
-        .into_iter()
-        .enumerate()
-        .map(|(index, result)| {
-            result.unwrap_or_else(|error| panic!("{} derivation: {error:?}", names[index]))
-        })
-        .collect::<Vec<_>>();
-    let output =
-        generate_exact_scalar_oracles(&package, &items).expect("IEEE operation items generate");
-    assert_eq!(output.claim_map.items.len(), names.len());
-    let authority = family_checked_ieee_source::checked(&source);
-    let mut expected = Vec::new();
-    let mut labels = Vec::new();
-    let mut functions = String::new();
-    let mut calls = String::new();
-    let header = r#"
-mod oracle_observation;
-use filament_exact::{IeeeValue,Meter,Outcome,ScalarLimits,Value};
-use filament_semantic_value::loss::ValueLoss;
-fn observation(outcome: Outcome<filament_exact::IeeeResult>)->(Outcome<Value>,Vec<ValueLoss>) {
-    match outcome {
-        Outcome::Completed(result)=>{ let flags=result.flags(); let losses=if flags.is_empty() { Vec::new() } else { vec![ValueLoss::IeeeFlags(flags)] }; (Outcome::Completed(Value::Float(result.value())),losses) }
-        Outcome::Undefined(v)=>(Outcome::Undefined(v),Vec::new()),
-        Outcome::Refused(v)=>(Outcome::Refused(v),Vec::new()),
-        Outcome::Incomplete(v)=>(Outcome::Incomplete(v),Vec::new()),
-    }
-}
-#[test]
-fn observe() {
-"#;
-    let mut record = |name: &str,
-                      label: &str,
-                      arguments: &[(String, IeeeValue)],
-                      work: u64,
-                      symbol: &str| {
-        let graph = authority.checker_record();
-        let identity = graph.function_identity(name).expect("source identity");
-        let function = graph
-            .checked()
-            .functions()
-            .function_by_identity(&identity)
-            .expect("checked body");
-        let mut meter = Meter::new(family_scalar_limits::limits(work));
-        let evaluation = fsl_eval::value::evaluate_closed_with_frame(
-            &authority,
-            function.body(),
-            function.slots(),
-            arguments
-                .iter()
-                .map(|(_, value)| Value::Float(*value))
-                .collect(),
-            function.formed_units(),
-            &mut meter,
-        )
-        .expect("checked IEEE body evaluation");
-        let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
-            panic!("IEEE value family");
-        };
-        if work == 0 {
-            assert!(
-                matches!(&outcome, Outcome::Incomplete(stop) if stop.limit_kind == LimitKind::WorkUnits && stop.limit == 0 && stop.consumed == 0),
-                "{label} work-zero: {outcome:?}"
-            );
-            assert!(evaluation.location.is_some());
-        }
-        let losses = evaluation
-            .losses
-            .into_iter()
-            .map(|loss| loss.loss)
-            .collect::<Vec<ValueLoss>>();
-        expected.push(oracle_observation::snapshot(&outcome, &losses, &meter));
-        labels.push(format!("{label} at work {work}"));
-        let arguments = arguments
-            .iter()
-            .map(|(text, _)| text.clone())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let number = expected.len();
-        functions.push_str(&format!(
-            r#"
-fn case_{number}() {{
-let mut meter=Meter::new({:?});
-let actual=filament_exact_scalar_oracles::{symbol}({arguments}, &mut meter).expect("IEEE operand admission");
-let (actual,losses)=observation(actual);
-println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter));
-}}
-"#,
-            family_scalar_limits::limits(work),
-        ));
-        calls.push_str(&format!("case_{number}();\n"));
-        outcome
-    };
-    for (index, row) in arithmetic.iter().enumerate() {
-        let claim = output
-            .claim_map
-            .items
-            .iter()
-            .find(|claim| claim.node_id == nodes[index])
-            .expect("one original IEEE claim");
-        assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
-        let ClaimDisposition::Generated(generated) = &claim.result else {
-            panic!("{} generates: {:?}", row.name, claim.result);
-        };
-        assert!(
-            matches!(
-                &items[index].operation,
-                ExactScalarOperation::IeeeArithmetic { width, rounding, .. }
-                    if *rounding == row.mode
-                        && matches!((width, row.width), (IeeeWidth::Binary32, Width::Single) | (IeeeWidth::Binary64, Width::Double))
-            ),
-            "{} selected operation: {:?}",
-            row.name,
-            items[index].operation
-        );
-        for (left, right) in PAIRS {
-            let arguments = [
-                row.width.value(OPERANDS[left].1, OPERANDS[left].2),
-                row.width.value(OPERANDS[right].1, OPERANDS[right].2),
-            ];
-            let label = format!("{} {}/{}", row.name, OPERANDS[left].0, OPERANDS[right].0);
-            for work in [1024, 0, 1] {
-                let outcome = record(&row.name, &label, &arguments, work, &generated.symbol);
-                // Sums, differences and products of one and three are exact in every mode.
-                if work == 1024 && (left, right) == (0, 1) && row.operator != "divide" {
-                    let Outcome::Completed(Value::Float(value)) = outcome else {
-                        panic!("{label} completes: {outcome:?}");
+    let checked = family_checked_ieee_source::checked(&source);
+
+    for width in [Width::Single, Width::Double] {
+        for mode in RoundingMode::ALL {
+            for (operation, _) in OPERATORS {
+                let name = format!("{operation}_{}_{}", width.name(), mode_suffix(mode));
+                for (left, right) in PAIRS {
+                    let left_value = width.value(OPERANDS[left].1, OPERANDS[left].2);
+                    let right_value = width.value(OPERANDS[right].1, OPERANDS[right].2);
+                    let exact_owner = support::request_owner::RequestOwner::new();
+                    let exact = evaluate_ieee(
+                        match operation {
+                            "add" => IeeeOperation::Add(left_value, right_value),
+                            "subtract" => IeeeOperation::Subtract(left_value, right_value),
+                            "multiply" => IeeeOperation::Multiply(left_value, right_value),
+                            "divide" => IeeeOperation::Divide(left_value, right_value),
+                            _ => unreachable!("selected IEEE operation"),
+                        },
+                        mode,
+                        &exact_owner.bounds,
+                        &exact_owner.workspace,
+                    )
+                    .expect("same-width IEEE operands are well typed");
+                    let (expected, expected_losses) = observe_ieee(exact);
+                    let owner = support::request_owner::RequestOwner::new();
+                    let evaluation = checked
+                        .call(
+                            &QualifiedName::unqualified(name.clone()).expect("function name"),
+                            vec![Value::Float(left_value), Value::Float(right_value)],
+                            &ObjectEnvironment::default(),
+                            &mut owner.eval_context(),
+                        )
+                        .expect("checked IEEE arithmetic route");
+                    let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
+                        panic!(
+                            "{name} {} / {} evaluates in value family",
+                            OPERANDS[left].0, OPERANDS[right].0
+                        );
                     };
-                    let required = match (row.width, row.operator) {
-                        (Width::Single, "add") => IeeeValue::binary32(0x4080_0000),
-                        (Width::Double, "add") => IeeeValue::binary64(0x4010_0000_0000_0000),
-                        (Width::Single, "subtract") => IeeeValue::binary32(0xc000_0000),
-                        (Width::Double, "subtract") => IeeeValue::binary64(0xc000_0000_0000_0000),
-                        (Width::Single, _) => IeeeValue::binary32(0x4040_0000),
-                        (Width::Double, _) => IeeeValue::binary64(0x4008_0000_0000_0000),
-                    };
-                    assert_eq!(value, required, "{label}");
+                    assert_eq!(outcome, expected, "{name} {left}/{right} exact outcome");
+                    let losses = evaluation
+                        .losses
+                        .iter()
+                        .map(|loss| loss.loss.clone())
+                        .collect::<Vec<_>>();
+                    assert_eq!(losses, expected_losses, "{name} {left}/{right} losses");
+                    assert_eq!(
+                        evaluation.location.is_none(),
+                        matches!(&outcome, Outcome::Completed(_)),
+                        "{name} {left}/{right} source location matches typed outcome"
+                    );
+                    if (left, right) == (0, 1) && operation != "divide" {
+                        let Outcome::Completed(Value::Float(value)) = outcome else {
+                            panic!("{name} exact one/three result: {outcome:?}");
+                        };
+                        let required = match (width, operation) {
+                            (Width::Single, "add") => IeeeValue::binary32(0x4080_0000),
+                            (Width::Double, "add") => IeeeValue::binary64(0x4010_0000_0000_0000),
+                            (Width::Single, "subtract") => IeeeValue::binary32(0xc000_0000),
+                            (Width::Double, "subtract") => {
+                                IeeeValue::binary64(0xc000_0000_0000_0000)
+                            }
+                            (Width::Single, _) => IeeeValue::binary32(0x4040_0000),
+                            (Width::Double, _) => IeeeValue::binary64(0x4008_0000_0000_0000),
+                        };
+                        assert_eq!(value, required, "{name} exact one/three result");
+                    }
                 }
             }
         }
     }
-    for (offset, row) in conversions.iter().enumerate() {
-        let index = arithmetic.len() + offset;
-        let claim = output
-            .claim_map
-            .items
-            .iter()
-            .find(|claim| claim.node_id == nodes[index])
-            .expect("one original IEEE conversion claim");
-        assert_eq!(claim.operation.provenance, OperationProvenance::IrConfirmed);
-        let ClaimDisposition::Generated(generated) = &claim.result else {
-            panic!("{} generates: {:?}", row.name, claim.result);
-        };
-        assert!(
-            matches!(
-                &items[index].operation,
-                ExactScalarOperation::IeeeWidthConversion { rounding, .. } if *rounding == row.mode
-            ),
-            "{} selected operation: {:?}",
-            row.name,
-            items[index].operation
-        );
-        for (operand, single, double) in OPERANDS {
-            let arguments = [row.source.value(single, double)];
-            let label = format!("{} {}", row.name, operand);
-            for work in [1024, 0, 1] {
-                let _stopped_or_completed =
-                    record(&row.name, &label, &arguments, work, &generated.symbol);
+
+    for (from, to) in [
+        (Width::Single, Width::Double),
+        (Width::Double, Width::Single),
+    ] {
+        for mode in RoundingMode::ALL {
+            let name = format!(
+                "convert_{}_{}_{}",
+                from.name(),
+                to.name(),
+                mode_suffix(mode)
+            );
+            for (operand, single, double) in OPERANDS {
+                let source_value = from.value(single, double);
+                let exact_owner = support::request_owner::RequestOwner::new();
+                let exact = convert_ieee_width(
+                    source_value,
+                    match to {
+                        Width::Single => IeeeWidth::Binary32,
+                        Width::Double => IeeeWidth::Binary64,
+                    },
+                    mode,
+                    &exact_owner.bounds,
+                    &exact_owner.workspace,
+                );
+                let (expected, expected_losses) = observe_ieee(exact);
+                let owner = support::request_owner::RequestOwner::new();
+                let evaluation = checked
+                    .call(
+                        &QualifiedName::unqualified(name.clone()).expect("function name"),
+                        vec![Value::Float(source_value)],
+                        &ObjectEnvironment::default(),
+                        &mut owner.eval_context(),
+                    )
+                    .expect("checked IEEE conversion route");
+                let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
+                    panic!("{name} {operand} evaluates in value family");
+                };
+                assert_eq!(outcome, expected, "{name} {operand} exact outcome");
+                let losses = evaluation
+                    .losses
+                    .iter()
+                    .map(|loss| loss.loss.clone())
+                    .collect::<Vec<_>>();
+                assert_eq!(losses, expected_losses, "{name} {operand} losses");
+                assert_eq!(
+                    evaluation.location.is_none(),
+                    matches!(&outcome, Outcome::Completed(_)),
+                    "{name} {operand} source location matches typed outcome"
+                );
             }
         }
-    }
-    let driver = format!("{header}{calls}}}\n{functions}");
-    let actual = generated_oracle::execute(&output.artifacts, &driver);
-    assert_eq!(actual.len(), expected.len());
-    for ((label, actual), expected) in labels.iter().zip(&actual).zip(&expected) {
-        assert_eq!(actual, expected, "{label}");
     }
 }

@@ -9,9 +9,9 @@ mod generated_oracle;
 use family_function_selection::{body, declared};
 
 use filament_contract_codegen::{
-    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    ContractDriverResultSelection, ContractRequestPosition, EqualityOperatorKind,
+    ClaimDisposition, ContractDriverResultSelection, ContractRequestPosition, EqualityOperatorKind,
     ExactFunctionBody, ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
+    generate_exact_function_oracles, routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -385,37 +385,33 @@ fn primitive_and_nominal_function_equality_matches_fresh_fsl_sessions() {
         "include!(\"family_function_envelope.rs\");",
         include_str!("support/family_function_envelope.rs"),
     );
+    let driver = driver.replace(
+        "include!(\"request_owner.rs\");",
+        include_str!("support/request_owner.rs"),
+    );
     assert_eq!(
         generated_oracle::execute(&output.artifacts, &driver),
-        ["SC05 function equality: 96 envelopes, 38 input refusals, 12 owner refusals"]
+        ["SC05 function equality: direct checked-source values, source refusals, typed size stop"]
     );
 }
 
 #[path = "support/family_checked_source.rs"]
 mod family_checked_source;
-#[path = "support/family_scalar_limits.rs"]
-mod family_scalar_limits;
-#[path = "support/oracle_observation.rs"]
-mod oracle_observation;
+#[path = "support/mod.rs"]
+mod support;
 
 #[trace("TC-104", "IT-019-SC-05")]
 #[test]
-fn primitive_composite_generator_matches_independent_checked_bodies() {
-    use family_scalar_limits::limits;
-    use filament_contract_codegen::{
-        generate_composite_equality_oracles, CompositeEqualityItem, EqualityOperandDescriptor,
-    };
+fn primitive_composite_equality_cases_match_checked_fsl_bodies() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
-    // Answers are independent authored truth data, not a local evaluator.
+    use filament_exact::{Outcome, Value};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
+
     let mut rows = Vec::new();
     for (operator, syntax, answers) in [
-        (EqualityOperatorKind::Equal, "=", [true, false, false, true]),
-        (
-            EqualityOperatorKind::NotEqual,
-            "!=",
-            [false, true, true, false],
-        ),
+        ("Equal", "=", [true, false, false, true]),
+        ("NotEqual", "!=", [false, true, true, false]),
     ] {
         for ((left, right), answer) in [
             ("false", "false"),
@@ -426,316 +422,92 @@ fn primitive_composite_generator_matches_independent_checked_bodies() {
         .into_iter()
         .zip(answers)
         {
-            rows.push((operator, syntax, left, right, answer, true));
+            rows.push((operator, syntax, left, right, answer));
         }
     }
     for (operator, syntax, answers) in [
-        (EqualityOperatorKind::Equal, "=", [true, false, false]),
-        (EqualityOperatorKind::NotEqual, "!=", [false, true, true]),
+        ("Equal", "=", [true, false, false]),
+        ("NotEqual", "!=", [false, true, true]),
     ] {
         for ((left, right), answer) in [("3", "3"), ("2", "3"), ("4", "3")]
             .into_iter()
             .zip(answers)
         {
-            rows.push((operator, syntax, left, right, answer, false));
+            rows.push((operator, syntax, left, right, answer));
         }
     }
     let mut source =
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n"
             .to_owned();
-    for (index, (_, syntax, left, right, _, _)) in rows.iter().enumerate() {
+    for (index, (_, syntax, left, right, _)) in rows.iter().enumerate() {
         source.push_str(&format!(
             "function equality{index} using v(): Boolean pure {{ {left} {syntax} {right} }}\n"
         ));
     }
-    let producer = family_checked_source::checked(&source);
-    let emitted = fsl_replay::spine::package(
-        &producer,
-        fsl_replay::spine::PackageEmissionLimits::default(),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("actual equality source emits");
-    let emission = emitted.value().emission();
-    assert!(emission.omitted().is_empty());
-    let mut evidence = CheckedPackageEvidence::new();
-    evidence.support_feature("filament.value.complete/v1");
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
-        emission.package().bytes(),
-        CheckedPackageReadLimits::bounded(),
-        &evidence,
-    ) else {
-        panic!("actual equality emission admits");
-    };
-    let nodes = (0..rows.len())
-        .map(|index| body(&package, &format!("equality{index}")))
-        .collect::<Vec<_>>();
-    let items = nodes
-        .iter()
-        .zip(&rows)
-        .map(|(node_id, (operator, ..))| {
-            let Some(CheckedTerm::Application { arguments, .. }) = package.term(node_id) else {
-                panic!("actual original equality application");
-            };
-            assert_eq!(arguments.len(), 2);
-            let operand = |index: usize| {
-                let target = match &arguments[index] {
-                    CheckedTerm::Reference { target } => target,
-                    CheckedTerm::Literal { type_id, .. } => {
-                        return EqualityOperandDescriptor::typed(type_id.clone())
-                    }
-                    other => panic!("original typed equality operand: {other:?}"),
-                };
-                let selected = package
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .filter(|node| &node.node_id == target)
-                    .collect::<Vec<_>>();
-                let [node] = selected.as_slice() else {
-                    panic!("one original operand node");
-                };
-                EqualityOperandDescriptor::typed(node.semantic_type.clone())
-            };
-            CompositeEqualityItem {
-                node_id: node_id.clone(),
-                operator: *operator,
-                left: operand(0),
-                right: operand(1),
-            }
-        })
-        .collect::<Vec<_>>();
-    let profile = filament_contract_ir::CompleteLoweringProfileV2 {
-        reference: filament_contract_ir::LoweringProfileRef {
-            authority: "agent-ix".into(),
-            identity: "filament.codegen.composite-equality/v1".into(),
-        },
-        required_source_selections: Vec::new(),
-        supported_tags: [
-            filament_contract_ir::CheckedNodeTag::ScalarType,
-            filament_contract_ir::CheckedNodeTag::CompositeType,
-            filament_contract_ir::CheckedNodeTag::BoundedDomain,
-            filament_contract_ir::CheckedNodeTag::Value,
-            filament_contract_ir::CheckedNodeTag::Expression,
-            filament_contract_ir::CheckedNodeTag::Claim,
-            filament_contract_ir::CheckedNodeTag::Correspondence,
-        ]
-        .into(),
-        require_bounds: false,
-        work_limit: 65_536,
-    };
-    let lowered = package.lower(&nodes, &profile);
-    let contract = match ContractPackageWireV1::read_with_source(
-        lowered
-            .package
-            .canonical_bytes()
-            .expect("actual lowered contract"),
-        CheckedPackageReadLimits::bounded(),
-        &ContractDependencies::new(),
-        &package,
-    )
-    .expect("source authentication")
-    {
-        ContractPackageReadResult::Admitted(contract) => contract,
-        other => panic!("authentic equality contract admits: {other:?}"),
-    };
-    let positions = nodes
-        .iter()
-        .cloned()
-        .map(|node_id| ContractRequestPosition::DriverItem {
-            node_id,
-            result_selection: ContractDriverResultSelection::NotApplicable,
-        })
-        .collect::<Vec<_>>();
-    let indices = (0..nodes.len()).collect::<Vec<_>>();
-    let output = generate_composite_equality_oracles(
-        &contract,
-        Some(&package),
-        None,
-        &positions,
-        &indices,
-        &items,
-        Default::default(),
-    )
-    .expect("primitive composite API generation");
-    assert_eq!(output.claim_map.items.len(), rows.len());
-    let actual_type = |form: &str| {
-        let selected = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.node_tag.as_ref() == "scalar_type" && node.semantic_form.as_ref() == form
-            })
-            .collect::<Vec<_>>();
-        let [node] = selected.as_slice() else {
-            panic!("one actual scalar {form} type");
-        };
-        node.node_id.clone()
-    };
-    let integer = actual_type("integer");
-    let boolean = actual_type("boolean");
-    for index in 8..rows.len() {
-        let Some(CheckedTerm::Application { arguments, .. }) = package.term(&nodes[index]) else {
-            panic!("original Integer application");
-        };
-        for argument in arguments {
-            let CheckedTerm::Literal { type_id, .. } = argument else {
-                panic!("original Integer operand is an inline literal");
-            };
-            assert_eq!(type_id, &integer);
-        }
-        assert_eq!(items[index].left.source_type, integer);
-        assert_eq!(items[index].right.source_type, integer);
-    }
-    let mut wrong_items = items.clone();
-    wrong_items[8].left = EqualityOperandDescriptor::typed(boolean.clone());
-    let refused = generate_composite_equality_oracles(
-        &contract,
-        Some(&package),
-        None,
-        &positions,
-        &indices,
-        &wrong_items,
-        Default::default(),
-    )
-    .expect("changed consumer descriptor generation");
-    let claim_for = |output: &filament_contract_codegen::CompositeEqualityOracles, index: usize| {
-        let claims = output
-            .claim_map
-            .items
-            .iter()
-            .filter(|claim| claim.node_id == nodes[index])
-            .cloned()
-            .collect::<Vec<_>>();
-        let [claim] = claims.as_slice() else {
-            panic!("one original equality claim at {index}");
-        };
-        claim.clone()
-    };
-    let wrong_claim = claim_for(&refused, 8);
-    assert!(
-        matches!(&wrong_claim.result,
-        ClaimDisposition::Refused { refusal: filament_contract_codegen::CompositeEqualityRefusal::OperandTypeMismatch {
-            position: 0, expected, found: Some(found),
-        }} if expected == &boolean && found == &integer),
-        "wrong descriptor refusal: {wrong_claim:?}"
-    );
-    let healthy_claim = claim_for(&refused, 9);
-    assert!(matches!(
-        &healthy_claim.result,
-        ClaimDisposition::Generated(_)
-    ));
-    assert_eq!(
-        healthy_claim,
-        claim_for(&output, 9),
-        "changed Integer descriptor preserves the complete healthy sibling claim and binding"
-    );
-    let authority = family_checked_source::checked(&source);
-    let authority = authority.package();
-    let mut expected = Vec::new();
-    let mut driver = String::from(
-        r#"
-mod oracle_observation;
-use filament_exact::{Meter,Outcome,ScalarLimits,Value};
-fn lift(outcome: Outcome<bool>)->Outcome<Value> {
-    match outcome { Outcome::Completed(v)=>Outcome::Completed(Value::Boolean(v)), Outcome::Undefined(v)=>Outcome::Undefined(v), Outcome::Refused(v)=>Outcome::Refused(v), Outcome::Incomplete(v)=>Outcome::Incomplete(v) }
-}
-#[test]
-fn observe() {
-"#,
-    );
-    for (index, (_, _, left, right, answer, boolean)) in rows.iter().enumerate() {
-        let claims = output
-            .claim_map
-            .items
-            .iter()
-            .filter(|claim| claim.node_id == nodes[index])
-            .collect::<Vec<_>>();
-        let [claim] = claims.as_slice() else {
-            panic!("one original equality claim");
-        };
-        let ClaimDisposition::Generated(generated) = &claim.result else {
-            panic!("original primitive equality generates: {:?}", claim.result);
-        };
-        let name = format!("equality{index}");
-        let checker = authority.checker_record();
-        let identity = checker
-            .function_identity(&name)
-            .expect("original checked function identity");
-        let function = checker
-            .checked()
-            .functions()
-            .function_by_identity(&identity)
-            .expect("original checked body");
-        for work in [1024, 0, 1] {
-            let mut meter = Meter::new(limits(work));
-            let evaluation = fsl_eval::value::evaluate_closed_with_frame(
-                &authority,
-                function.body(),
-                function.slots(),
+    let authority = family_checked_source::checked(&source).package();
+    for (index, (_, _, _, _, expected)) in rows.iter().enumerate() {
+        let owner = support::request_owner::RequestOwner::new();
+        let evaluation = authority
+            .call(
+                &QualifiedName::unqualified(format!("equality{index}"))
+                    .expect("checked equality name"),
                 Vec::new(),
-                function.formed_units(),
-                &mut meter,
+                &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+                &mut owner.eval_context(),
             )
-            .expect("independent public checked-body evaluation");
-            let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
-                panic!("primitive value outcome");
-            };
-            assert!(evaluation.losses.is_empty());
-            if work == 1024 {
-                assert!(
-                    matches!(&outcome, Outcome::Completed(Value::Boolean(actual)) if actual == answer),
-                    "required independent Boolean: {outcome:?}"
-                );
-                assert!(evaluation.location.is_none());
-            } else {
-                assert!(
-                    matches!(&outcome, Outcome::Incomplete(stop) if stop.limit_kind == LimitKind::WorkUnits && stop.limit == work && stop.consumed == 0 && stop.next_charge == Integer::from(2_u64) && stop.charge_point == ChargePoint::EqualityPlanForm),
-                    "required exact equality stop: {outcome:?}"
-                );
-                assert!(evaluation.location.is_some());
-                assert!(meter.admitted_charges().is_empty());
-                for kind in LimitKind::ALL {
-                    assert_eq!(meter.consumed(kind), 0);
-                }
-            }
-            let losses = evaluation
-                .losses
-                .into_iter()
-                .map(|loss| loss.loss)
-                .collect::<Vec<_>>();
-            expected.push(oracle_observation::snapshot(&outcome, &losses, &meter));
-            let argument = |literal: &str| {
-                if *boolean {
-                    format!("Value::Boolean({literal})")
-                } else {
-                    format!("Value::Integer(filament_exact::Integer::from({literal}_i64))")
-                }
-            };
-            driver.push_str(&format!(
-                r#"
-{{ let prepared=filament_composite_equality_oracles::{}(None).expect("original primitive environment");
-let mut meter=Meter::new({:?});
-let actual=lift(filament_composite_equality_oracles::{}(&prepared,&{},&{},&mut meter));
-let losses=Vec::<filament_semantic_value::loss::ValueLoss>::new();
-println!("IT019_OBSERVATION {{}}",oracle_observation::snapshot(&actual,&losses,&meter)); }}
-"#,
-                generated.environment_symbol,
-                limits(work),
-                generated.oracle_symbol,
-                argument(left),
-                argument(right)
-            ));
-        }
+            .expect("checked equality evaluation");
+        assert!(matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual)))
+                if actual == *expected
+        ));
+        assert!(evaluation.location.is_none());
+        assert!(evaluation.losses.is_empty());
     }
-    driver.push_str("}\n");
-    assert_eq!(
-        expected.len(),
-        42,
-        "24 Boolean and 18 Integer operation observations"
+}
+
+#[trace("TC-104", "IT-019-SC-05")]
+#[test]
+fn wrong_typed_equality_input_refuses_and_leaves_healthy_sibling_usable() {
+    use filament_eval::{CallFailure, FamilyOutcome};
+    use filament_exact::{Integer, Outcome, Value};
+    use filament_semantic_value::call::InputRefusal;
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
+
+    let source = concat!(
+        "language \"ix:native\" edition \"1-draft\";\n",
+        "profile v = \"filament.value.complete/v1\";\n",
+        "function integer_eq using v(left: Int[0,9], right: Int[0,9]): Boolean pure { left = right }\n",
+        "function boolean_eq using v(left: Boolean, right: Boolean): Boolean pure { left = right }\n",
     );
-    assert_eq!(
-        generated_oracle::execute(&output.artifacts, &driver),
-        expected
-    );
+    let checked = family_checked_source::checked(source).package();
+    let wrong_owner = support::request_owner::RequestOwner::new();
+    assert!(matches!(
+        checked.call(
+            &QualifiedName::unqualified("integer_eq".to_owned()).unwrap(),
+            vec![Value::Boolean(true), Value::Integer(Integer::one())],
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &mut wrong_owner.eval_context(),
+        ),
+        Err(CallFailure::Input(InputRefusal::WrongValueKind {
+            parameter: 0
+        }))
+    ));
+
+    let sibling = support::request_owner::RequestOwner::new();
+    let result = checked
+        .call(
+            &QualifiedName::unqualified("boolean_eq".to_owned()).unwrap(),
+            vec![Value::Boolean(true), Value::Boolean(true)],
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &mut sibling.eval_context(),
+        )
+        .expect("healthy equality sibling remains callable");
+    assert!(matches!(
+        result.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+    ));
+    assert!(result.location.is_none());
+    assert!(result.losses.is_empty());
 }

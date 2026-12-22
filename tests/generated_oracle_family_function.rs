@@ -10,9 +10,9 @@ use family_function_selection::{body, declared};
 
 use filament_contract_codegen::oracle::operator_catalog::IntegerOperator;
 use filament_contract_codegen::{
-    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
+    ClaimDisposition, ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
+    generate_exact_function_oracles, routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -20,8 +20,8 @@ use filament_contract_ir::{
     ContractPackageWireV1,
 };
 use fsl_replay::{
-    acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-    StageLimits,
+    CompileUnit, DependencyInput, ReplayLimits, SourceIdentity, StageLimits,
+    acquire_checked_closure,
 };
 use ix_trace_rs::trace;
 
@@ -195,8 +195,12 @@ fn subtraction_multiplication_and_nested_call_match_fresh_fsl_sessions() {
         "include!(\"family_function_envelope.rs\");",
         include_str!("support/family_function_envelope.rs"),
     );
+    let driver = driver.replace(
+        "include!(\"request_owner.rs\");",
+        include_str!("support/request_owner.rs"),
+    );
     assert_eq!(
         generated_oracle::execute(&output.artifacts, &driver),
-        ["SC05 function rows: 12 envelopes, 12 input refusals, 3 owner refusals"]
+        ["SC05 function rows: 4 checked calls, 12 input refusals, 3 owner refusals"]
     );
 }

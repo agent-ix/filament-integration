@@ -6,19 +6,19 @@
 use std::collections::BTreeMap;
 
 use filament_mltl::observation::authority::{
-    bundle::EmbeddedPayloadRef, clock, completeness, observation::AnchorRef, BoundaryRef,
-    OpenClosed,
+    BoundaryRef, OpenClosed, bundle::EmbeddedPayloadRef, clock, completeness,
+    observation::AnchorRef,
 };
 use fsl_eval::temporal::{
-    evidence::{bound_atom_indices, native_atom_operands},
-    Valuation,
-};
-use fsl_eval::temporal::{
+    ClockCover,
     evidence::{
         ActivationInput, AuthenticatedBinding, CaptureFact, ClauseSelection, Evicted, FaultKind,
         ObligationKey, TriggerEvidence, TriggerRecord, TriggerScope,
     },
-    ClockCover,
+};
+use fsl_eval::temporal::{
+    Valuation,
+    evidence::{bound_atom_indices, native_atom_operands},
 };
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::instance_bound_atoms;
@@ -31,9 +31,8 @@ use fsl_package::{
 use ix_trace_rs::implements;
 
 use super::{
-    positions, Budget, NativeProjectionInput, TlMissingPremise as Missing,
-    TlProjectionError as Error, TlProjectionLimit, TlProjectionPremise as Premise,
-    TlProjectionSelection,
+    Budget, NativeProjectionInput, TlMissingPremise as Missing, TlProjectionError as Error,
+    TlProjectionLimit, TlProjectionPremise as Premise, TlProjectionSelection, positions,
 };
 
 /// Values established by the binding steps and consumed by construction.
@@ -73,7 +72,7 @@ pub(super) fn check<'subject, 'input>(
         } => return Err(Error::Unsupported(Box::new(classification.clone()))),
         Support::Supported { target, .. } => target,
         Support::Unsupported { .. } => {
-            return Err(Error::Unsupported(Box::new(classification.clone())))
+            return Err(Error::Unsupported(Box::new(classification.clone())));
         }
     };
     let observations = selection.observations;
@@ -257,7 +256,7 @@ pub(super) fn check<'subject, 'input>(
         completeness::State::Complete => {}
         completeness::State::Incomplete => return Err(Error::Incomplete(Missing::CompleteInput)),
         completeness::State::Contradicted => {
-            return Err(Error::NativePremise(Premise::Completeness))
+            return Err(Error::NativePremise(Premise::Completeness));
         }
     }
 
@@ -575,10 +574,10 @@ fn check_captures<'a>(
                     value,
                 } if capture_anchor == anchor => values.push(value.as_bytes()),
                 CaptureFact::Value { .. } | CaptureFact::WrongType => {
-                    return Err(Error::NativePremise(Premise::Capture))
+                    return Err(Error::NativePremise(Premise::Capture));
                 }
                 CaptureFact::Missing | CaptureFact::Null | CaptureFact::Stale => {
-                    return Err(Error::Incomplete(Missing::Capture))
+                    return Err(Error::Incomplete(Missing::Capture));
                 }
             }
         }
@@ -594,14 +593,14 @@ fn check_captures<'a>(
             Evicted::Capture { instance, capture }
                 if instance == selected && subject.capture_names().contains(capture) =>
             {
-                return Err(Error::Incomplete(Missing::Capture))
+                return Err(Error::Incomplete(Missing::Capture));
             }
             Evicted::Valuation { instance, .. }
                 if instance
                     .as_ref()
                     .is_none_or(|instance| instance == selected) =>
             {
-                return Err(Error::Incomplete(Missing::CompleteInput))
+                return Err(Error::Incomplete(Missing::CompleteInput));
             }
             Evicted::Capture { .. } | Evicted::Valuation { .. } => {}
         }

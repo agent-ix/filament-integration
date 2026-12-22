@@ -191,5 +191,7 @@ fn selected_operations_and_boundaries_match_checked_source_routes() {
         ));
         owner_refusals += 1;
     }
-    println!("SC05 function rows: {calls} checked calls, {input_refusals} input refusals, {owner_refusals} owner refusals");
+    println!(
+        "SC05 function rows: {calls} checked calls, {input_refusals} input refusals, {owner_refusals} owner refusals"
+    );
 }

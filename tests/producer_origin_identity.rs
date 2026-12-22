@@ -11,14 +11,15 @@ use filament_contract_ir::{
     CheckedNodeId, CheckedNodeOwner, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_exact::{
-    ChargePoint, IllTypedCause, Integer, IntegerInterval, LimitKind, Meter, NodeKey, Outcome,
-    Quantity, Rational, RoundingMode, ScalarLimits, Undefined, UnitDomain, UnitId,
+    Cancel, CancelCause, IllTypedCause, Integer, IntegerInterval, LimitKind, NodeKey, Outcome,
+    Quantity, Rational, RoundingMode, Stop, Undefined, UnitDomain, UnitId, ValueLimits,
 };
 use filament_semantic_value::{
     enumeration::EnumDeclaration,
     quantity::{
-        convert_quantity, evaluate_quantity, ConvertedValue, HandoffRefusal, QuantityOperation,
-        QuantityRefusal, QuantityTarget, QuantityUnit, UnitTable,
+        ConvertedValue, HandoffRefusal, QuantityOperation, QuantityRefusal, QuantityTarget,
+        QuantityUnit, UnitQuantity, UnitTable, convert_quantity as bounded_convert_quantity,
+        evaluate_quantity as bounded_evaluate_quantity,
     },
     semantic_node::SemanticGraphCause,
     unit::{CompoundUnitCause, DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
@@ -26,6 +27,7 @@ use filament_semantic_value::{
 use fsl_foundation::node_wire::node_key_from_json;
 use ix_trace_rs::trace;
 use serde_json::Value;
+use support::request_owner::RequestOwner;
 
 /// The path given to the producer is fixed and relative to its working directory.
 const SOURCE_PATH: &str = "program.native";
@@ -544,20 +546,24 @@ fn admitted_declared_root_differs_from_its_derived_compound_arm() {
     assert!(declared < compound);
 }
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 1024,
-        decimal_digits: 1024,
-        scale_expansion: 1024,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 1024,
-        value_occurrences: 1024,
-        work_units: 1024,
-        result_units: 1024,
-        projection_bytes: 1024,
-    })
+fn request_owner() -> RequestOwner {
+    RequestOwner::new()
+}
+
+fn convert_quantity(
+    source: UnitQuantity<'_>,
+    unit: &QuantityUnit,
+    target: &QuantityTarget,
+    owner: &RequestOwner,
+) -> Result<Outcome<filament_semantic_value::quantity::Conversion>, filament_exact::IllTyped> {
+    bounded_convert_quantity(source, unit, target, &owner.bounds, &owner.workspace)
+}
+
+fn evaluate_quantity(
+    operation: QuantityOperation<'_>,
+    owner: &RequestOwner,
+) -> Result<Outcome<Quantity>, QuantityRefusal> {
+    bounded_evaluate_quantity(operation, &owner.bounds, &owner.workspace)
 }
 
 /// The former TC-201 consumer path reads the package's declared unit IDs.
@@ -571,7 +577,7 @@ fn meter() -> Meter {
     "FR-007-AC-20",
     "FR-007-AC-21"
 )]
-fn admitted_units_convert_exactly_and_incompatible_dimensions_do_not_charge() {
+fn admitted_units_convert_exactly_and_incompatible_dimensions_refuse() {
     let admitted = admitted_units();
     let table = UnitTable::declared(&admitted.graph);
     let source = Quantity::new(
@@ -581,12 +587,12 @@ fn admitted_units_convert_exactly_and_incompatible_dimensions_do_not_charge() {
     let target = table
         .get(UnitId::declared(admitted.metre.clone()))
         .expect("admitted metre");
-    let mut observed = meter();
+    let observed = request_owner();
     let Outcome::Completed(conversion) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         target,
         &QuantityTarget::Exact,
-        &mut observed,
+        &observed,
     )
     .expect("same dimension") else {
         panic!("exact conversion completes");
@@ -598,21 +604,19 @@ fn admitted_units_convert_exactly_and_incompatible_dimensions_do_not_charge() {
         )
     );
     assert_eq!(conversion.unit(), target);
-    assert!(observed.admission_count() > 0);
 
     let incompatible = table
         .get(UnitId::declared(admitted.second))
         .expect("admitted second");
-    let mut refused_meter = meter();
+    let refused_owner = request_owner();
     let refusal = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         incompatible,
         &QuantityTarget::Exact,
-        &mut refused_meter,
+        &refused_owner,
     )
     .expect_err("length does not convert to time");
     assert_eq!(refusal.cause, IllTypedCause::IncompatibleDimensions);
-    assert_eq!(refused_meter.admission_count(), 0);
 }
 
 #[test]
@@ -632,7 +636,7 @@ fn admitted_centimetres_match_an_independent_fraction_oracle() {
                 table.resolve(&source).expect("admitted centimetre"),
                 target,
                 &QuantityTarget::Exact,
-                &mut meter(),
+                &request_owner(),
             )
             .expect("same dimension") else {
                 panic!("fraction conversion completes");
@@ -755,7 +759,7 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
                             table.resolve(&quantity).expect("admitted source unit"),
                             target,
                             &QuantityTarget::Exact,
-                            &mut meter(),
+                            &request_owner(),
                         )
                         .expect("same dimension") else {
                             panic!("admitted scale/offset conversion completes");
@@ -789,33 +793,21 @@ fn admitted_scale_and_offset_matrix_matches_independent_i128_oracle() {
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
-fn admitted_conversion_charges_in_read_edge_arithmetic_target_retain_order() {
+fn admitted_conversion_preserves_exact_value() {
     let admitted = admitted_units();
     let table = UnitTable::declared(&admitted.graph);
     let source = Quantity::new(
         Rational::from_integer(Integer::from(100_i64)),
         UnitId::declared(admitted.centimetre),
     );
-    let mut meter = Meter::new(ScalarLimits {
-        integer_bits: 8,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 1,
-        value_occurrences: 1,
-        work_units: 6,
-        result_units: 1,
-        projection_bytes: 0,
-    });
+    let owner = request_owner();
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         table
             .get(UnitId::declared(admitted.metre))
             .expect("admitted metre"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner,
     )
     .expect("same dimension") else {
         panic!("centimetres to metres complete");
@@ -824,26 +816,6 @@ fn admitted_conversion_charges_in_read_edge_arithmetic_target_retain_order() {
         converted.value(),
         &ConvertedValue::Exact(Rational::from_integer(Integer::from(1_i64)))
     );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect::<Vec<_>>(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
-    assert_eq!(meter.consumed(LimitKind::UnitEdges), 1);
-    assert_eq!(meter.consumed(LimitKind::IntegerBits), 8);
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 1);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 1);
 }
 
 #[test]
@@ -855,7 +827,7 @@ fn admitted_conversion_charges_in_read_edge_arithmetic_target_retain_order() {
     "FR-007-AC-22",
     "FR-007-AC-24"
 )]
-fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic_before_charge() {
+fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic() {
     let admitted = admitted_units();
     let table = UnitTable::declared(&admitted.graph);
     let source = Quantity::new(
@@ -869,7 +841,7 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic_before_charge() 
         table.resolve(&source).expect("admitted Celsius"),
         target,
         &QuantityTarget::Exact,
-        &mut meter(),
+        &request_owner(),
     )
     .expect("same dimension") else {
         panic!("Celsius to Kelvin completes");
@@ -881,13 +853,13 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic_before_charge() 
                 .expect("twenty is nonzero")
         )
     );
-    let mut refused_meter = meter();
+    let refused_owner = request_owner();
     let refusal = evaluate_quantity(
         QuantityOperation::Add(
             table.resolve(&source).expect("admitted Celsius"),
             table.resolve(&source).expect("admitted Celsius"),
         ),
-        &mut refused_meter,
+        &refused_owner,
     )
     .expect_err("affine addition refuses before evaluation");
     assert_eq!(
@@ -896,37 +868,60 @@ fn admitted_affine_unit_converts_exactly_and_refuses_arithmetic_before_charge() 
             cause: IllTypedCause::AffineUnitArithmetic,
         })
     );
-    assert_eq!(refused_meter.admission_count(), 0);
 }
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-25")]
-fn admitted_conversion_retention_denial_has_exact_incomplete_fields() {
+fn admitted_conversion_retention_denial_is_a_typed_storage_stop() {
     let admitted = admitted_units();
     let table = UnitTable::declared(&admitted.graph);
     let source = Quantity::new(
         Rational::from_integer(Integer::from(100_i64)),
         UnitId::declared(admitted.centimetre),
     );
-    let mut limits = *meter().limits();
-    limits.result_units = 0;
-    let mut meter = Meter::new(limits);
-    let Outcome::Incomplete(record) = convert_quantity(
+    let owner = RequestOwner::with_cancel(
+        support::request_owner::test_value_limits(),
+        Cancel::new(),
+        0,
+    );
+    let Outcome::Stopped(Stop::Physical(_)) = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
         table
             .get(UnitId::declared(admitted.metre))
             .expect("admitted metre"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner,
     )
     .expect("same dimension") else {
-        panic!("retention denial returns Incomplete");
+        panic!("retention denial returns a physical stop");
     };
-    assert_eq!(record.limit_kind, LimitKind::ResultUnits);
-    assert_eq!(record.limit, 0);
-    assert_eq!(record.consumed, 0);
-    assert_eq!(record.next_charge, Integer::from(1_i64));
-    assert_eq!(record.charge_point, ChargePoint::UnitResultRetain);
+}
+
+#[test]
+#[trace("IT-016-SC-05", "TC-096", "FR-007-AC-25")]
+fn admitted_conversion_preserves_the_caller_cancellation_cause() {
+    let admitted = admitted_units();
+    let table = UnitTable::declared(&admitted.graph);
+    let source = Quantity::new(
+        Rational::from_integer(Integer::from(100_i64)),
+        UnitId::declared(admitted.centimetre),
+    );
+    let owner = RequestOwner::cancelled(CancelCause::Deadline);
+    let outcome = convert_quantity(
+        table.resolve(&source).expect("admitted centimetre"),
+        table
+            .get(UnitId::declared(admitted.metre))
+            .expect("admitted metre"),
+        &QuantityTarget::Exact,
+        &owner,
+    )
+    .expect("same dimension");
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        })
+    );
 }
 
 #[test]
@@ -938,26 +933,25 @@ fn admitted_two_edge_conversion_denial_reports_the_second_edge() {
         Rational::from_integer(Integer::from(1_i64)),
         UnitId::declared(admitted.kilometre),
     );
-    let mut limits = *meter().limits();
-    limits.unit_edges = 1;
-    let mut meter = Meter::new(limits);
-    let Outcome::Incomplete(record) = convert_quantity(
+    let owner = RequestOwner::with_limits(ValueLimits {
+        unit_edges: 1,
+        ..support::request_owner::test_value_limits()
+    });
+    let Outcome::Stopped(Stop::ValueLimit {
+        limit: LimitKind::UnitEdges,
+        ..
+    }) = convert_quantity(
         table.resolve(&source).expect("admitted kilometre"),
         table
             .get(UnitId::declared(admitted.centimetre))
             .expect("admitted centimetre"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner,
     )
-    .expect("same dimension") else {
-        panic!("second edge denial returns Incomplete");
+    .expect("same dimension")
+    else {
+        panic!("second edge exceeds the named unit-edge bound");
     };
-    assert_eq!(record.limit_kind, LimitKind::UnitEdges);
-    assert_eq!(record.limit, 1);
-    assert_eq!(record.consumed, 1);
-    assert_eq!(record.next_charge, Integer::from(2_i64));
-    assert_eq!(record.charge_point, ChargePoint::UnitEdge);
-    assert_eq!(meter.consumed(LimitKind::UnitEdges), 1);
 }
 
 #[test]
@@ -977,14 +971,14 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
         compound_id.clone(),
     );
     assert_ne!(compound_id, UnitId::declared(admitted.square_metre.clone()));
-    let mut first_meter = meter();
+    let first_owner = request_owner();
     let Outcome::Completed(first) = convert_quantity(
         table.resolve(&source).expect("formed compound unit"),
         table
             .get(UnitId::declared(admitted.square_metre.clone()))
             .expect("admitted area root"),
         &QuantityTarget::Exact,
-        &mut first_meter,
+        &first_owner,
     )
     .expect("same normalized dimension") else {
         panic!("compound converts to declared area");
@@ -993,11 +987,9 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
         first.value(),
         &ConvertedValue::Exact(Rational::from_integer(Integer::from(4_i64)))
     );
-    let before_handoff = first_meter.admission_count();
     let (second_source, identified) = first
         .identified_quantity()
         .expect("exact result is a quantity");
-    assert_eq!(first_meter.admission_count(), before_handoff);
     assert_eq!(second_source.unit(), &identified.id());
     assert_eq!(
         second_source.unit(),
@@ -1007,7 +999,7 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
         table.resolve(&second_source).expect("declared area unit"),
         table.get(compound_id).expect("formed compound target"),
         &QuantityTarget::Exact,
-        &mut meter(),
+        &request_owner(),
     )
     .expect("same normalized dimension") else {
         panic!("declared area converts back to compound unit");
@@ -1020,14 +1012,14 @@ fn admitted_compound_to_declared_handoff_survives_second_conversion() {
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-275-AC-23")]
-fn admitted_nonexact_conversion_refuses_quantity_handoff_without_extra_charge() {
+fn admitted_nonexact_conversion_refuses_quantity_handoff() {
     let admitted = admitted_units();
     let table = UnitTable::declared(&admitted.graph);
     let source = Quantity::new(
         Rational::from_integer(Integer::from(1_i64)),
         UnitId::declared(admitted.metre.clone()),
     );
-    let mut meter = meter();
+    let request_owner = request_owner();
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted metre"),
         table
@@ -1037,17 +1029,15 @@ fn admitted_nonexact_conversion_refuses_quantity_handoff_without_extra_charge() 
             domain: IntegerInterval::spanning(Integer::from(0_i64), Integer::from(10_i64)),
             rounding: RoundingMode::Exact,
         },
-        &mut meter,
+        &request_owner,
     )
     .expect("same dimension") else {
         panic!("integer conversion completes");
     };
-    let before_handoff = meter.admission_count();
     assert_eq!(
         converted.identified_quantity(),
         Err(HandoffRefusal::NotExact)
     );
-    assert_eq!(meter.admission_count(), before_handoff);
 }
 
 #[test]
@@ -1065,43 +1055,52 @@ fn admitted_unit_identity_read_precedes_other_denials_and_zero_stops() {
     let unit = UnitId::declared(admitted.metre);
     let one = Quantity::new(Rational::from_integer(Integer::from(5_i64)), unit.clone());
     let zero = Quantity::new(Rational::from_integer(Integer::from(0_i64)), unit);
-    let mut limits = *meter().limits();
-    limits.integer_bits = 0;
-    limits.value_occurrences = 0;
-    let mut denied = Meter::new(limits);
-    let Outcome::Incomplete(record) = evaluate_quantity(
+    let denied = RequestOwner::with_limits(ValueLimits {
+        integer_bits: 0,
+        value_occurrences: 0,
+        ..support::request_owner::test_value_limits()
+    });
+    let Outcome::Stopped(Stop::ValueLimit {
+        limit: LimitKind::IntegerBits,
+        ..
+    }) = evaluate_quantity(
         QuantityOperation::Add(
             table.resolve(&one).expect("admitted unit"),
             table.resolve(&one).expect("admitted unit"),
         ),
-        &mut denied,
+        &denied,
     )
-    .expect("well typed") else {
-        panic!("identity-read denial returns Incomplete");
+    .expect("well typed")
+    else {
+        panic!("identity read is stopped by the integer-size bound");
     };
-    assert_eq!(record.limit_kind, LimitKind::IntegerBits);
-    assert_eq!(record.limit, 0);
-    assert_eq!(record.consumed, 0);
-    assert_eq!(record.next_charge, Integer::from(3_i64));
-    assert_eq!(record.charge_point, ChargePoint::UnitIdentityRead);
-    assert_eq!(denied.admission_count(), 0);
 
     let outcome = evaluate_quantity(
         QuantityOperation::Divide(
             table.resolve(&one).expect("admitted unit"),
             table.resolve(&zero).expect("admitted unit"),
         ),
-        &mut meter(),
+        &request_owner(),
     )
     .expect("same unit");
-    assert_eq!(outcome, Outcome::Undefined(Undefined::DivisionByZero));
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(filament_exact::SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
+    );
     let negative = Integer::from(-1_i64);
     let outcome = evaluate_quantity(
         QuantityOperation::Power(table.resolve(&zero).expect("admitted unit"), &negative),
-        &mut meter(),
+        &request_owner(),
     )
     .expect("same unit");
-    assert_eq!(outcome, Outcome::Undefined(Undefined::DivisionByZero));
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(filament_exact::SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
+    );
 }
 
 #[test]
@@ -1122,20 +1121,19 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
     );
     for exponent in [0_i64, -1] {
         let exponent = Integer::from(exponent);
-        let mut refused_meter = meter();
+        let mut refused_owner = request_owner();
         assert_eq!(
             evaluate_quantity(
                 QuantityOperation::Power(
                     table.resolve(&celsius).expect("admitted Celsius"),
                     &exponent,
                 ),
-                &mut refused_meter,
+                &refused_owner,
             ),
             Err(QuantityRefusal::IllTyped(filament_exact::IllTyped {
                 cause: IllTypedCause::AffineUnitArithmetic,
             }))
         );
-        assert_eq!(refused_meter.admission_count(), 0);
     }
 
     let metre = Quantity::new(
@@ -1151,7 +1149,7 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
             table.resolve(&metre).expect("admitted metre"),
             table.resolve(&centimetre).expect("admitted centimetre"),
         ),
-        &mut meter(),
+        &request_owner(),
     )
     .expect("non-affine multiplication") else {
         panic!("distinct length units multiply exactly");
@@ -1173,7 +1171,7 @@ fn admitted_affine_power_refuses_and_distinct_length_units_combine_canonically()
             table.resolve(&metre).expect("admitted metre"),
             table.resolve(&centimetre).expect("admitted centimetre"),
         ),
-        &mut meter(),
+        &request_owner(),
     )
     .expect("non-affine division") else {
         panic!("distinct length units divide exactly");

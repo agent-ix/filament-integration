@@ -3,24 +3,24 @@
 
 use filament_mltl::syntax::{PropositionEntry, PropositionMapDocument, SyntaxArtifactLimits};
 use filament_mltl::tl::{
+    ClockBinding, ClockSample, ExactNumber, PositionHistoryDocument, PositionObservation,
     fixed_sample_instant,
     past::history,
     wire::{
         self, OwnerLimits, OwnerReadError, OwnerReadErrorCode, TraceDocument, TraceSchemaVersion,
     },
-    ClockBinding, ClockSample, ExactNumber, PositionHistoryDocument, PositionObservation,
 };
 use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
 use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
 use ix_trace_rs::implements;
 
 use super::super::{
-    construct_tl_formula, formula::check_serialized_size, TlFormulaComponent, TlFormulaError,
-    TlFormulaLimit, TlFormulaLimits,
+    TlFormulaComponent, TlFormulaError, TlFormulaLimit, TlFormulaLimits, construct_tl_formula,
+    formula::check_serialized_size,
 };
 use super::{
-    native::Facts, Budget, TlInput, TlProjectionError as Error, TlProjectionLimit as Limit,
-    TlProjectionPremise as Premise, TlProjectionSelection,
+    Budget, TlInput, TlProjectionError as Error, TlProjectionLimit as Limit,
+    TlProjectionPremise as Premise, TlProjectionSelection, native::Facts,
 };
 
 pub(super) struct Built {
@@ -213,7 +213,7 @@ pub(super) fn construct(
                     unit: unit.to_string(),
                 },
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
-                    return Err(Error::NativePremise(Premise::Clock))
+                    return Err(Error::NativePremise(Premise::Clock));
                 }
             };
             let mut observations = Vec::with_capacity(instants.len());
@@ -232,7 +232,7 @@ pub(super) fn construct(
                         unit: unit.clone(),
                     }),
                     ClockBinding::Unsupported { .. } => {
-                        return Err(Error::NativePremise(Premise::Clock))
+                        return Err(Error::NativePremise(Premise::Clock));
                     }
                 };
                 observations.push(PositionObservation::new(position, values, sample));
