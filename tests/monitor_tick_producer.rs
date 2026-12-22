@@ -1258,7 +1258,7 @@ fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agre
 // ---------------------------------------------------------------------------
 // Step 4: two monitors from one plan.
 
-#[trace("TC-200", "FR-276-AC-6")]
+#[trace("TC-200", "FR-276-AC-6", "FR-276")]
 #[test]
 fn step_4_two_monitors_from_one_plan_have_independent_state() {
     let prepared = prepare(0);
@@ -1624,7 +1624,7 @@ fn step_7_a_gap_fault_drops_only_the_open_instance_and_rebases_the_next_delta() 
     );
 }
 
-#[trace("TC-200", "FR-276-AC-10")]
+#[trace("TC-200", "FR-276-AC-10", "FR-276")]
 #[test]
 fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() {
     let prepared = sixteen_bit();
@@ -1661,7 +1661,7 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     assert_eq!(run.monitor.baseline(), Some(65530));
 }
 
-#[trace("TC-200", "FR-276-AC-11")]
+#[trace("TC-200", "FR-276-AC-11", "FR-276")]
 #[test]
 fn step_9_event_position_counts_ingested_events_through_the_producer_plan() {
     let prepared = sixteen_bit();
