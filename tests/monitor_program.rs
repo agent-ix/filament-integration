@@ -38,7 +38,7 @@ fn request_owner() -> support::request_owner::RequestOwner {
     support::request_owner::RequestOwner::new()
 }
 
-fn program(
+fn admit_program(
     parts: ProgramParts,
 ) -> Result<ValueArc<Program>, filament_contract_runtime::monitor::ProgramRefusal> {
     let owner = request_owner();
@@ -65,6 +65,10 @@ impl DerefMut for TestMonitor {
 }
 
 impl TestMonitor {
+    fn set_step_budget(&mut self, budget: StepBudget) -> Result<(), MonitorFailure> {
+        self.monitor.set_step_budget(budget, &self.owner.cancel)
+    }
+
     fn event(
         &mut self,
         event: Event<'_>,
@@ -111,6 +115,46 @@ fn collection_value_type(collection_type: &CollectionType) -> ValueType {
         .expect("test collection type admits under its request owner")
 }
 
+fn option_value_type(payload: ValueType) -> ValueType {
+    let owner = request_owner();
+    ValueType::option(payload, &owner.bounds, &owner.workspace)
+        .expect("test option type admits under its request owner")
+}
+
+fn form_option(payload_type: ValueType, payload: Option<Value>) -> Value {
+    let owner = request_owner();
+    filament_exact::OptionValue::construct_admitted(
+        payload_type,
+        payload,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .completed()
+    .expect("authored option admits under request bounds")
+}
+
+fn union_member(declaration: NodeKey, name: &str) -> UnionMember {
+    let owner = request_owner();
+    UnionMember::construct(
+        declaration,
+        name.to_owned(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("test union member admits under its request owner")
+}
+
+fn variant_id(declaration: NodeKey, name: &str) -> filament_exact::VariantId {
+    let owner = request_owner();
+    filament_exact::VariantId::construct(
+        declaration,
+        name.to_owned(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("test variant admits under its request owner")
+}
+
 fn identifier(text: &str) -> Result<Identifier, Stop> {
     let owner = request_owner();
     Identifier::construct(text.to_owned(), &owner.bounds, &owner.workspace)
@@ -121,11 +165,132 @@ fn integer_interval(lower: Integer, upper: Integer) -> Result<IntegerInterval, S
     IntegerInterval::construct(lower, upper, &owner.bounds, &owner.workspace)
 }
 
+fn integer_rational(value: Integer) -> Rational {
+    let owner = request_owner();
+    Rational::from_parts(&value, &Integer::one(), &owner.bounds, &owner.workspace)
+        .expect("test rational admits under its request owner")
+}
+
+fn parse_integer(spelling: &str) -> Integer {
+    let owner = request_owner();
+    Integer::parse_canonical(spelling, &owner.bounds, &owner.workspace)
+        .expect("authored canonical integer admits under owner")
+}
+
+fn copy_integer(value: &Integer) -> Integer {
+    let owner = request_owner();
+    let text = value
+        .to_decimal_text(&owner.bounds, &owner.workspace)
+        .expect("fixture integer renders under owner");
+    Integer::parse_canonical(text.as_str(), &owner.bounds, &owner.workspace)
+        .expect("fixture integer copies under owner")
+}
+
 fn share_composite(value: &Value) -> Value {
     let Value::Composite(value) = value else {
         panic!("the fixture value is a composite")
     };
     Value::Composite(ValueArc::clone(value))
+}
+
+fn share_value(value: &Value) -> Value {
+    match value {
+        Value::UnavailableSequenceOccurrence => Value::UnavailableSequenceOccurrence,
+        Value::Boolean(value) => Value::Boolean(*value),
+        Value::Integer(value) => Value::Integer(copy_integer(value)),
+        Value::Rational(value) => {
+            let owner = request_owner();
+            Value::Rational(
+                value
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("fixture rational copies under owner"),
+            )
+        }
+        Value::Float(value) => Value::Float(*value),
+        Value::Option(value) => Value::Option(ValueArc::clone(value)),
+        Value::Composite(value) => Value::Composite(ValueArc::clone(value)),
+        Value::Union(value) => Value::Union(ValueArc::clone(value)),
+        Value::Collection(value) => Value::Collection(ValueArc::clone(value)),
+        Value::Map(value) => Value::Map(ValueArc::clone(value)),
+        other => panic!("fixture copy needs another explicit owner-aware case: {other:?}"),
+    }
+}
+
+fn share_field(value: &FieldValue) -> FieldValue {
+    match value {
+        FieldValue::Present(value) => FieldValue::Present(share_value(value)),
+        FieldValue::Absent => FieldValue::Absent,
+        FieldValue::Null => FieldValue::Null,
+    }
+}
+
+fn member_id(owner: MemberOwner, name: impl Into<String>) -> Result<MemberId, Stop> {
+    let request = request_owner();
+    MemberId::construct(owner, name.into(), &request.bounds, &request.workspace)
+}
+
+fn unit_id(name: &str) -> filament_exact::UnitId {
+    admitted_time_units()
+        .ids()
+        .find(|id| id.declared_key() == Some(&key(name)))
+        .unwrap_or_else(|| panic!("admitted unit {name}"))
+}
+
+fn same_value_owner(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Collection(left), Value::Collection(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Union(left), Value::Union(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Map(left), Value::Map(right)) => ValueArc::ptr_eq(left, right),
+        _ => false,
+    }
+}
+
+fn composite<'a>(types: &'a TypeEnvironment, key: &NodeKey) -> Option<&'a CompositeDeclaration> {
+    let owner = request_owner();
+    types
+        .composite(key, &owner.bounds, &owner.workspace)
+        .expect("fixture composite lookup completes under its request owner")
+}
+
+fn record_value(
+    types: &TypeEnvironment,
+    declaration: NodeKey,
+    fields: Vec<(&str, FieldValue)>,
+) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+    let owner = request_owner();
+    types.record(declaration, fields, &owner.bounds, &owner.workspace)
+}
+
+fn tuple_value(
+    types: &TypeEnvironment,
+    declaration: NodeKey,
+    positions: Vec<Value>,
+) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+    let owner = request_owner();
+    types.tuple(declaration, positions, &owner.bounds, &owner.workspace)
+}
+
+fn check_equality(
+    types: &TypeEnvironment,
+    operator: EqualityOperator,
+    left: EqualityOperand,
+    right: EqualityOperand,
+    enum_members: &EnumMemberIndex,
+) -> Result<
+    filament_semantic_value::declaration::CheckedEquality,
+    filament_semantic_value::declaration::EqualityCheckError,
+> {
+    let owner = request_owner();
+    types.check_equality(
+        operator,
+        left,
+        right,
+        enum_members,
+        &owner.bounds,
+        &owner.workspace,
+    )
 }
 
 fn assert_value_limit(stop: &Stop, kind: LimitKind, bound: u64, needed: u64) {
@@ -250,6 +415,10 @@ fn key(name: &str) -> NodeKey {
     let owner = request_owner();
     fsl_foundation::node_wire::node_key_from_json(key, &owner.bounds, &owner.workspace)
         .expect("static identity key copies under owner")
+}
+
+fn copy_key(value: &NodeKey) -> NodeKey {
+    value.clone()
 }
 
 fn admitted_time_units() -> UnitTable {
@@ -494,7 +663,7 @@ fn record(name: &str, fields: Vec<(&str, ValueType)>) -> CompositeDeclaration {
         CompositeShape::Record(
             fields
                 .into_iter()
-                .map(|(name, ty)| FieldDeclaration::new(name, ty, Presence::Required))
+                .map(|(field, ty)| FieldDeclaration::new(field.to_owned(), ty, Presence::Required))
                 .collect(),
         ),
     )
@@ -582,12 +751,13 @@ fn state_probe_declarations(
         fields.extend(ending);
         declarations.push(record(name, fields));
     }
+    let optional_key = key("state-optional-position");
     let fields = base()
         .into_iter()
         .chain(suffix())
         .map(|(name, ty)| {
             FieldDeclaration::new(
-                name,
+                name.to_owned(),
                 ty,
                 if name == "event_position" {
                     Presence::Optional
@@ -598,7 +768,7 @@ fn state_probe_declarations(
         })
         .collect();
     declarations.push(CompositeDeclaration::new(
-        key("state-optional-position"),
+        optional_key,
         "state-optional-position",
         CompositeShape::Record(fields),
     ));
@@ -974,7 +1144,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
     }
 }
 fn refused(parts: ProgramParts, expected: ProgramRefusalCode) {
-    match program(parts) {
+    match admit_program(parts) {
         Err(error) => assert_eq!(error.code, expected),
         Ok(_) => panic!("invalid construction must refuse"),
     }
@@ -1013,7 +1183,7 @@ fn assert_state_contents(value: &Value) {
 fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
     let program = {
         let input = parts();
-        program(input).unwrap()
+        admit_program(input).unwrap()
     };
     let second = ValueArc::clone(&program);
     drop(program);
@@ -1106,7 +1276,7 @@ fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
         }
         assert_eq!(body.value_type, function.result);
     }
-    assert!(second.types().composite(key("state")).is_some());
+    assert!(composite(second.types(), &key("state")).is_some());
 }
 
 #[trace("TC-098", "IT-018-SC-03", "interface-002-AC-2")]
@@ -1124,7 +1294,7 @@ fn missing_and_mistyped_fourth_entry_refuse_before_any_execution() {
 #[test]
 fn duplicate_source_keys_invalid_edges_and_cycles_refuse() {
     let mut duplicate = parts();
-    duplicate.functions[1].key = duplicate.functions[0].key.clone();
+    duplicate.functions[1].key = key("init");
     refused(duplicate, ProgramRefusalCode::DuplicateKey);
     let mut invalid = parts();
     invalid.functions[0].body = ExpressionId(100);
@@ -1158,7 +1328,7 @@ fn argument_ownership_is_checked_through_the_expression_closure() {
     wrong.expressions[0] = Expression {
         key: key("foreign-argument"),
         body_path: vec![],
-        value_type: wrong.layout.state.value_type.clone(),
+        value_type: copy_type(&wrong.layout.state.value_type),
         operation: Operation::Argument {
             function: FunctionId(1),
             position: 0,
@@ -1173,7 +1343,7 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
     let mut full_width = parts();
     full_width.layout.counter_width_bits = 64;
     full_width.layout.max_reading_gap = u64::MAX;
-    assert!(program(full_width).is_ok());
+    assert!(admit_program(full_width).is_ok());
     for width in [0, 65] {
         let mut wrong = parts();
         wrong.layout.counter_width_bits = width;
@@ -1183,7 +1353,7 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
     wrong.layout.max_reading_gap = 65536;
     refused(wrong, ProgramRefusalCode::InvalidLayout);
     let mut wrong = parts();
-    wrong.layout.uncertainty = Rational::from_integer(Integer::from(-1_i64));
+    wrong.layout.uncertainty = integer_rational(Integer::from(-1_i64));
     refused(wrong, ProgramRefusalCode::InvalidLayout);
     let mut wrong = parts();
     wrong.layout.time_dimension = key("Length");
@@ -1194,9 +1364,12 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
 #[test]
 fn compatible_entry_roles_may_share_one_function() {
     let mut input = parts();
-    input.layout.scope = input.layout.inputs.clone();
+    input.layout.scope = TypeBinding {
+        key: key("inputs"),
+        value_type: copy_type(&input.layout.inputs.value_type),
+    };
     input.layout.entries.on_watermark = input.layout.entries.on_event;
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     assert_eq!(
         program.layout().entries.on_event,
         program.layout().entries.on_watermark
@@ -1207,17 +1380,17 @@ fn compatible_entry_roles_may_share_one_function() {
 #[test]
 fn shared_expression_nodes_and_distinct_inline_paths_are_not_cycles_or_duplicate_keys() {
     let mut input = parts();
-    let original = input.expressions[0].key.clone();
+    let original = key("init");
     input.expressions.push(Expression {
-        key: original.clone(),
+        key: key("init"),
         body_path: vec![1],
         value_type: ValueType::Boolean,
         operation: Operation::Literal(Value::Boolean(true)),
     });
     input.expressions.push(Expression {
-        key: original.clone(),
+        key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::If {
             condition: ExpressionId(4),
             when_true: ExpressionId(0),
@@ -1225,7 +1398,7 @@ fn shared_expression_nodes_and_distinct_inline_paths_are_not_cycles_or_duplicate
         },
     });
     input.functions[0].body = ExpressionId(5);
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     assert_eq!(program.expression(ExpressionId(0)).unwrap().key, original);
     assert_eq!(program.expression(ExpressionId(5)).unwrap().body_path, [2]);
 }
@@ -1250,7 +1423,7 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
                 input.expressions.push(Expression {
                     key: key("init"),
                     body_path: vec![position + 1],
-                    value_type: input.layout.state.value_type.clone(),
+                    value_type: copy_type(&input.layout.state.value_type),
                     operation: Operation::If {
                         condition: ExpressionId(4),
                         when_true: previous,
@@ -1260,7 +1433,7 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = program(input).unwrap();
+            let program = admit_program(input).unwrap();
             assert_eq!(program.function(FunctionId(0)).unwrap().body, previous);
         })
         .unwrap()
@@ -1271,12 +1444,12 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn exact_activation_capacity_includes_zero_and_values_above_host_width() {
-    let zero = program(parts()).unwrap();
+    let zero = admit_program(parts()).unwrap();
     assert_eq!(zero.layout().activation_capacity, Integer::zero());
     let mut large = parts();
-    let capacity = Integer::from(u64::MAX).add(&Integer::one());
-    large.layout.activation_capacity = capacity.clone();
-    let retained = program(large).unwrap();
+    let capacity = Integer::from(i128::from(u64::MAX) + 1);
+    large.layout.activation_capacity = Integer::from(i128::from(u64::MAX) + 1);
+    let retained = admit_program(large).unwrap();
     assert_eq!(retained.layout().activation_capacity, capacity);
     let mut invalid = parts();
     invalid.layout.activation_capacity = Integer::from(-1_i64);
@@ -1287,7 +1460,7 @@ fn exact_activation_capacity_includes_zero_and_values_above_host_width() {
 #[test]
 fn duplicate_expression_locations_and_each_call_or_if_child_refuse() {
     let mut duplicate = parts();
-    duplicate.expressions[1].key = duplicate.expressions[0].key.clone();
+    duplicate.expressions[1].key = key("init");
     duplicate.expressions[1].body_path = duplicate.expressions[0].body_path.clone();
     refused(duplicate, ProgramRefusalCode::DuplicateKey);
     for (function, arguments) in [
@@ -1316,7 +1489,7 @@ fn duplicate_expression_locations_and_each_call_or_if_child_refuse() {
         invalid.expressions.push(Expression {
             key: key("bad-if"),
             body_path: vec![],
-            value_type: invalid.layout.step_result.value_type.clone(),
+            value_type: copy_type(&invalid.layout.step_result.value_type),
             operation: Operation::If {
                 condition,
                 when_true,
@@ -1332,7 +1505,8 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
     for (label, scale, affine) in [("negative-tick", -1_i64, false), ("affine-tick", 1, true)] {
         let mut input = parts();
         input.layout.tick_unit = key(label);
-        let program = program(input).expect("retain admitted Time unit without extra restrictions");
+        let program =
+            admit_program(input).expect("retain admitted Time unit without extra restrictions");
         let id = program
             .types()
             .units()
@@ -1346,7 +1520,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
         assert_eq!(retained.dimension_node(), key("Time"));
         assert_eq!(
             retained.canonical().scale(),
-            &Rational::from_integer(Integer::from(scale))
+            &integer_rational(Integer::from(scale))
         );
         assert_eq!(retained.is_affine(), affine);
     }
@@ -1355,11 +1529,9 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn closed_state_retains_event_position_after_ordered_buffers() {
-    let program = program(parts_for(FixtureState::Buffered)).unwrap();
-    let CompositeShape::Record(fields) = program
-        .types()
-        .composite(key("state-buffered"))
-        .unwrap()
+    let program = admit_program(parts_for(FixtureState::Buffered)).unwrap();
+    let CompositeShape::Record(fields) = composite(program.types(), &key("state-buffered"))
+        .expect("buffered State declaration exists")
         .shape()
     else {
         panic!("State record");
@@ -1417,7 +1589,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
                 capacity: Integer::one(),
             }];
         }
-        let Err(error) = program(input) else {
+        let Err(error) = admit_program(input) else {
             panic!("malformed State must refuse: {name}");
         };
         assert_eq!(error.code, ProgramRefusalCode::TypeMismatch, "{name}");
@@ -1432,7 +1604,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn state_without_event_position_has_no_compatibility_path() {
-    let Err(error) = program(parts_for(FixtureState::MissingPosition)) else {
+    let Err(error) = admit_program(parts_for(FixtureState::MissingPosition)) else {
         panic!("a fully typed closure without event_position must refuse");
     };
     assert_eq!(error.code, ProgramRefusalCode::TypeMismatch);
@@ -1453,7 +1625,7 @@ fn execution_budget() -> StepBudget {
 #[trace("TC-098", "IT-018-SC-05", "interface-003-AC-1")]
 #[test]
 fn executor_build_retains_owner_and_initializes_independent_state_slots() {
-    let program = program(parts()).unwrap();
+    let program = admit_program(parts()).unwrap();
     let first = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -1494,7 +1666,7 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         ),
     ] {
         let failure = match build(BuildPlan {
-            program: program(parts()).unwrap(),
+            program: admit_program(parts()).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -1504,7 +1676,7 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         assert_eq!(failure.resource.unwrap().resource, resource);
     }
     let mut monitor = build(BuildPlan {
-        program: program(parts()).unwrap(),
+        program: admit_program(parts()).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1536,7 +1708,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![1],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::Call {
             function: FunctionId(0),
             arguments: vec![],
@@ -1553,7 +1725,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::If {
             condition,
             when_true: ExpressionId(0),
@@ -1562,7 +1734,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     });
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1576,7 +1748,7 @@ fn executor_wrong_initializer_result_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -1620,7 +1792,7 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
                 input.expressions.push(Expression {
                     key: key("init"),
                     body_path: vec![position + 1],
-                    value_type: input.layout.state.value_type.clone(),
+                    value_type: copy_type(&input.layout.state.value_type),
                     operation: Operation::If {
                         condition,
                         when_true: previous,
@@ -1630,7 +1802,7 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = program(input).unwrap();
+            let program = admit_program(input).unwrap();
             let failure = match build(BuildPlan {
                 program: ValueArc::clone(&program),
                 budget: StepBudget {
@@ -1658,33 +1830,32 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
 #[test]
 fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
     let mut input = parts();
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let Value::Composite(value) = (match &input.expressions[0].operation {
         Operation::Literal(value) => value,
         _ => panic!("initializer literal"),
     }) else {
         panic!("State");
     };
-    let alternate = input
-        .types
-        .record(
-            key("state"),
-            vec![
-                (
-                    "now",
-                    FieldValue::Present(Value::Integer(Integer::from(99_u64))),
-                ),
-                ("history_start", value.slots()[1].clone()),
-                ("activations", value.slots()[2].clone()),
-                ("event_position", value.slots()[3].clone()),
-            ],
-        )
-        .unwrap();
+    let alternate = record_value(
+        &input.types,
+        key("state"),
+        vec![
+            (
+                "now",
+                FieldValue::Present(Value::Integer(Integer::from(99_u64))),
+            ),
+            ("history_start", share_field(&value.slots()[1])),
+            ("activations", share_field(&value.slots()[2])),
+            ("event_position", share_field(&value.slots()[3])),
+        ],
+    )
+    .unwrap();
     input.expressions.extend([
         Expression {
             key: key("pass-second"),
             body_path: vec![0],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Argument {
                 function: FunctionId(4),
                 position: 1,
@@ -1693,7 +1864,7 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("pass-state"),
             body_path: vec![0],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Argument {
                 function: FunctionId(5),
                 position: 0,
@@ -1702,13 +1873,13 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("init"),
             body_path: vec![1],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Literal(alternate),
         },
         Expression {
             key: key("init"),
             body_path: vec![2],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Call {
                 function: FunctionId(5),
                 arguments: vec![ExpressionId(6)],
@@ -1717,7 +1888,7 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("init"),
             body_path: vec![3],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Call {
                 function: FunctionId(4),
                 arguments: vec![ExpressionId(0), ExpressionId(7)],
@@ -1727,20 +1898,20 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
     input.functions.extend([
         Function {
             key: key("pass-second"),
-            parameters: vec![state.clone(), state.clone()],
-            result: state.clone(),
+            parameters: vec![copy_type(&state), copy_type(&state)],
+            result: copy_type(&state),
             body: ExpressionId(4),
         },
         Function {
             key: key("pass-state"),
-            parameters: vec![state.clone()],
+            parameters: vec![copy_type(&state)],
             result: state,
             body: ExpressionId(5),
         },
     ]);
     input.functions[0].body = ExpressionId(8);
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1766,7 +1937,7 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
         arguments: vec![],
     };
     let failure = match build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: StepBudget {
             stack_frames: 32,
             ..execution_budget()
@@ -1782,12 +1953,12 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
 
 fn membership_probe_parts() -> ProgramParts {
     let mut input = parts();
-    let option_integer = ValueType::option(ValueType::Integer);
+    let option_integer = option_value_type(ValueType::Integer);
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![1],
         value_type: option_integer,
-        operation: Operation::Literal(filament_exact::OptionValue::from_admitted(
+        operation: Operation::Literal(form_option(
             ValueType::Integer,
             Some(Value::Integer(Integer::one())),
         )),
@@ -1795,7 +1966,7 @@ fn membership_probe_parts() -> ProgramParts {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::Call {
             function: FunctionId(4),
             arguments: vec![ExpressionId(4)],
@@ -1803,8 +1974,8 @@ fn membership_probe_parts() -> ProgramParts {
     });
     input.functions.push(Function {
         key: key("option-probe"),
-        parameters: vec![ValueType::option(ValueType::Boolean)],
-        result: input.layout.state.value_type.clone(),
+        parameters: vec![option_value_type(ValueType::Boolean)],
+        result: copy_type(&input.layout.state.value_type),
         body: ExpressionId(0),
     });
     input.functions[0].body = ExpressionId(5);
@@ -1815,7 +1986,7 @@ fn membership_probe_parts() -> ProgramParts {
 #[test]
 fn executor_public_membership_accepts_the_original_native_argument() {
     let monitor = build(BuildPlan {
-        program: program(membership_probe_parts()).unwrap(),
+        program: admit_program(membership_probe_parts()).unwrap(),
         budget: execution_budget(),
     })
     .expect("native argument admission completes under the caller's bounds");
@@ -1849,21 +2020,20 @@ fn state_at(input: &ProgramParts, now: u64) -> Value {
     let Operation::Literal(Value::Composite(state)) = &input.expressions[0].operation else {
         panic!("state literal");
     };
-    input
-        .types
-        .record(
-            key("state"),
-            vec![
-                (
-                    "now",
-                    FieldValue::Present(Value::Integer(Integer::from(now))),
-                ),
-                ("history_start", state.slots()[1].clone()),
-                ("activations", state.slots()[2].clone()),
-                ("event_position", state.slots()[3].clone()),
-            ],
-        )
-        .unwrap()
+    record_value(
+        &input.types,
+        key("state"),
+        vec![
+            (
+                "now",
+                FieldValue::Present(Value::Integer(Integer::from(now))),
+            ),
+            ("history_start", share_field(&state.slots()[1])),
+            ("activations", share_field(&state.slots()[2])),
+            ("event_position", share_field(&state.slots()[3])),
+        ],
+    )
+    .unwrap()
 }
 
 fn assert_now(monitor: &filament_contract_runtime::monitor::Monitor, expected: u64) {
@@ -1880,7 +2050,7 @@ fn one_lexical_binding() -> ProgramParts {
     let mut input = lexical_base();
     let value = state_at(&input, 99);
     input.expressions[0].operation = Operation::Literal(value);
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let binding = LocalId {
         function: FunctionId(0),
         position: 0,
@@ -1888,7 +2058,7 @@ fn one_lexical_binding() -> ProgramParts {
     let read = lexical_expression(
         &mut input,
         "lexical-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Local(binding),
     );
     let body = lexical_expression(
@@ -1912,16 +2082,16 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
     let local = ExpressionId(4);
     let let_body = input.functions[0].body;
     let original_local = (
-        input.expressions[local.0].key.clone(),
+        key("lexical-init"),
         input.expressions[local.0].body_path.clone(),
     );
     let original_let = (
-        input.expressions[let_body.0].key.clone(),
+        key("lexical-init"),
         input.expressions[let_body.0].body_path.clone(),
     );
     assert_eq!(original_local.0, key("lexical-init"));
     assert_eq!(original_let.0, key("lexical-init"));
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let retained_local = program.expression(local).unwrap();
     assert_eq!(
         (&retained_local.key, &retained_local.body_path),
@@ -1971,7 +2141,7 @@ fn lexical_missing_duplicate_sparse_and_foreign_declarations_refuse() {
                 input.functions[0].body = ExpressionId(4);
             }
             1 => {
-                let state = input.layout.state.value_type.clone();
+                let state = copy_type(&input.layout.state.value_type);
                 lexical_expression(
                     &mut input,
                     "lexical-init",
@@ -2009,7 +2179,7 @@ fn lexical_missing_duplicate_sparse_and_foreign_declarations_refuse() {
 fn lexical_unselected_branch_does_not_activate_a_local() {
     for selected in [true, false] {
         let mut input = one_lexical_binding();
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let condition = lexical_expression(
             &mut input,
             "lexical-init",
@@ -2019,7 +2189,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
         let read = lexical_expression(
             &mut input,
             "lexical-init",
-            state.clone(),
+            copy_type(&state),
             Operation::Local(LocalId {
                 function: FunctionId(0),
                 position: 0,
@@ -2037,7 +2207,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
         );
         input.functions[0].body = root;
         let result = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         });
         if selected {
@@ -2063,7 +2233,7 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -2084,7 +2254,7 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
 
 fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let mut input = lexical_base();
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let outer_value = state_at(&input, 99);
     let inner_value = state_at(&input, 22);
     let owner = "lexical-helper";
@@ -2104,26 +2274,31 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let outer = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(outer_value),
     );
     let inner = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(inner_value),
     );
     let selected = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: argument,
             when_true: outer,
             when_false: inner,
         },
     );
-    let read = lexical_expression(&mut input, owner, state.clone(), Operation::Local(binding));
+    let read = lexical_expression(
+        &mut input,
+        owner,
+        copy_type(&state),
+        Operation::Local(binding),
+    );
     let no = lexical_expression(
         &mut input,
         owner,
@@ -2133,7 +2308,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let recursive = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Call {
             function: FunctionId(4),
             arguments: vec![no],
@@ -2143,7 +2318,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let bound = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding,
                 value: selected,
@@ -2153,7 +2328,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::If {
                 condition: argument,
                 when_true: bound,
@@ -2164,7 +2339,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let ignored = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding: LocalId {
                     function: FunctionId(4),
@@ -2177,7 +2352,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let continuation = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::If {
                 condition: argument,
                 when_true: ignored,
@@ -2187,7 +2362,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding,
                 value: selected,
@@ -2198,7 +2373,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     input.functions.push(Function {
         key: key(owner),
         parameters: vec![ValueType::Boolean],
-        result: state.clone(),
+        result: copy_type(&state),
         body,
     });
     let yes = lexical_expression(
@@ -2224,7 +2399,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
 #[test]
 fn lexical_recursive_return_restores_the_outer_binding() {
     let monitor = build(BuildPlan {
-        program: program(recursive_local_parts(false)).unwrap(),
+        program: admit_program(recursive_local_parts(false)).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2235,7 +2410,7 @@ fn lexical_recursive_return_restores_the_outer_binding() {
 #[test]
 fn lexical_recursive_invocation_cannot_capture_a_callers_active_local() {
     let failure = match build(BuildPlan {
-        program: program(recursive_local_parts(true)).unwrap(),
+        program: admit_program(recursive_local_parts(true)).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -2259,13 +2434,13 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
         .spawn(|| {
             let depth = 2_000;
             let mut input = lexical_base();
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let mut previous = ExpressionId(0);
             for position in 0..depth {
                 previous = lexical_expression(
                     &mut input,
                     "lexical-init",
-                    state.clone(),
+                    copy_type(&state),
                     Operation::Let {
                         binding: LocalId {
                             function: FunctionId(0),
@@ -2277,7 +2452,7 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
                 );
             }
             input.functions[0].body = previous;
-            let program = program(input).unwrap();
+            let program = admit_program(input).unwrap();
             let stopped = match build(BuildPlan {
                 program: ValueArc::clone(&program),
                 budget: StepBudget {
@@ -2312,7 +2487,7 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
 #[trace("TC-098", "IT-018-SC-06", "interface-004-AC-4")]
 #[test]
 fn lexical_recursive_shadow_counts_the_retained_caller_operand() {
-    let program = program(recursive_local_parts(false)).unwrap();
+    let program = admit_program(recursive_local_parts(false)).unwrap();
     let stopped = match build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: StepBudget {
@@ -2351,7 +2526,7 @@ fn boolean_parts(which: BooleanProbe, left: bool, right: bool) -> (ProgramParts,
     let mut input = parts();
     input.functions[0].key = key("boolean-init");
     input.expressions[0].key = key("boolean-init");
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let yes = state_at(&input, 99);
     let no = state_at(&input, 22);
     let owner = "boolean-init";
@@ -2373,8 +2548,13 @@ fn boolean_parts(which: BooleanProbe, left: bool, right: bool) -> (ProgramParts,
         BooleanProbe::Or => Operation::BooleanOr { left, right },
     };
     let result = lexical_expression(&mut input, owner, ValueType::Boolean, operation);
-    let yes = lexical_expression(&mut input, owner, state.clone(), Operation::Literal(yes));
-    let no = lexical_expression(&mut input, owner, state.clone(), Operation::Literal(no));
+    let yes = lexical_expression(
+        &mut input,
+        owner,
+        copy_type(&state),
+        Operation::Literal(yes),
+    );
+    let no = lexical_expression(&mut input, owner, copy_type(&state), Operation::Literal(no));
     let root = lexical_expression(
         &mut input,
         owner,
@@ -2406,7 +2586,7 @@ fn boolean_native_values_follow_independent_truth_tables() {
     ] {
         let (input, _) = boolean_parts(which, left, right);
         let monitor = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2446,7 +2626,7 @@ fn boolean_right_recursion_is_observable_only_when_selected() {
             _ => panic!("binary probe"),
         }
         let outcome = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: StepBudget {
                 stack_frames: 32,
                 ..execution_budget()
@@ -2485,7 +2665,7 @@ fn boolean_non_boolean_operands_and_result_refuse_before_execution() {
                 *right = ExpressionId(0);
             }
             2 => {
-                input.expressions[result.0].value_type = input.layout.state.value_type.clone();
+                input.expressions[result.0].value_type = copy_type(&input.layout.state.value_type);
                 input.functions[0].body = result;
             }
             _ => unreachable!(),
@@ -2515,7 +2695,7 @@ fn boolean_operating_stops_are_never_boolean_results() {
     ] {
         let (input, _) = boolean_parts(BooleanProbe::Not, true, false);
         let failure = match build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -2533,17 +2713,14 @@ fn tuple_parts(position: usize) -> (ProgramParts, ExpressionId) {
     input.expressions[0].key = key("tuple-init");
     let first = state_at(&input, 11);
     let second = state_at(&input, 99);
-    let tuple = input
-        .types
-        .tuple(key("state-pair"), vec![first, second])
-        .unwrap();
+    let tuple = tuple_value(&input.types, key("state-pair"), vec![first, second]).unwrap();
     let literal = lexical_expression(
         &mut input,
         "tuple-init",
         ValueType::Composite(key("state-pair")),
         Operation::Literal(tuple),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "tuple-init",
@@ -2562,7 +2739,7 @@ fn tuple_parts(position: usize) -> (ProgramParts, ExpressionId) {
 fn tuple_projected_state_outlives_the_temporary_owner_in_declared_position_order() {
     for (position, expected) in [(0, 11), (1, 99)] {
         let (input, literal) = tuple_parts(position);
-        let program = program(input).unwrap();
+        let program = admit_program(input).unwrap();
         let monitor = build(BuildPlan {
             program,
             budget: execution_budget(),
@@ -2634,8 +2811,8 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
         &input.expressions[projection.0].key,
         &input.expressions[projection.0].body_path,
     );
-    let source = (source.0.clone(), source.1.clone());
-    let program = program(input).unwrap();
+    let source = (key("tuple-init"), source.1.clone());
+    let program = admit_program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("tuple-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
@@ -2679,17 +2856,16 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
             let depth = 2_000;
             let (mut input, _) = tuple_parts(0);
             let tuple_type = ValueType::Composite(key("bool-pair"));
-            let tuple = input
-                .types
-                .tuple(
-                    key("bool-pair"),
-                    vec![Value::Boolean(true), Value::Boolean(false)],
-                )
-                .unwrap();
+            let tuple = tuple_value(
+                &input.types,
+                key("bool-pair"),
+                vec![Value::Boolean(true), Value::Boolean(false)],
+            )
+            .unwrap();
             let literal = lexical_expression(
                 &mut input,
                 "tuple-init",
-                tuple_type.clone(),
+                copy_type(&tuple_type),
                 Operation::Literal(tuple),
             );
             let mut previous = lexical_expression(
@@ -2702,7 +2878,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 let selected = lexical_expression(
                     &mut input,
                     "tuple-init",
-                    tuple_type.clone(),
+                    copy_type(&tuple_type),
                     Operation::If {
                         condition: previous,
                         when_true: literal,
@@ -2719,7 +2895,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                     },
                 );
             }
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let root = lexical_expression(
                 &mut input,
                 "tuple-init",
@@ -2731,7 +2907,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 },
             );
             input.functions[0].body = root;
-            let program = program(input).unwrap();
+            let program = admit_program(input).unwrap();
             let stopped = match build(BuildPlan {
                 program: ValueArc::clone(&program),
                 budget: StepBudget {
@@ -2775,30 +2951,29 @@ fn record_parts(member: &str) -> (ProgramParts, ExpressionId) {
     let mut input = parts();
     input.functions[0].key = key("record-init");
     input.expressions[0].key = key("record-init");
-    let holder = input
-        .types
-        .record(
-            key("state-holder"),
-            vec![
-                ("right_state", FieldValue::Present(state_at(&input, 99))),
-                ("left_state", FieldValue::Present(state_at(&input, 11))),
-            ],
-        )
-        .unwrap();
+    let holder = record_value(
+        &input.types,
+        key("state-holder"),
+        vec![
+            ("right_state", FieldValue::Present(state_at(&input, 99))),
+            ("left_state", FieldValue::Present(state_at(&input, 11))),
+        ],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "record-init",
         ValueType::Composite(key("state-holder")),
         Operation::Literal(holder),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "record-init",
         state,
         Operation::RecordField {
             value: literal,
-            member: MemberId::new(MemberOwner::Node(key("state-holder")), member).unwrap(),
+            member: member_id(MemberOwner::Node(key("state-holder")), member).unwrap(),
         },
     );
     input.functions[0].body = root;
@@ -2811,7 +2986,7 @@ fn record_members_retain_declared_identity_and_original_value_owners() {
     for (member, expected) in [("left_state", 11), ("right_state", 99)] {
         let (input, literal) = record_parts(member);
         let monitor = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2839,36 +3014,35 @@ fn record_members_refuse_wrong_owner_missing_member_tuple_and_wrong_result() {
             0 => {
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state")), "left_state").unwrap(),
+                    member: member_id(MemberOwner::Node(key("state")), "left_state").unwrap(),
                 }
             }
             1 => {
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state-holder")), "missing")
-                        .unwrap(),
+                    member: member_id(MemberOwner::Node(key("state-holder")), "missing").unwrap(),
                 }
             }
             2 => {
                 input.expressions[literal.0].value_type = ValueType::Composite(key("state-pair"));
                 input.expressions[literal.0].operation = Operation::Literal(
-                    input
-                        .types
-                        .tuple(
-                            key("state-pair"),
-                            vec![state_at(&input, 0), state_at(&input, 1)],
-                        )
-                        .unwrap(),
+                    tuple_value(
+                        &input.types,
+                        key("state-pair"),
+                        vec![state_at(&input, 0), state_at(&input, 1)],
+                    )
+                    .unwrap(),
                 );
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state-pair")), "left_state")
-                        .unwrap(),
+                    member: member_id(MemberOwner::Node(key("state-pair")), "left_state").unwrap(),
                 };
             }
             _ => input.expressions[root.0].value_type = ValueType::Boolean,
         }
-        let failure = program(input).err().expect("invalid member must refuse");
+        let failure = admit_program(input)
+            .err()
+            .expect("invalid member must refuse");
         assert_eq!(
             failure.code,
             if case < 2 {
@@ -2889,13 +3063,13 @@ fn record_member_addresses_consume_scratch_before_returning_state() {
         &input.expressions[projection.0].key,
         &input.expressions[projection.0].body_path,
     );
-    let source = (source.0.clone(), source.1.clone());
-    let program = program(input).unwrap();
+    let source = (key("record-init"), source.1.clone());
+    let program = admit_program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("record-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
     assert!(
-        matches!(&retained.operation, Operation::RecordField { value, member } if *value == literal && member == &MemberId::new(MemberOwner::Node(key("state-holder")), "left_state").unwrap())
+        matches!(&retained.operation, Operation::RecordField { value, member } if *value == literal && member == &member_id(MemberOwner::Node(key("state-holder")), "left_state").unwrap())
     );
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
@@ -2921,22 +3095,21 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
     let Value::Composite(state) = source else {
         panic!("state fixture");
     };
-    let activations = state.slots().get(2).unwrap().clone();
-    let optional = input
-        .types
-        .record(
-            key("state-optional-position"),
-            vec![
-                ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
-                (
-                    "history_start",
-                    FieldValue::Present(Value::Integer(Integer::zero())),
-                ),
-                ("activations", activations),
-                ("event_position", FieldValue::Absent),
-            ],
-        )
-        .unwrap();
+    let activations = share_field(state.slots().get(2).unwrap());
+    let optional = record_value(
+        &input.types,
+        key("state-optional-position"),
+        vec![
+            ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
+            (
+                "history_start",
+                FieldValue::Present(Value::Integer(Integer::zero())),
+            ),
+            ("activations", activations),
+            ("event_position", FieldValue::Absent),
+        ],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "record-init",
@@ -2949,7 +3122,7 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
         ValueType::Integer,
         Operation::RecordField {
             value: literal,
-            member: MemberId::new(
+            member: member_id(
                 MemberOwner::Node(key("state-optional-position")),
                 "event_position",
             )
@@ -2957,7 +3130,7 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
         },
     );
     assert_eq!(
-        program(input)
+        admit_program(input)
             .err()
             .expect("required projection refuses optional field")
             .code,
@@ -2972,16 +3145,15 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
     // controlled native diagnostics, not real-producer temporal qualification.
     let (mut input, literal) = tuple_parts(1);
     input.expressions[literal.0].operation = Operation::Literal(
-        input
-            .types
-            .tuple(
-                key("state-pair-child"),
-                vec![state_at(&input, 11), state_at(&input, 99)],
-            )
-            .unwrap(),
+        tuple_value(
+            &input.types,
+            key("state-pair-child"),
+            vec![state_at(&input, 11), state_at(&input, 99)],
+        )
+        .unwrap(),
     );
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2990,13 +3162,12 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
     let mut input = parts();
     input.functions[0].key = key("tuple-init");
     input.expressions[0].key = key("tuple-init");
-    let pair = input
-        .types
-        .tuple(
-            key("bounded-integer-pair"),
-            vec![Value::Integer(Integer::from(7_u64)), Value::Boolean(true)],
-        )
-        .unwrap();
+    let pair = tuple_value(
+        &input.types,
+        key("bounded-integer-pair"),
+        vec![Value::Integer(Integer::from(7_u64)), Value::Boolean(true)],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "tuple-init",
@@ -3012,7 +3183,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
             position: 0,
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "tuple-init",
@@ -3027,7 +3198,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
         },
     );
     input.functions[0].body = root;
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let monitor = build(BuildPlan {
         program,
         budget: execution_budget(),
@@ -3043,18 +3214,17 @@ fn record_dynamic_declaration_uses_its_own_order() {
         let (mut input, literal) = record_parts(member);
         // Native edge is controlled; these are the original source-declared shapes.
         input.expressions[literal.0].operation = Operation::Literal(
-            input
-                .types
-                .record(
-                    key("state-holder-child"),
-                    vec![
-                        ("left_state", FieldValue::Present(state_at(&input, 11))),
-                        ("right_state", FieldValue::Present(state_at(&input, 99))),
-                    ],
-                )
-                .unwrap(),
+            record_value(
+                &input.types,
+                key("state-holder-child"),
+                vec![
+                    ("left_state", FieldValue::Present(state_at(&input, 11))),
+                    ("right_state", FieldValue::Present(state_at(&input, 99))),
+                ],
+            )
+            .unwrap(),
         );
-        let program = program(input).unwrap();
+        let program = admit_program(input).unwrap();
         let monitor = build(BuildPlan {
             program,
             budget: execution_budget(),
@@ -3069,7 +3239,7 @@ fn scalar_literal(input: &mut ProgramParts, value: &str) -> ExpressionId {
         input,
         "scalar-init",
         ValueType::Integer,
-        Operation::Literal(Value::Integer(value.parse().unwrap())),
+        Operation::Literal(Value::Integer(parse_integer(value))),
     )
 }
 
@@ -3127,18 +3297,18 @@ fn scalar_result_parts(case: usize, left: &str, right: &str, expected: &str) -> 
             right: upper,
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(&input, 99);
     let good = lexical_expression(
         &mut input,
         "scalar-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(good),
     );
     let result = lexical_expression(
         &mut input,
         "scalar-init",
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: equal,
             when_true: good,
@@ -3189,7 +3359,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
         ),
     ] {
         let monitor = build(BuildPlan {
-            program: program(scalar_result_parts(operation, left, right, expected)).unwrap(),
+            program: admit_program(scalar_result_parts(operation, left, right, expected)).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -3201,7 +3371,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
 #[test]
 fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_value() {
     let input = scalar_result_parts(0, "1", "2", "3");
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan { program, budget })
@@ -3254,12 +3424,12 @@ fn integer_order_relations_follow_independent_three_way_truth_rows() {
                     right,
                 },
             );
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let good = state_at(&input, 99);
             let good = lexical_expression(
                 &mut input,
                 "scalar-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::Literal(good),
             );
             let root = lexical_expression(
@@ -3274,7 +3444,7 @@ fn integer_order_relations_follow_independent_three_way_truth_rows() {
             );
             input.functions[0].body = root;
             let monitor = build(BuildPlan {
-                program: program(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap();
@@ -3295,7 +3465,7 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
     arithmetic.value_type =
         ValueType::Int(integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap());
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -3313,15 +3483,15 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
         panic!("typed semantic scalar refusal");
     };
     assert_eq!(
-        target,
-        integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap()
+        target.as_ref(),
+        &integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap()
     );
 }
 
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-2")]
 #[test]
 fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
-    let program = program(scalar_result_parts(0, "1", "2", "3")).unwrap();
+    let program = admit_program(scalar_result_parts(0, "1", "2", "3")).unwrap();
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 2;
     let failure = build(BuildPlan {
@@ -3344,7 +3514,7 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
         ValueType::Boolean,
         Operation::Literal(Value::Boolean(false)),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "scalar-init",
@@ -3361,7 +3531,7 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     budget.scalar.value_occurrences = 0;
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         })
         .unwrap(),
@@ -3372,7 +3542,7 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-3")]
 #[test]
 fn integer_computed_canonical_values_consume_explicit_scratch() {
-    let program = program(scalar_result_parts(3, "1", "0", "-1")).unwrap();
+    let program = admit_program(scalar_result_parts(3, "1", "0", "-1")).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
     let failure = build(BuildPlan {
@@ -3432,7 +3602,7 @@ fn integer_operations_refuse_noninteger_operands_and_wrong_result_annotations() 
             }
         }
         assert_eq!(
-            program(input)
+            admit_program(input)
                 .err()
                 .expect("bad scalar annotation must refuse before execution")
                 .code,
@@ -3468,7 +3638,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -3503,7 +3673,7 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
     let FieldValue::Present(activations) = state.slots().get(2).unwrap() else {
         panic!("original activations");
     };
-    let activations = activations.clone();
+    let activations = share_value(activations);
     let Value::Collection(collection) = &activations else {
         panic!("activation sequence");
     };
@@ -3514,8 +3684,8 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
         activation_type,
         Operation::Literal(activations),
     );
-    let member = |name| MemberId::new(MemberOwner::Node(key("state")), name).unwrap();
-    let state = input.layout.state.value_type.clone();
+    let member = |name| member_id(MemberOwner::Node(key("state")), name).unwrap();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "construct-init",
@@ -3538,7 +3708,7 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
 fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots() {
     let (input, activations) = constructed_state_parts();
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3560,13 +3730,13 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
     );
 
     let (mut input, pair) = tuple_parts(1);
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let first = state_at(&input, 11);
     let second = state_at(&input, 99);
     let first = lexical_expression(
         &mut input,
         "tuple-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(first),
     );
     let second = lexical_expression(&mut input, "tuple-init", state, Operation::Literal(second));
@@ -3574,7 +3744,7 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
         positions: vec![first, second],
     };
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3605,13 +3775,12 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             }
             1 => fields[0].0 = fields[3].0.clone(),
             2 => {
-                fields[0].0 =
-                    MemberId::new(MemberOwner::Node(key("scope")), "event_position").unwrap()
+                fields[0].0 = member_id(MemberOwner::Node(key("scope")), "event_position").unwrap()
             }
-            3 => fields[0].0 = MemberId::new(MemberOwner::Node(key("state")), "missing").unwrap(),
+            3 => fields[0].0 = member_id(MemberOwner::Node(key("state")), "missing").unwrap(),
             4 => {
                 for (member, _) in fields.iter_mut() {
-                    *member = MemberId::new(
+                    *member = member_id(
                         MemberOwner::Node(key("state-optional-position")),
                         member.member(),
                     )
@@ -3622,7 +3791,7 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             }
             _ => input.expressions[root.0].value_type = ValueType::Composite(key("state-pair")),
         }
-        let code = program(input)
+        let code = admit_program(input)
             .err()
             .expect("malformed constructor must not execute")
             .code;
@@ -3639,10 +3808,10 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
         let (mut input, pair) = tuple_parts(0);
         input.expressions[pair.0].operation = Operation::Tuple { positions: vec![] };
         if wrong_shape {
-            input.expressions[pair.0].value_type = input.layout.state.value_type.clone();
+            input.expressions[pair.0].value_type = copy_type(&input.layout.state.value_type);
         }
         assert_eq!(
-            program(input)
+            admit_program(input)
                 .err()
                 .expect("tuple arity and result shape are checked")
                 .code,
@@ -3683,7 +3852,7 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -3700,7 +3869,7 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
 #[test]
 fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_state() {
     let (input, _) = constructed_state_parts();
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     for case in 0..3 {
         let mut budget = execution_budget();
         match case {
@@ -3767,7 +3936,7 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
                 Operation::Literal(Value::Integer(Integer::from(99_u64))),
             )
         };
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let later = lexical_expression(
             &mut input,
             "construct-init",
@@ -3788,7 +3957,7 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
                 _ => {}
             }
         }
-        let program = program(input).unwrap();
+        let program = admit_program(input).unwrap();
         let mut budget = execution_budget();
         budget.stack_frames = 32;
         if !invalid {
@@ -3836,12 +4005,12 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
         .spawn(|| {
             let (mut input, _) = tuple_parts(0);
             let depth = 2_000_usize;
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let other = state_at(&input, 99);
             let other = lexical_expression(
                 &mut input,
                 "tuple-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::Literal(other),
             );
             let mut selected = ExpressionId(0);
@@ -3857,7 +4026,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
                 selected = lexical_expression(
                     &mut input,
                     "tuple-init",
-                    state.clone(),
+                    copy_type(&state),
                     Operation::TupleElement {
                         value: pair,
                         position: 0,
@@ -3869,7 +4038,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
             budget.stack_frames = depth.checked_mul(8).unwrap();
             budget.scratch_elements = depth.checked_mul(8).unwrap();
             let monitor = build(BuildPlan {
-                program: program(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget,
             })
             .unwrap();
@@ -3881,7 +4050,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
 }
 
 fn integer_sequence_type() -> ValueType {
-    collection_value_type(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         None,
@@ -3914,17 +4083,16 @@ fn finish_integer_equal(
         input,
         name,
         ValueType::Integer,
-        Value::Integer(expected.parse().unwrap()),
+        Value::Integer(parse_integer(expected)),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Integer),
-            EqualityOperand::typed(ValueType::Integer),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Integer),
+        EqualityOperand::typed(ValueType::Integer),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let condition = lexical_expression(
         input,
         name,
@@ -3935,9 +4103,9 @@ fn finish_integer_equal(
             checked: Box::new(checked),
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(input, 99);
-    let good = standard_literal(input, name, state.clone(), good);
+    let good = standard_literal(input, name, copy_type(&state), good);
     let root = lexical_expression(
         input,
         name,
@@ -4071,7 +4239,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
         finish_integer_equal(&mut input, "sequence-init", digits, "313");
         assert_now(
             &build(BuildPlan {
-                program: program(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -4089,7 +4257,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4120,7 +4288,7 @@ fn sequence_fold_empty_returns_declared_identity_without_executing_its_body() {
     finish_integer_equal(&mut input, "fold-init", folded, "47");
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4172,7 +4340,7 @@ fn sequence_fold_reads_lexical_captures_without_rebinding_outer_slots() {
     finish_integer_equal(&mut input, "fold-init", wrapped, "4123");
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4181,17 +4349,28 @@ fn sequence_fold_reads_lexical_captures_without_rebinding_outer_slots() {
 }
 
 fn verified_union(input: &mut ProgramParts, name: &str) -> Vec<UnionMember> {
-    let declaration = input.types.composite(key(name)).unwrap();
+    let declaration = composite(&input.types, &key(name)).expect("declared fixture composite");
     let CompositeShape::Union(members) = declaration.shape() else {
         panic!("original union")
     };
     let bindings = members
         .iter()
-        .map(|member| UnionMember::from_admitted(key(name), member.identifier()).unwrap())
+        .map(|member| union_member(key(name), member.identifier()))
         .collect::<Vec<_>>();
+    let sealed = members
+        .iter()
+        .map(|member| union_member(key(name), member.identifier()))
+        .collect::<Vec<_>>();
+    let owner = request_owner();
     input
         .types
-        .seal_union_verified(key(name), key(name), bindings.clone())
+        .seal_union_verified(
+            key(name),
+            key(name),
+            sealed,
+            &owner.bounds,
+            &owner.workspace,
+        )
         .unwrap();
     bindings
 }
@@ -4205,28 +4384,22 @@ fn verified_outcome(input: &mut ProgramParts) -> Vec<UnionMember> {
 fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
     let mut input = standard_parts("union-init");
     let bindings = verified_outcome(&mut input);
-    let failed = bindings
-        .iter()
-        .find(|member| member.identifier() == "Failed")
-        .unwrap()
-        .variant()
-        .clone();
-    let payload = input
-        .types
-        .record(
-            key("gap_payload"),
-            vec![
-                (
-                    "gap",
-                    FieldValue::Present(Value::Integer(Integer::from(99_u64))),
-                ),
-                (
-                    "max_reading_gap",
-                    FieldValue::Present(Value::Integer(Integer::from(100_u64))),
-                ),
-            ],
-        )
-        .unwrap();
+    let failed = variant_id(key("outcome"), "Failed");
+    let payload = record_value(
+        &input.types,
+        key("gap_payload"),
+        vec![
+            (
+                "gap",
+                FieldValue::Present(Value::Integer(Integer::from(99_u64))),
+            ),
+            (
+                "max_reading_gap",
+                FieldValue::Present(Value::Integer(Integer::from(100_u64))),
+            ),
+        ],
+    )
+    .unwrap();
     let payload = standard_literal(
         &mut input,
         "union-init",
@@ -4238,7 +4411,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         "union-init",
         ValueType::Composite(key("outcome")),
         Operation::Union {
-            variant: failed.clone(),
+            variant: variant_id(key("outcome"), "Failed"),
             positions: vec![payload],
         },
     );
@@ -4248,7 +4421,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         ValueType::Composite(key("gap_payload")),
         Operation::UnionPayload {
             value: union,
-            variant: failed.clone(),
+            variant: failed,
             position: 0,
         },
     );
@@ -4258,12 +4431,12 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         ValueType::Integer,
         Operation::RecordField {
             value: projected,
-            member: MemberId::new(MemberOwner::Node(key("gap_payload")), "gap").unwrap(),
+            member: member_id(MemberOwner::Node(key("gap_payload")), "gap").unwrap(),
         },
     );
     finish_integer_equal(&mut input, "union-init", gap, "99");
     let state = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -4272,24 +4445,14 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
     for positive in [true, false] {
         let mut input = standard_parts("union-init");
         let bindings = verified_outcome(&mut input);
-        let pending = bindings
-            .iter()
-            .find(|member| member.identifier() == "Pending")
-            .unwrap()
-            .variant()
-            .clone();
-        let other = bindings
-            .iter()
-            .find(|member| member.identifier() == "True")
-            .unwrap()
-            .variant()
-            .clone();
+        let pending = variant_id(key("outcome"), "Pending");
+        let other = variant_id(key("outcome"), "True");
         let value = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("outcome")),
             Operation::Union {
-                variant: pending.clone(),
+                variant: variant_id(key("outcome"), "Pending"),
                 positions: vec![],
             },
         );
@@ -4302,9 +4465,9 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
                 variant: if positive { pending } else { other },
             },
         );
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let good = state_at(&input, 99);
-        let good = standard_literal(&mut input, "union-init", state.clone(), good);
+        let good = standard_literal(&mut input, "union-init", copy_type(&state), good);
         let root = lexical_expression(
             &mut input,
             "union-init",
@@ -4317,7 +4480,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         );
         input.functions[0].body = root;
         let monitor = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4331,18 +4494,13 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
     for case in 0..3 {
         let mut input = standard_parts("union-init");
         let bindings = if case == 0 {
-            vec![UnionMember::from_admitted(key("outcome"), "Pending").unwrap()]
+            vec![union_member(key("outcome"), "Pending")]
         } else {
             verified_outcome(&mut input)
         };
-        let pending = bindings
-            .iter()
-            .find(|member| member.identifier() == "Pending")
-            .unwrap()
-            .variant()
-            .clone();
+        let pending = variant_id(key("outcome"), "Pending");
         let variant = if case == 1 {
-            filament_exact::VariantId::new(key("state"), "Pending").unwrap()
+            variant_id(key("state"), "Pending")
         } else {
             pending
         };
@@ -4358,7 +4516,7 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
             Operation::Union { variant, positions },
         );
         assert_eq!(
-            program(input)
+            admit_program(input)
                 .err()
                 .expect("unverified or malformed member cannot execute")
                 .code,
@@ -4377,31 +4535,31 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
     for guarded in [false, true] {
         let mut input = standard_parts("union-init");
         let members = verified_union(&mut input, "state-choice");
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let original = state_at(&input, 99);
-        let original = standard_literal(&mut input, "union-init", state.clone(), original);
+        let original = standard_literal(&mut input, "union-init", copy_type(&state), original);
         let chosen = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("state-choice")),
             Operation::Union {
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 positions: vec![original],
             },
         );
         let projected = lexical_expression(
             &mut input,
             "union-init",
-            state.clone(),
+            copy_type(&state),
             Operation::UnionPayload {
                 value: chosen,
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 position: 0,
             },
         );
         input.functions[0].body = projected;
         let monitor = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4417,26 +4575,37 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
         assert_eq!(filament_exact::ValueArc::strong_count(result), 2);
 
         let mut input = standard_parts("union-init");
+        let sealed_members = members
+            .iter()
+            .map(|member| union_member(key("state-choice"), member.identifier()))
+            .collect();
+        let owner = request_owner();
         input
             .types
-            .seal_union_verified(key("state-choice"), key("state-choice"), members.clone())
+            .seal_union_verified(
+                key("state-choice"),
+                key("state-choice"),
+                sealed_members,
+                &owner.bounds,
+                &owner.workspace,
+            )
             .unwrap();
         let empty = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("state-choice")),
             Operation::Union {
-                variant: members[1].variant().clone(),
+                variant: variant_id(key("state-choice"), "Empty"),
                 positions: vec![],
             },
         );
         let projected = lexical_expression(
             &mut input,
             "union-init",
-            state.clone(),
+            copy_type(&state),
             Operation::UnionPayload {
                 value: empty,
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 position: 0,
             },
         );
@@ -4447,13 +4616,13 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
                 ValueType::Boolean,
                 Operation::UnionIs {
                     value: empty,
-                    variant: members[0].variant().clone(),
+                    variant: variant_id(key("state-choice"), "Chosen"),
                 },
             );
             lexical_expression(
                 &mut input,
                 "union-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::If {
                     condition,
                     when_true: projected,
@@ -4464,7 +4633,7 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
             projected
         };
         let result = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         });
         if guarded {
@@ -4612,7 +4781,7 @@ fn recursive_sequence_fold_restores_the_callers_accumulator_and_item_slots() {
     finish_integer_equal(&mut input, "fold-init", result, "39");
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4640,7 +4809,7 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
         }
         finish_integer_equal(&mut input, "fold-init", folded, "412");
         assert_eq!(
-            program(input)
+            admit_program(input)
                 .err()
                 .expect("invalid lexical declarations cannot execute")
                 .code,
@@ -4665,7 +4834,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     );
     let folded = digits_fold(&mut input, "fold-init", sequence, 4, 0);
     finish_integer_equal(&mut input, "fold-init", folded, "41");
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     assert_now(
         &build(BuildPlan {
             program,
@@ -4684,7 +4853,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
         Operation::SequenceSize { value: sequence },
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     let failure = build(BuildPlan { program, budget })
         .err()
@@ -4700,10 +4869,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
 #[test]
 fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_state() {
-    for limit_kind in [
-        filament_exact::LimitKind::ValueOccurrences,
-        filament_exact::LimitKind::ValueOccurrences,
-    ] {
+    for occurrence_bound in [1, 0] {
         let mut input = standard_parts("sequence-init");
         let sequence = sequence_literals(&mut input, "sequence-init", &[1]);
         let size = lexical_expression(
@@ -4713,13 +4879,9 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
             Operation::SequenceSize { value: sequence },
         );
         finish_integer_equal(&mut input, "sequence-init", size, "1");
-        let program = program(input).unwrap();
+        let program = admit_program(input).unwrap();
         let mut budget = execution_budget();
-        match limit_kind {
-            filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 1,
-            filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 0,
-            _ => unreachable!("two exact retention counters"),
-        }
+        budget.scalar.value_occurrences = occurrence_bound;
         let failure = build(BuildPlan {
             program: ValueArc::clone(&program),
             budget,
@@ -4735,7 +4897,12 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
             native.site,
             filament_contract_runtime::monitor::ExecutionSite::Expression(sequence)
         );
-        assert_value_limit(&native.stop, limit_kind, 1, 2);
+        assert_value_limit(
+            &native.stop,
+            filament_exact::LimitKind::ValueOccurrences,
+            occurrence_bound,
+            occurrence_bound + 1,
+        );
         assert_now(
             &build(BuildPlan {
                 program,
@@ -4777,7 +4944,7 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         budget.stack_frames = 32;
         budget.scalar.value_occurrences = 0;
         let failure = build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         })
         .err()
@@ -4797,9 +4964,9 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
 }
 
 fn finish_boolean_condition(input: &mut ProgramParts, name: &str, condition: ExpressionId) {
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(input, 99);
-    let good = standard_literal(input, name, state.clone(), good);
+    let good = standard_literal(input, name, copy_type(&state), good);
     let root = lexical_expression(
         input,
         name,
@@ -4823,7 +4990,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         let left = standard_literal(
             &mut input,
             "equality-init",
-            bounded.clone(),
+            copy_type(&bounded),
             Value::Integer(Integer::from(7_u64)),
         );
         let right = standard_literal(
@@ -4832,15 +4999,14 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
             ValueType::Integer,
             Value::Integer(Integer::from(if equal { 7_u64 } else { 8_u64 })),
         );
-        let checked = input
-            .types
-            .check_equality(
-                EqualityOperator::Equal,
-                EqualityOperand::converted(bounded, ValueType::Integer),
-                EqualityOperand::typed(ValueType::Integer),
-                &EnumMemberIndex::default(),
-            )
-            .unwrap();
+        let checked = check_equality(
+            &input.types,
+            EqualityOperator::Equal,
+            EqualityOperand::converted(bounded, ValueType::Integer),
+            EqualityOperand::typed(ValueType::Integer),
+            &EnumMemberIndex::default(),
+        )
+        .unwrap();
         let condition = lexical_expression(
             &mut input,
             "equality-init",
@@ -4854,7 +5020,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         finish_boolean_condition(&mut input, "equality-init", condition);
         assert_now(
             &build(BuildPlan {
-                program: program(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -4862,49 +5028,36 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         );
     }
     let mut input = standard_parts("equality-init");
-    let tick = input
-        .types
-        .units()
-        .ids()
-        .find(|unit| unit.declared_key() == Some(&key("tick")))
-        .unwrap()
-        .clone();
-    let root = input
-        .types
-        .units()
-        .ids()
-        .find(|unit| unit.declared_key() == Some(&key("root-tick")))
-        .unwrap()
-        .clone();
-    let left_type = ValueType::Quantity(tick.clone());
-    let right_type = ValueType::Quantity(root.clone());
+    let tick = unit_id("tick");
+    let root = unit_id("root-tick");
+    let left_type = ValueType::Quantity(unit_id("tick"));
+    let right_type = ValueType::Quantity(unit_id("root-tick"));
     let left = standard_literal(
         &mut input,
         "equality-init",
-        left_type.clone(),
+        copy_type(&left_type),
         Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::one()),
+            integer_rational(Integer::one()),
             tick,
         )),
     );
     let right = standard_literal(
         &mut input,
         "equality-init",
-        right_type.clone(),
+        copy_type(&right_type),
         Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::one()),
+            integer_rational(Integer::one()),
             root,
         )),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::converted(left_type, right_type.clone()),
-            EqualityOperand::typed(right_type),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::converted(left_type, copy_type(&right_type)),
+        EqualityOperand::typed(right_type),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     assert_eq!(
         checked.schedule(),
         filament_semantic_value::declaration::EqualitySchedule::Quantity
@@ -4922,7 +5075,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
     finish_boolean_condition(&mut input, "equality-init", condition);
     assert_now(
         &build(BuildPlan {
-            program: program(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4933,14 +5086,19 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
 #[trace("TC-098", "IT-018-SC-13", "interface-011-AC-2")]
 #[test]
 fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
+    let owner = request_owner();
     let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
         key("capture-mode"),
         true,
         vec!["Idle".to_owned(), "Busy".to_owned()],
+        &owner.bounds,
+        &owner.workspace,
     )
-    .unwrap();
+    .expect("enum admission completes")
+    .expect("authored enum is canonical");
     let mut index = EnumMemberIndex::default();
     let mut values = Vec::new();
+    let owner = request_owner();
     for name in ["Idle", "Busy"] {
         let nodes = admitted()
             .resolved_graph()
@@ -4956,36 +5114,60 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
         };
         assert_eq!(admitted_key(&node.semantic_type), key("capture-mode"));
         let member = admitted_key(&node.node_id);
-        let value = declaration.member(name, member).unwrap();
-        index.record(value.clone());
-        values.push(value);
+        let value = declaration
+            .member(name, member.clone(), &owner.bounds, &owner.workspace)
+            .expect("enum membership completes")
+            .expect("authored enum case is declared");
+        index
+            .record(value, &owner.bounds, &owner.workspace)
+            .unwrap();
+        values.push(
+            declaration
+                .member(name, member.clone(), &owner.bounds, &owner.workspace)
+                .expect("enum membership completes")
+                .expect("authored enum case is declared"),
+        );
     }
-    let shape = filament_exact::EnumShape::new(true, values.iter().map(|value| value.variant()));
-    let ty = ValueType::Enum(shape.clone());
+    let shape = filament_exact::EnumShape::construct(
+        true,
+        values.iter().map(|value| value.variant()).collect(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
+    let ty = ValueType::Enum(shape);
     let mut programs = Vec::new();
     for same in [false, true] {
         let mut input = standard_parts("equality-init");
-        let variant = values[0].variant();
-        let first = Value::Enum(filament_exact::EnumMember::new(
-            variant.clone(),
-            shape.rank(&variant).unwrap(),
-        ));
-        let variant = values[if same { 0 } else { 1 }].variant();
-        let other = Value::Enum(filament_exact::EnumMember::new(
-            variant.clone(),
-            shape.rank(&variant).unwrap(),
-        ));
-        let left = standard_literal(&mut input, "equality-init", ty.clone(), first);
-        let right = standard_literal(&mut input, "equality-init", ty.clone(), other);
-        let checked = input
-            .types
-            .check_equality(
-                EqualityOperator::Equal,
-                EqualityOperand::typed(ty.clone()),
-                EqualityOperand::typed(ty.clone()),
-                &index,
+        let first = Value::Enum(
+            filament_exact::EnumMember::construct(
+                values[0].variant(),
+                u32::try_from(values[0].position()).unwrap(),
+                &owner.bounds,
+                &owner.workspace,
             )
-            .unwrap();
+            .unwrap(),
+        );
+        let other_value = &values[if same { 0 } else { 1 }];
+        let other = Value::Enum(
+            filament_exact::EnumMember::construct(
+                other_value.variant(),
+                u32::try_from(other_value.position()).unwrap(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .unwrap(),
+        );
+        let left = standard_literal(&mut input, "equality-init", copy_type(&ty), first);
+        let right = standard_literal(&mut input, "equality-init", copy_type(&ty), other);
+        let checked = check_equality(
+            &input.types,
+            EqualityOperator::Equal,
+            EqualityOperand::typed(copy_type(&ty)),
+            EqualityOperand::typed(copy_type(&ty)),
+            &index,
+        )
+        .unwrap();
         assert_eq!(
             checked.schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Enum
@@ -5001,7 +5183,7 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
             },
         );
         finish_boolean_condition(&mut input, "equality-init", condition);
-        programs.push((program(input).unwrap(), same));
+        programs.push((admit_program(input).unwrap(), same));
     }
     drop(index);
     drop(values);
@@ -5035,15 +5217,14 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
         ValueType::Boolean,
         Value::Boolean(true),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Boolean),
-            EqualityOperand::typed(ValueType::Boolean),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Boolean),
+        EqualityOperand::typed(ValueType::Boolean),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let equality = lexical_expression(
         &mut input,
         "equality-init",
@@ -5058,7 +5239,7 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -5073,18 +5254,13 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
 
     let mut input = standard_parts("union-init");
     let members = verified_union(&mut input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Empty")
-        .unwrap()
-        .variant()
-        .clone();
+    let variant = variant_id(key("state-choice"), "Empty");
     let empty = lexical_expression(
         &mut input,
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Empty"),
             positions: vec![],
         },
     );
@@ -5101,7 +5277,7 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -5132,15 +5308,14 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         ValueType::Boolean,
         Value::Boolean(true),
     );
-    let checked = equality_input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Boolean),
-            EqualityOperand::typed(ValueType::Boolean),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &equality_input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Boolean),
+        EqualityOperand::typed(ValueType::Boolean),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let equality = lexical_expression(
         &mut equality_input,
         "equality-init",
@@ -5152,7 +5327,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut equality_input, "equality-init", equality);
-    let equality_program = program(equality_input).unwrap();
+    let equality_program = admit_program(equality_input).unwrap();
     let failure = build(BuildPlan {
         program: ValueArc::clone(&equality_program),
         budget: StepBudget {
@@ -5182,13 +5357,8 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
 
     let mut union_input = standard_parts("union-init");
     let members = verified_union(&mut union_input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Chosen")
-        .unwrap()
-        .variant()
-        .clone();
-    let state = union_input.layout.state.value_type.clone();
+    let variant = variant_id(key("state-choice"), "Chosen");
+    let state = copy_type(&union_input.layout.state.value_type);
     let state_value = state_at(&union_input, 0);
     let payload = standard_literal(&mut union_input, "union-init", state, state_value);
     let union = lexical_expression(
@@ -5196,7 +5366,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Chosen"),
             positions: vec![payload],
         },
     );
@@ -5210,7 +5380,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut union_input, "union-init", condition);
-    let union_program = program(union_input).unwrap();
+    let union_program = admit_program(union_input).unwrap();
     let failure = build(BuildPlan {
         program: ValueArc::clone(&union_program),
         budget: StepBudget {
@@ -5246,17 +5416,12 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
 fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     let mut input = standard_parts("union-init");
     let members = verified_union(&mut input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Pair")
-        .unwrap()
-        .variant()
-        .clone();
-    let state = input.layout.state.value_type.clone();
+    let variant = variant_id(key("state-choice"), "Pair");
+    let state = copy_type(&input.layout.state.value_type);
     let first = lexical_expression(
         &mut input,
         "union-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Call {
             function: FunctionId(0),
             arguments: vec![],
@@ -5277,7 +5442,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     let second = lexical_expression(
         &mut input,
         "union-init",
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: later,
             when_true: ExpressionId(0),
@@ -5289,7 +5454,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Chosen"),
             positions: vec![first, second],
         },
     );
@@ -5308,7 +5473,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     budget.stack_frames = 32;
     budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -5321,14 +5486,14 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
 #[test]
 fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     let mut input = standard_parts("fold-init");
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let first = state_at(&input, 11);
     let last = state_at(&input, 99);
-    let first = standard_literal(&mut input, "fold-init", state.clone(), first);
-    let last = standard_literal(&mut input, "fold-init", state.clone(), last);
+    let first = standard_literal(&mut input, "fold-init", copy_type(&state), first);
+    let last = standard_literal(&mut input, "fold-init", copy_type(&state), last);
     let sequence_type = collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
-        state.clone(),
+        copy_type(&state),
         None,
     ));
     let sequence = lexical_expression(
@@ -5350,7 +5515,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     let body = lexical_expression(
         &mut input,
         "fold-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Local(item),
     );
     let root = lexical_expression(
@@ -5367,7 +5532,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     );
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5405,7 +5570,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
         Operation::Sequence { elements },
     );
     assert_eq!(
-        program(input)
+        admit_program(input)
             .err()
             .expect("sequence capability cannot stand for OrderedSet")
             .code,
@@ -5426,7 +5591,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     let failure = build(BuildPlan {
-        program: program(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -5496,7 +5661,7 @@ fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
         },
     );
     finish_integer_equal(&mut input, "fold-init", folded, "500");
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let failure = build(BuildPlan {
@@ -5591,14 +5756,19 @@ fn dispatch_parts() -> ProgramParts {
                 } else {
                     ValueType::Integer
                 };
-                lexical_expression(&mut input, owner, ty, Operation::Literal(value.clone()))
+                lexical_expression(
+                    &mut input,
+                    owner,
+                    ty,
+                    Operation::Literal(share_value(value)),
+                )
             };
             fields.push((
-                MemberId::new(MemberOwner::Node(key("state")), *name).unwrap(),
+                member_id(MemberOwner::Node(key("state")), *name).unwrap(),
                 value,
             ));
         }
-        let state_type = input.layout.state.value_type.clone();
+        let state_type = copy_type(&input.layout.state.value_type);
         let state = lexical_expression(&mut input, owner, state_type, Operation::Record { fields });
         let Operation::Literal(Value::Composite(step)) = &input.expressions[index].operation else {
             panic!("step");
@@ -5606,11 +5776,11 @@ fn dispatch_parts() -> ProgramParts {
         let FieldValue::Present(results) = &step.slots()[1] else {
             panic!("results");
         };
-        let results = results.clone();
-        let results_type = input.layout.results.value_type.clone();
+        let results = share_value(results);
+        let results_type = copy_type(&input.layout.results.value_type);
         let results =
             lexical_expression(&mut input, owner, results_type, Operation::Literal(results));
-        let step_type = input.layout.step_result.value_type.clone();
+        let step_type = copy_type(&input.layout.step_result.value_type);
         let body = lexical_expression(
             &mut input,
             owner,
@@ -5629,21 +5799,19 @@ fn dispatch_parts() -> ProgramParts {
 fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
     use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -5696,21 +5864,19 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
 fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomically() {
     use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -5789,9 +5955,9 @@ fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomical
 fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_baseline() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let state_type = input.layout.state.value_type.clone();
-    let input_type = input.layout.inputs.value_type.clone();
-    let step_type = input.layout.step_result.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
+    let input_type = copy_type(&input.layout.inputs.value_type);
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let argument = |input: &mut ProgramParts, position, ty| {
         lexical_expression(
             input,
@@ -5803,7 +5969,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
             },
         )
     };
-    let state = argument(&mut input, 0, state_type.clone());
+    let state = argument(&mut input, 0, copy_type(&state_type));
     let delta = argument(&mut input, 1, ValueType::Integer);
     let captures = argument(&mut input, 2, input_type);
     let enabled = lexical_expression(
@@ -5812,7 +5978,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
         ValueType::Boolean,
         Operation::RecordField {
             value: captures,
-            member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
     let negated = lexical_expression(
@@ -5835,7 +6001,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     let recursive = lexical_expression(
         &mut input,
         "event",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::Call {
             function: FunctionId(1),
             arguments: vec![local, delta, captures],
@@ -5845,7 +6011,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     let branch = lexical_expression(
         &mut input,
         "event",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::If {
             condition: enabled,
             when_true: recursive,
@@ -5864,17 +6030,16 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     );
     input.functions[1].body = body;
     let captures = |enabled| {
-        input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let recurse = captures(true);
     let complete = captures(false);
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 20;
     let mut monitor = build(BuildPlan {
@@ -5934,14 +6099,13 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     input.layout.counter_width_bits = 64;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -5969,7 +6133,7 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
 fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let state = lexical_expression(
         &mut input,
         "gap",
@@ -5988,7 +6152,7 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
             position: 1,
         },
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let body = lexical_expression(
         &mut input,
         "gap",
@@ -5999,14 +6163,13 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
         },
     );
     input.functions[3].body = body;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
@@ -6039,18 +6202,18 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
         "event",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: members[1].variant().clone(),
+            variant: variant_id(key("state-choice"), "Empty"),
             positions: vec![],
         },
     );
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let impossible = lexical_expression(
         &mut input,
         "event",
         state_type,
         Operation::UnionPayload {
             value: empty,
-            variant: members[0].variant().clone(),
+            variant: variant_id(key("state-choice"), "Chosen"),
             position: 0,
         },
     );
@@ -6060,15 +6223,15 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
     let FieldValue::Present(results) = &step.slots()[1] else {
         panic!("results");
     };
-    let results = results.clone();
-    let results_type = input.layout.results.value_type.clone();
+    let results = share_value(results);
+    let results_type = copy_type(&input.layout.results.value_type);
     let results = lexical_expression(
         &mut input,
         "event",
         results_type,
         Operation::Literal(results),
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let body = lexical_expression(
         &mut input,
         "event",
@@ -6078,14 +6241,13 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
         },
     );
     input.functions[1].body = body;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -6120,7 +6282,7 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
 fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     use filament_contract_runtime::monitor::{InputRefusal, Watermark};
     let mut input = dispatch_parts();
-    let scope_type = input.layout.scope.value_type.clone();
+    let scope_type = copy_type(&input.layout.scope.value_type);
     let scope = lexical_expression(
         &mut input,
         "watermark",
@@ -6136,10 +6298,10 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
         ValueType::Boolean,
         Operation::RecordField {
             value: scope,
-            member: MemberId::new(MemberOwner::Node(key("scope")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("scope")), "enabled").unwrap(),
         },
     );
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let state = lexical_expression(
         &mut input,
         "watermark",
@@ -6158,11 +6320,11 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
             position: 1,
         },
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let recursive = lexical_expression(
         &mut input,
         "watermark",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::Call {
             function: FunctionId(2),
             arguments: vec![state, boundary, scope],
@@ -6181,17 +6343,16 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     );
     input.functions[2].body = body;
     let scope = |enabled| {
-        input
-            .types
-            .record(
-                key("scope"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("scope"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let recurse = scope(true);
     let complete = scope(false);
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
@@ -6233,7 +6394,7 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
 fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let input_type = input.layout.inputs.value_type.clone();
+    let input_type = copy_type(&input.layout.inputs.value_type);
     let captures = lexical_expression(
         &mut input,
         "event",
@@ -6249,7 +6410,7 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
         ValueType::Boolean,
         Operation::RecordField {
             value: captures,
-            member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
     let sequence_type = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
@@ -6343,17 +6504,16 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
         body,
     };
     let captures = |enabled| {
-        input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let long = captures(true);
     let short = captures(false);
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let mut monitor = build(BuildPlan {
@@ -6384,21 +6544,19 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
 fn dispatch_checks_each_independent_context_component_before_executing() {
     use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -6499,24 +6657,23 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     use filament_contract_runtime::monitor::{Event, Reading};
     let first = parts();
     let second = parts();
-    let captures = first
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
+    let captures = record_value(
+        &first.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
     let Operation::Literal(Value::Composite(step)) = &first.expressions[1].operation else {
         panic!("step");
     };
     let FieldValue::Present(Value::Collection(original)) = &step.slots()[1] else {
         panic!("Results");
     };
-    let original = original.clone();
-    let first = program(first).unwrap();
+    let original = ValueArc::clone(original);
+    let first = admit_program(first).unwrap();
     let mut second_parts = second;
     second_parts.layout.subject = "foreign selected subject".into();
-    let second = program(second_parts).unwrap();
+    let second = admit_program(second_parts).unwrap();
     let first_identity = ValueArc::as_ptr(&first);
     let mut first_monitor = build(BuildPlan {
         program: ValueArc::clone(&first),
@@ -6537,7 +6694,7 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
             inputs: &captures,
         })
         .unwrap();
-    let step_snapshot = first_step.results().clone();
+    let step_snapshot = share_value(first_step.results());
     let before_budget = first_monitor.step_budget();
     let refused = first_monitor
         .set_step_budget(StepBudget {
@@ -6548,7 +6705,7 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     assert_eq!(refused.code, MonitorFailureCode::Resource);
     assert_eq!(refused.resource.unwrap().resource, StepResource::Storage);
     assert_eq!(first_monitor.step_budget(), before_budget);
-    assert_eq!(first_step.results(), &step_snapshot);
+    assert!(same_value_owner(first_step.results(), &step_snapshot));
     let shrink = StepBudget {
         retained_bytes: 100_000,
         ..execution_budget()
@@ -6560,7 +6717,7 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     first_monitor
         .set_step_budget(execution_budget())
         .expect("growth preserves the live step storage owner");
-    assert_eq!(first_step.results(), &step_snapshot);
+    assert!(same_value_owner(first_step.results(), &step_snapshot));
     let second_step = second_monitor
         .event(Event {
             reading: Reading {
@@ -6607,25 +6764,25 @@ fn event_position_parts() -> ProgramParts {
         panic!("source activations");
     };
     let activations_type = collection_value_type(activations.collection_type());
-    let empty_activations = Value::Collection(activations.clone());
+    let empty_activations = Value::Collection(ValueArc::clone(activations));
     let Operation::Literal(Value::Composite(step)) = &input.expressions[1].operation else {
         panic!("source Step");
     };
     let FieldValue::Present(results) = &step.slots()[1] else {
         panic!("source Results");
     };
-    let empty_results = results.clone();
+    let empty_results = share_value(results);
     for (index, owner) in [
         (1, "position-event"),
         (2, "position-watermark"),
         (3, "position-gap"),
     ] {
         input.functions[index].key = key(owner);
-        let state_type = input.layout.state.value_type.clone();
+        let state_type = copy_type(&input.layout.state.value_type);
         let state = lexical_expression(
             &mut input,
             owner,
-            state_type.clone(),
+            copy_type(&state_type),
             Operation::Argument {
                 function: FunctionId(index),
                 position: 0,
@@ -6641,7 +6798,7 @@ fn event_position_parts() -> ProgramParts {
                     ValueType::Integer,
                     Operation::RecordField {
                         value: state,
-                        member: MemberId::new(MemberOwner::Node(key("state")), name).unwrap(),
+                        member: member_id(MemberOwner::Node(key("state")), name).unwrap(),
                     },
                 )
             };
@@ -6670,11 +6827,10 @@ fn event_position_parts() -> ProgramParts {
                 let activations = lexical_expression(
                     &mut input,
                     owner,
-                    activations_type.clone(),
+                    copy_type(&activations_type),
                     Operation::RecordField {
                         value: state,
-                        member: MemberId::new(MemberOwner::Node(key("state")), "activations")
-                            .unwrap(),
+                        member: member_id(MemberOwner::Node(key("state")), "activations").unwrap(),
                     },
                 );
                 let one = lexical_expression(
@@ -6697,8 +6853,8 @@ fn event_position_parts() -> ProgramParts {
                 let activations = lexical_expression(
                     &mut input,
                     owner,
-                    activations_type.clone(),
-                    Operation::Literal(empty_activations.clone()),
+                    copy_type(&activations_type),
+                    Operation::Literal(share_value(&empty_activations)),
                 );
                 (now, activations, position)
             };
@@ -6711,21 +6867,21 @@ fn event_position_parts() -> ProgramParts {
             .into_iter()
             .map(|(name, value)| {
                 (
-                    MemberId::new(MemberOwner::Node(key("state")), name).unwrap(),
+                    member_id(MemberOwner::Node(key("state")), name).unwrap(),
                     value,
                 )
             })
             .collect();
             lexical_expression(&mut input, owner, state_type, Operation::Record { fields })
         };
-        let results_type = input.layout.results.value_type.clone();
+        let results_type = copy_type(&input.layout.results.value_type);
         let results = lexical_expression(
             &mut input,
             owner,
             results_type,
-            Operation::Literal(empty_results.clone()),
+            Operation::Literal(share_value(&empty_results)),
         );
-        let step_type = input.layout.step_result.value_type.clone();
+        let step_type = copy_type(&input.layout.step_result.value_type);
         let body = lexical_expression(
             &mut input,
             owner,
@@ -6849,7 +7005,7 @@ fn position_expression_ids(input: &ProgramParts, function: FunctionId) -> [Expre
     };
     let state = argument(0);
     let delta = argument(1);
-    let now_member = MemberId::new(MemberOwner::Node(key("state")), "now").unwrap();
+    let now_member = member_id(MemberOwner::Node(key("state")), "now").unwrap();
     let projections: Vec<_> = input
         .expressions
         .iter()
@@ -6888,9 +7044,9 @@ fn shared_position_parts() -> (ProgramParts, [[ExpressionId; 4]; 2], [NodeKey; 4
     let mut input = event_position_parts();
     let ids = [FunctionId(1), FunctionId(3)].map(|function| {
         let ids = position_expression_ids(&input, function);
-        for (id, key) in ids.into_iter().zip(&source) {
+        for (id, source_key) in ids.into_iter().zip(&source) {
             let expression = &mut input.expressions[id.0];
-            expression.key = key.clone();
+            expression.key = copy_key(source_key);
             // Each selected location is the root of its admitted graph node.
             expression.body_path.clear();
         }
@@ -6904,7 +7060,7 @@ fn shared_position_parts() -> (ProgramParts, [[ExpressionId; 4]; 2], [NodeKey; 4
 fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners() {
     let (input, ids, source) = shared_position_parts();
     let function_keys = [key("position-event"), key("position-gap")];
-    let program = program(input).expect("distinct derived owners admit shared source nodes");
+    let program = admit_program(input).expect("distinct derived owners admit shared source nodes");
     for (branch, function) in [FunctionId(1), FunctionId(3)].into_iter().enumerate() {
         assert_eq!(
             program.function(function).unwrap().key,
@@ -6943,9 +7099,9 @@ fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners(
 fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
     let (mut same, ids, source) = shared_position_parts();
     same.expressions.push(Expression {
-        key: source[0].clone(),
+        key: key("position-event"),
         body_path: vec![],
-        value_type: same.expressions[ids[0][0].0].value_type.clone(),
+        value_type: copy_type(&same.expressions[ids[0][0].0].value_type),
         operation: Operation::Argument {
             function: FunctionId(1),
             position: 0,
@@ -6986,7 +7142,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
         left: ids[0][1],
         right: ids[1][2],
     };
-    let mixed_refusal = program(mixed)
+    let mixed_refusal = admit_program(mixed)
         .err()
         .expect("a mixed owner cannot reuse the admitted addition location");
     assert_eq!(mixed_refusal.code, ProgramRefusalCode::DuplicateKey);
@@ -6994,7 +7150,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
 
     let mut foreign_argument = event_position_parts();
     let ids = position_expression_ids(&foreign_argument, FunctionId(1));
-    foreign_argument.expressions[ids[2].0].key = source[2].clone();
+    foreign_argument.expressions[ids[2].0].key = key("position-gap");
     foreign_argument.expressions[ids[2].0].body_path.clear();
     foreign_argument.expressions[ids[2].0].operation = Operation::Argument {
         function: FunctionId(3),
@@ -7005,7 +7161,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
     for mixed_owner in [false, true] {
         let mut foreign_local = event_position_parts();
         let ids = position_expression_ids(&foreign_local, FunctionId(1));
-        foreign_local.expressions[ids[2].0].key = source[2].clone();
+        foreign_local.expressions[ids[2].0].key = key("position-gap");
         foreign_local.expressions[ids[2].0].body_path.clear();
         foreign_local.expressions[ids[2].0].operation = Operation::Local(LocalId {
             function: FunctionId(3),
@@ -7026,21 +7182,19 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
 fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults() {
     use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = event_position_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = program(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget: execution_budget(),
@@ -7115,7 +7269,7 @@ fn denied_owner_type_walk(input: &ProgramParts) -> (Stop, usize) {
 #[test]
 fn first_layout_type_allocation_returns_native_membership_then_retries() {
     let input = parts();
-    let state_key = input.layout.state.key.clone();
+    let state_key = key("state");
     let (expected, expected_bytes) = denied_owner_type_walk(&input);
     let owner = request_owner();
 
@@ -7127,13 +7281,13 @@ fn first_layout_type_allocation_returns_native_membership_then_retries() {
     };
     assert_eq!(denied, Some(expected_bytes));
     assert_eq!(refusal.code, ProgramRefusalCode::Membership);
-    assert_eq!(refusal.node, Some(state_key.clone()));
+    assert_eq!(refusal.node, Some(copy_key(&state_key)));
     assert_eq!(
         refusal.membership_failure,
         Some(EnvironmentError::Stopped(expected))
     );
 
-    let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().state.key, state_key);
 }
 
@@ -7164,7 +7318,7 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
             refusal.membership_failure,
             Some(EnvironmentError::Stopped(expected))
         );
-        let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
+        let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
         assert_eq!(program.layout().state.key, key("state"));
     }
 }
@@ -7173,7 +7327,7 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
 #[test]
 fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     let input = parts();
-    let root = input.layout.root.clone();
+    let root = key("monitor_plan");
     let owner = request_owner();
     // Each of the five Layout bindings completes one owner worklist reservation;
     // the next reservation belongs to RT's function-key validation scratch.
@@ -7188,7 +7342,7 @@ fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     assert_eq!(refusal.membership_failure, None);
     assert_eq!(refusal.node, None);
 
-    let program = program(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().root, root);
 }
 
@@ -7211,8 +7365,10 @@ fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() 
     let bound = retained - 1;
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
     let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
-    let refusal = Program::try_new(parts(), &bounds, &storage)
-        .expect_err("the final Program owner needs its complete retained storage");
+    let refusal = match Program::try_new(parts(), &bounds, &storage) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("the final Program owner needs its complete retained storage"),
+    };
     assert_eq!(refusal.code, ProgramRefusalCode::Storage);
     assert_eq!(
         refusal.node, None,
@@ -7285,7 +7441,7 @@ fn retained_construction_and_final_owner_allocator_denials_are_typed() {
 fn ieee_type_collection(kind: CollectionKind) -> ValueType {
     collection_value_type(&CollectionType::new(
         kind,
-        ValueType::option(ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
+        option_value_type(ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
         None,
     ))
 }
@@ -7297,7 +7453,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
     // in this environment. The negative control never constructs a fresh key.
     let not_a_composite = ValueType::Composite(key("Time"));
     for (which, value_type) in [
-        (0, not_a_composite.clone()),
+        (0, copy_type(&not_a_composite)),
         (0, ValueType::Population(None)),
         (0, ieee_type_collection(CollectionKind::Set)),
         (1, ieee_type_collection(CollectionKind::Bag)),
@@ -7308,16 +7464,16 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
         let expected = match which {
             0 => {
                 input.layout.state.value_type = value_type;
-                input.layout.state.key.clone()
+                key("state")
             }
             1 => {
                 input.expressions[0].value_type = value_type;
-                input.expressions[0].key.clone()
+                key("init")
             }
             2 => {
                 let source = key("unreached-cycle");
                 input.functions.push(Function {
-                    key: source.clone(),
+                    key: key("unreached-cycle"),
                     parameters: vec![value_type],
                     result: ValueType::Boolean,
                     body: ExpressionId(0),
@@ -7326,7 +7482,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
             }
             _ => unreachable!("the authored cases cover three consumer locations"),
         };
-        let Err(refusal) = program(input) else {
+        let Err(refusal) = admit_program(input) else {
             panic!("an invalid declared type must not publish a Program");
         };
         assert_eq!(refusal.code, ProgramRefusalCode::TypeMismatch);
@@ -7335,10 +7491,10 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
     }
 
     let mut input = parts();
-    let root = input.layout.root.clone();
+    let root = key("monitor_plan");
     input.layout.package_lock = Box::new([]);
     input.layout.state.value_type = ValueType::Population(None);
-    let Err(refusal) = program(input) else {
+    let Err(refusal) = admit_program(input) else {
         panic!("invalid layout premises must precede later declared-type failures");
     };
     assert_eq!(refusal.code, ProgramRefusalCode::InvalidLayout);
@@ -7557,20 +7713,18 @@ impl SeqFx {
 
     /// Install a root that yields `now == 99` only when every pair is equal.
     fn finish(&mut self, pairs: &[(ExpressionId, ExpressionId)]) {
-        let state = self.parts.layout.state.value_type.clone();
+        let state = copy_type(&self.parts.layout.state.value_type);
         let good = Self::state_with(&self.parts, 99);
-        let mut root = self.add(state.clone(), Operation::Literal(good));
+        let mut root = self.add(copy_type(&state), Operation::Literal(good));
         for (left, right) in pairs.iter().rev() {
-            let checked = self
-                .parts
-                .types
-                .check_equality(
-                    EqualityOperator::Equal,
-                    EqualityOperand::typed(ValueType::Integer),
-                    EqualityOperand::typed(ValueType::Integer),
-                    &EnumMemberIndex::default(),
-                )
-                .unwrap();
+            let checked = check_equality(
+                &self.parts.types,
+                EqualityOperator::Equal,
+                EqualityOperand::typed(ValueType::Integer),
+                EqualityOperand::typed(ValueType::Integer),
+                &EnumMemberIndex::default(),
+            )
+            .unwrap();
             let condition = self.add(
                 ValueType::Boolean,
                 Operation::Equality {
@@ -7580,7 +7734,7 @@ impl SeqFx {
                 },
             );
             root = self.add(
-                state.clone(),
+                copy_type(&state),
                 Operation::If {
                     condition,
                     when_true: root,
@@ -7603,13 +7757,13 @@ fn seq_now(monitor: &filament_contract_runtime::monitor::Monitor) -> Integer {
     let FieldValue::Present(Value::Integer(now)) = &state.slots()[0] else {
         panic!("now");
     };
-    now.clone()
+    copy_integer(now)
 }
 
 fn seq_run(fx: SeqFx) -> Integer {
     seq_now(
         &build(BuildPlan {
-            program: program(fx.parts).unwrap(),
+            program: admit_program(fx.parts).unwrap(),
             budget: seq_budget(),
         })
         .unwrap(),
@@ -7617,7 +7771,7 @@ fn seq_run(fx: SeqFx) -> Integer {
 }
 
 fn seq_refused(fx: SeqFx) -> ProgramRefusalCode {
-    program(fx.parts)
+    admit_program(fx.parts)
         .err()
         .expect("construction must refuse")
         .code
@@ -7780,7 +7934,7 @@ fn nested_item_scopes_capture_and_keep_the_outer_item_after_the_inner_traversal(
 fn recursive_invocation_restores_the_callers_item_binding() {
     // h(d) = sum(map [1, 2] x -> (if d > 0 then h(d - 1) else 0) + x); x is read after the call.
     fn helper(fx: &mut SeqFx) {
-        let state_free = fx.parts.layout.state.value_type.clone();
+        let state_free = copy_type(&fx.parts.layout.state.value_type);
         let _ = state_free;
         let source = fx.seq(&[1, 2]);
         let x = fx.local(SEQ_HELPER);
@@ -8007,7 +8161,7 @@ fn seq_stop(
     limits: StepBudget,
 ) -> Result<(), (MonitorFailureCode, Option<StepResource>)> {
     build(BuildPlan {
-        program: program(fx.parts).unwrap(),
+        program: admit_program(fx.parts).unwrap(),
         budget: limits,
     })
     .map(|_| ())
@@ -8108,53 +8262,48 @@ fn state_bound_parts(
         let sequence = |count: usize| {
             let elements = (0..count)
                 .map(|index| {
-                    types
-                        .record(
-                            key("activation"),
-                            vec![
-                                (
-                                    "subformula",
-                                    FieldValue::Present(Value::Integer(Integer::from(
-                                        index as u64,
-                                    ))),
-                                ),
-                                ("born", FieldValue::Present(Value::Integer(Integer::zero()))),
-                                ("status", FieldValue::Present(Value::Boolean(true))),
-                            ],
-                        )
-                        .unwrap()
+                    record_value(
+                        types,
+                        key("activation"),
+                        vec![
+                            (
+                                "subformula",
+                                FieldValue::Present(Value::Integer(Integer::from(index as u64))),
+                            ),
+                            ("born", FieldValue::Present(Value::Integer(Integer::zero()))),
+                            ("status", FieldValue::Present(Value::Boolean(true))),
+                        ],
+                    )
+                    .unwrap()
                 })
                 .collect();
             FieldValue::Present(form_collection(&activation_type, elements))
         };
         let zero = || FieldValue::Present(Value::Integer(Integer::zero()));
-        types
-            .record(
-                key("state-buffered"),
-                vec![
-                    ("now", zero()),
-                    ("history_start", zero()),
-                    ("buffer_0", sequence(buffer)),
-                    ("buffer_1", sequence(0)),
-                    ("activations", sequence(activations)),
-                    ("event_position", zero()),
-                ],
-            )
-            .unwrap()
+        record_value(
+            types,
+            key("state-buffered"),
+            vec![
+                ("now", zero()),
+                ("history_start", zero()),
+                ("buffer_0", sequence(buffer)),
+                ("buffer_1", sequence(0)),
+                ("activations", sequence(activations)),
+                ("event_position", zero()),
+            ],
+        )
+        .unwrap()
     };
     let Operation::Literal(Value::Composite(step)) = &input.expressions[1].operation else {
         panic!("source Step");
     };
-    let FieldValue::Present(results) = step.slots()[1].clone() else {
+    let FieldValue::Present(results) = share_field(&step.slots()[1]) else {
         panic!("source Results");
     };
     let initial = state(&input.types, 0, init_activations);
     input.expressions[0].operation = Operation::Literal(initial);
     let oversized = state(&input.types, event_buffer, event_activations);
-    let step = input
-        .types
-        .tuple(key("step-buffered"), vec![oversized, results])
-        .unwrap();
+    let step = tuple_value(&input.types, key("step-buffered"), vec![oversized, results]).unwrap();
     input.expressions[1].operation = Operation::Literal(step);
     input
 }
@@ -8167,14 +8316,13 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
     };
     let offer = |buffer, activations| {
         let input = state_bound_parts(buffer, activations, 0);
-        let captures = input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-            )
-            .unwrap();
-        let program = program(input).unwrap();
+        let captures = record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+        )
+        .unwrap();
+        let program = admit_program(input).unwrap();
         let mut monitor = build(BuildPlan {
             program: ValueArc::clone(&program),
             budget: execution_budget(),
@@ -8215,7 +8363,7 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
     }
     // An init returning 3 activations fails the build at the init site; no monitor.
     let input = state_bound_parts(0, 0, 3);
-    let program = program(input).unwrap();
+    let program = admit_program(input).unwrap();
     let failure = build(BuildPlan {
         program,
         budget: execution_budget(),
