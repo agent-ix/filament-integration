@@ -12,9 +12,9 @@ mod support;
 use std::{collections::BTreeMap, fs};
 
 use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeOwner, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedTerm,
+    CheckedNodeId, CheckedNodeOwner, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageRefusalCode, CheckedPackageV2, CheckedTerm,
+    read_checked_package,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -60,7 +60,7 @@ fn unit_selecting() -> String {
 /// check, link and emit, through the crates' public APIs.
 #[implements("IT-012-SC-01")]
 fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
-    let cancel = fsl_replay::Cancel::new();
+    let owner = support::request_owner::RequestOwner::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &SourceIdentity::new("agent-ix", "test:model-owner"),
@@ -68,15 +68,16 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
             bytes: unit.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("S1 admits the unit");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([document])
+        &fsl_model_intake::package_input([document], &owner.bounds, &owner.workspace)
             .expect("domain package has its declared identity"),
         ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the domain package admits");
     let checked = fsl_replay::spine::check(
@@ -86,7 +87,8 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
             models.value(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("the package checks");
@@ -193,14 +195,26 @@ fn generated_scalar_claims(
     package: &CheckedPackageV2,
     operation: &str,
 ) -> Vec<filament_contract_codegen::ExactScalarClaim> {
+    let owner = support::request_owner::RequestOwner::new();
     let node_ids = operation_nodes(package, operation);
-    let derived = filament_contract_codegen::derive_exact_scalar_items(package, &node_ids);
+    let derived = filament_contract_codegen::derive_exact_scalar_items(
+        package,
+        &node_ids,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("scalar items derive within the request owner");
     let [item] = derived.as_slice() else {
         panic!("one derived scalar item");
     };
     let item = item.clone().expect("checked operation has a scalar plan");
-    let generated = filament_contract_codegen::generate_exact_scalar_oracles(package, &[item])
-        .expect("CG renders the checked scalar operation");
+    let generated = filament_contract_codegen::generate_exact_scalar_oracles(
+        package,
+        &[item],
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("CG renders the checked scalar operation");
     generated.claim_map.items
 }
 
@@ -303,10 +317,12 @@ fn v2_checked_integer_operation_generates_a_cg_scalar_claim() {
 fn v2_checked_boolean_operation_generates_a_cg_scalar_claim() {
     let package = admitted(AUTHORED_VERSION);
     let node_ids = operation_nodes(&package, "filament.op.boolean.not");
-    assert!(package
-        .source_map()
-        .iter()
-        .any(|entry| entry.node_id == node_ids[0] && !entry.regions.is_empty()));
+    assert!(
+        package
+            .source_map()
+            .iter()
+            .any(|entry| entry.node_id == node_ids[0] && !entry.regions.is_empty())
+    );
     let claims = generated_scalar_claims(&package, "filament.op.boolean.not");
     let [claim] = claims.as_slice() else {
         panic!("one generated Boolean claim: {claims:?}");

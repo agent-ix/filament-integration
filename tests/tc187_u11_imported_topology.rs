@@ -5,15 +5,15 @@ mod support;
 
 use std::fs;
 
-use filament_exact::{Integer, Rational};
-use filament_specification::{vectors_of, TestCase};
+use filament_exact::{Integer, Rational, StorageBox};
+use filament_specification::{TestCase, vectors_of};
 use fsl_model_intake::package_input;
 use fsl_semantics::{
     check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained},
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const MODEL_IDENTITY: &str = "acme/orders";
 const MODEL_SELECTION: &str = "model P = \"acme/orders\";";
@@ -80,11 +80,16 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let document = model_document();
+    let input = package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+        .expect("the FSL model document has an identity");
     let models = admit_unit(
         &unit.selections().models,
-        &package_input([document.as_slice()]).expect("the FSL model document has an identity"),
+        &input,
         ModelNormalizationLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the selected FSL model admits");
     let assembled = PackageDeclarations::assemble(
@@ -93,6 +98,8 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
         unit,
         models,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (
         source,
@@ -164,16 +171,20 @@ fn public_u11t_local_root_conflicts_with_imported_root() {
     else {
         panic!("U11t must retain both roots: {error:?}");
     };
-    let [TopologyRetained::Dimension {
-        name: dimension,
-        key: Some(dimension_key),
-    }, TopologyRetained::Unit {
-        name: imported,
-        key: Some(imported_key),
-    }, TopologyRetained::Unit {
-        name: local,
-        key: None,
-    }] = retained.as_slice()
+    let [
+        TopologyRetained::Dimension {
+            name: dimension,
+            key: Some(dimension_key),
+        },
+        TopologyRetained::Unit {
+            name: imported,
+            key: Some(imported_key),
+        },
+        TopologyRetained::Unit {
+            name: local,
+            key: None,
+        },
+    ] = retained.as_slice()
     else {
         panic!("U11t exact imported/local roots: {retained:?}");
     };
@@ -209,7 +220,18 @@ fn public_u11u_zero_scale_precedes_imported_root() {
                     name: "z".to_owned(),
                     key: None,
                 },
-                TopologyRetained::Scale(Rational::from_integer(Integer::zero())),
+                TopologyRetained::Scale({
+                    let owner = support::request_owner::RequestOwner::new();
+                    let value = Rational::from_parts(
+                        &Integer::zero(),
+                        &Integer::from(1_i64),
+                        &owner.bounds,
+                        &owner.workspace,
+                    )
+                    .expect("zero scale admits");
+                    StorageBox::admitted(value, &owner.bounds, &owner.workspace)
+                        .expect("zero scale retention admits")
+                }),
             ],
         }
     );

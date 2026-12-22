@@ -90,6 +90,18 @@ fn observe_ieee(outcome: Outcome<IeeeResult>) -> (Outcome<Value>, Vec<ValueLoss>
     }
 }
 
+fn assert_ieee_outcome(actual: &Outcome<Value>, expected: &Outcome<Value>, context: &str) {
+    match (actual, expected) {
+        (Outcome::Completed(Value::Float(actual)), Outcome::Completed(Value::Float(expected))) => {
+            assert_eq!(actual, expected, "{context} value");
+        }
+        (Outcome::Stopped(actual), Outcome::Stopped(expected)) => {
+            assert_eq!(actual, expected, "{context} stop");
+        }
+        (actual, expected) => panic!("{context}: actual {actual:?}, expected {expected:?}"),
+    }
+}
+
 #[trace("TC-102", "IT-019-SC-05")]
 #[test]
 fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
@@ -154,7 +166,12 @@ fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
                     let owner = support::request_owner::RequestOwner::new();
                     let evaluation = checked
                         .call(
-                            &QualifiedName::unqualified(name.clone()).expect("function name"),
+                            &QualifiedName::unqualified(
+                                name.clone(),
+                                &owner.bounds,
+                                &owner.workspace,
+                            )
+                            .expect("function name"),
                             vec![Value::Float(left_value), Value::Float(right_value)],
                             &ObjectEnvironment::default(),
                             &mut owner.eval_context(),
@@ -166,13 +183,15 @@ fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
                             OPERANDS[left].0, OPERANDS[right].0
                         );
                     };
-                    assert_eq!(outcome, expected, "{name} {left}/{right} exact outcome");
-                    let losses = evaluation
-                        .losses
-                        .iter()
-                        .map(|loss| loss.loss.clone())
-                        .collect::<Vec<_>>();
-                    assert_eq!(losses, expected_losses, "{name} {left}/{right} losses");
+                    assert_ieee_outcome(
+                        &outcome,
+                        &expected,
+                        &format!("{name} {left}/{right} exact outcome"),
+                    );
+                    assert_eq!(evaluation.losses.len(), expected_losses.len());
+                    for (actual, expected) in evaluation.losses.iter().zip(&expected_losses) {
+                        assert_eq!(&actual.loss, expected, "{name} {left}/{right} loss");
+                    }
                     assert_eq!(
                         evaluation.location.is_none(),
                         matches!(&outcome, Outcome::Completed(_)),
@@ -227,7 +246,8 @@ fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
                 let owner = support::request_owner::RequestOwner::new();
                 let evaluation = checked
                     .call(
-                        &QualifiedName::unqualified(name.clone()).expect("function name"),
+                        &QualifiedName::unqualified(name.clone(), &owner.bounds, &owner.workspace)
+                            .expect("function name"),
                         vec![Value::Float(source_value)],
                         &ObjectEnvironment::default(),
                         &mut owner.eval_context(),
@@ -236,13 +256,15 @@ fn original_ieee_arithmetic_and_width_conversion_use_owned_bounds() {
                 let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
                     panic!("{name} {operand} evaluates in value family");
                 };
-                assert_eq!(outcome, expected, "{name} {operand} exact outcome");
-                let losses = evaluation
-                    .losses
-                    .iter()
-                    .map(|loss| loss.loss.clone())
-                    .collect::<Vec<_>>();
-                assert_eq!(losses, expected_losses, "{name} {operand} losses");
+                assert_ieee_outcome(
+                    &outcome,
+                    &expected,
+                    &format!("{name} {operand} exact outcome"),
+                );
+                assert_eq!(evaluation.losses.len(), expected_losses.len());
+                for (actual, expected) in evaluation.losses.iter().zip(&expected_losses) {
+                    assert_eq!(&actual.loss, expected, "{name} {operand} loss");
+                }
                 assert_eq!(
                     evaluation.location.is_none(),
                     matches!(&outcome, Outcome::Completed(_)),

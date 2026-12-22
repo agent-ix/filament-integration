@@ -96,17 +96,19 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::{Activation, CheckedFormula};
 use filament_contract_ir::CheckedNodeId;
 use filament_contract_runtime::monitor::{
-    build, BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, Program,
-    Reading, StepBudget, StepResource, Watermark,
+    BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, MonitorStep,
+    Program, Reading, StepBudget, StepResource, Watermark, build,
 };
-use filament_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
+use filament_driver::monitor::{MonitorPreparationLimits, prepare_monitor};
 use filament_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorTarget;
-use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsv_failing_allocator::{FailingAllocator, arm, disarm};
 use ix_trace_rs::trace;
+
+mod support;
 
 // SAFETY: The shared allocator delegates successful requests to System and denies only one
 // request on the armed test thread. All producer preparation and assertion formatting happens
@@ -487,6 +489,7 @@ fn context(program: &Program) -> InputContext<'_> {
 struct Run {
     program: Rc<Program>,
     monitor: Monitor,
+    owner: support::request_owner::RequestOwner,
     /// The request and acknowledgement atoms in source order.
     atoms: Vec<usize>,
 }
@@ -494,6 +497,7 @@ struct Run {
 impl Run {
     fn new(prepared: &Prepared) -> Self {
         let program = &prepared.program;
+        let owner = support::request_owner::RequestOwner::new();
         let monitor = build(BuildPlan {
             program: Rc::clone(program),
             budget: budget(),
@@ -502,6 +506,7 @@ impl Run {
         Self {
             program: Rc::clone(program),
             monitor,
+            owner,
             atoms: prepared.atoms.clone(),
         }
     }
@@ -587,13 +592,16 @@ impl Run {
                     .collect(),
             )
             .expect("captures");
-        let step = self.monitor.event(Event {
-            reading: Reading {
-                context: context(&program),
-                value: tick,
+        let step = self.monitor.event(
+            Event {
+                reading: Reading {
+                    context: context(&program),
+                    value: tick,
+                },
+                inputs: &captures,
             },
-            inputs: &captures,
-        })?;
+            &self.owner.cancel,
+        )?;
         Ok(settled(&program, step.results()))
     }
 
@@ -624,13 +632,16 @@ impl Run {
         let boundary = Integer::from(boundary);
         let step = self
             .monitor
-            .watermark(Watermark {
-                context: context(&program),
-                progress_context: &layout.progress_context,
-                assertion: b"admitted progress assertion",
-                inclusive_boundary: &boundary,
-                scope: &scope,
-            })
+            .watermark(
+                Watermark {
+                    context: context(&program),
+                    progress_context: &layout.progress_context,
+                    assertion: b"admitted progress assertion",
+                    inclusive_boundary: &boundary,
+                    scope: &scope,
+                },
+                &self.owner.cancel,
+            )
             .expect("admitted watermark");
         settled(&program, step.results())
     }
@@ -724,9 +735,11 @@ fn pending_stays_distinct_from_indeterminate_while_the_window_is_open() {
             settled_at_zero(ids.interval, "Pending")
         ]
     );
-    assert!(pending
-        .iter()
-        .all(|result| result.outcome != "Indeterminate"));
+    assert!(
+        pending
+            .iter()
+            .all(|result| result.outcome != "Indeterminate")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -969,9 +982,11 @@ fn step_2_once_overflow_is_incomplete_naming_the_producer_capacity() {
                 !limited.is_empty(),
                 "the overflowing event settles Incomplete"
             );
-            assert!(limited
-                .iter()
-                .all(|(_, _, out)| *out == Out::Incomplete(capacity)));
+            assert!(
+                limited
+                    .iter()
+                    .all(|(_, _, out)| *out == Out::Incomplete(capacity))
+            );
         }
     }
     // The complete typed payload of the same RT run: the producer's limit and the event-rate
@@ -1235,8 +1250,8 @@ fn step_11_build_allocation_denial_preserves_the_prepared_program_for_retry() {
 // order and the runtime refuses any other order. The different outcomes of the two arrival
 // orders are therefore expected, not a defect. No FR tag is claimed.
 #[test]
-fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agree_with_the_reference(
-) {
+fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agree_with_the_reference()
+ {
     let prepared = sixteen_bit();
     let (req, ack) = (prepared.atom(0), prepared.atom(1));
     for (first, second) in [(req, ack), (ack, req)] {
@@ -1330,9 +1345,7 @@ fn step_5_a_foreign_source_selection_is_refused_at_driver_admission() {
 #[test]
 fn step_5_a_starved_initialization_fails_typed_with_no_monitor() {
     let program = prepare(0).program;
-    let starved = StepBudget {
-        ..budget()
-    };
+    let starved = StepBudget { ..budget() };
     let failure = build(BuildPlan {
         program,
         budget: starved,
@@ -1638,10 +1651,13 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     let mut run = Run::new(&prepared);
     let before = fingerprint(run.monitor.state());
     run.monitor
-        .set_step_budget(StepBudget {
-            scratch_bytes: 0,
-            ..budget()
-        })
+        .set_step_budget(
+            StepBudget {
+                scratch_bytes: 0,
+                ..budget()
+            },
+            &run.owner.cancel,
+        )
         .expect("budget replacement");
     let stop = run
         .event_atoms(65530, &[ack])
@@ -1652,13 +1668,71 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     assert_eq!(run.monitor.baseline(), None, "the event is unconsumed");
     // A resource stop is not terminal: raise the budget and offer the same event.
     run.monitor
-        .set_step_budget(budget())
+        .set_step_budget(budget(), &run.owner.cancel)
         .expect("budget replacement");
     let actual = run
         .event_atoms(65530, &[ack])
         .expect("accepted after a stop");
     assert_eq!(actual, expected);
     assert_eq!(run.monitor.baseline(), Some(65530));
+}
+
+#[trace("TC-200", "FR-276-AC-9", "interface-003-AC-4", "FR-276")]
+#[test]
+fn a_live_producer_step_keeps_its_storage_owner_across_budget_changes_and_release() {
+    let prepared = sixteen_bit();
+    let mut run = Run::new(&prepared);
+    let ack = prepared.atom(1);
+    let captures = run.captures(&[ack]);
+    let live: MonitorStep = run
+        .monitor
+        .event(
+            Event {
+                reading: Reading {
+                    context: context(&run.program),
+                    value: 65530,
+                },
+                inputs: &captures,
+            },
+            &run.owner.cancel,
+        )
+        .expect("producer event returns a real retained MonitorStep");
+    let retained_results = format!("{:?}", live.results());
+    let before = run.monitor.step_budget();
+
+    let refusal = run
+        .monitor
+        .set_step_budget(
+            StepBudget {
+                retained_bytes: 1,
+                ..budget()
+            },
+            &run.owner.cancel,
+        )
+        .expect_err("live MonitorStep storage remains charged to the owner");
+    assert_eq!(refusal.code, MonitorFailureCode::Resource);
+    assert_eq!(refusal.resource.unwrap().resource, StepResource::Storage);
+    assert_eq!(run.monitor.step_budget(), before, "refusal is atomic");
+    assert_eq!(format!("{:?}", live.results()), retained_results);
+
+    let shrink = StepBudget {
+        retained_bytes: 100_000,
+        ..budget()
+    };
+    run.monitor
+        .set_step_budget(shrink, &run.owner.cancel)
+        .expect("the live result fits the smaller owner ceiling");
+    assert_eq!(run.monitor.step_budget(), shrink);
+    run.monitor
+        .set_step_budget(budget(), &run.owner.cancel)
+        .expect("growth preserves the live result and shared storage owner");
+    assert_eq!(format!("{:?}", live.results()), retained_results);
+
+    drop(live);
+    run.monitor
+        .set_step_budget(shrink, &run.owner.cancel)
+        .expect("after the step drops, its retained storage lease is released");
+    assert_eq!(run.monitor.step_budget(), shrink);
 }
 
 #[trace("TC-200", "FR-276-AC-11", "FR-276")]
@@ -1879,9 +1953,11 @@ fn producer_generated_equal_keyed_locals_live_in_distinct_slots_with_distinct_bo
         // src/monitor/lowering/program.rs), the value `usize::MAX` that leads the body path of
         // an expression reading binder slots. That each read resolves to the slot of its own
         // binder is asserted separately, below.
-        assert!(reads
-            .iter()
-            .all(|(_, path)| path.first() == Some(&usize::MAX)));
+        assert!(
+            reads
+                .iter()
+                .all(|(_, path)| path.first() == Some(&usize::MAX))
+        );
     }
     assert!(
         !collided.is_empty(),
@@ -2183,7 +2259,7 @@ fn stop_under(
     } else {
         let mut run = Run::new(prepared);
         run.monitor
-            .set_step_budget(step_budget)
+            .set_step_budget(step_budget, &run.owner.cancel)
             .expect("the budget is installable");
         let before = fingerprint(run.monitor.state());
         match run.event_atoms(0, &[prepared.atom(0)]) {
@@ -2255,13 +2331,7 @@ fn step_11_each_step_budget_field_one_below_its_use_reports_the_exact_stop() {
             // The denied request does not fit under the configured limit...
             assert!(stop.spent + requested > u128::from(used - 1), "{name}");
             // ...and, for the cumulative counters, it is exactly the last unit of the use.
-            if [
-                "stack_frames",
-                "scratch_elements",
-                "scratch_bytes",
-            ]
-            .contains(&name)
-            {
+            if ["stack_frames", "scratch_elements", "scratch_bytes"].contains(&name) {
                 assert_eq!(stop.spent + requested, u128::from(used), "{name}");
             }
             exercised.push(name);

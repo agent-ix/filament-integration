@@ -5,16 +5,17 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, Outcome, Quantity, Rational};
+use crate::support::request_owner::RequestOwner;
+use filament_canonical::Limits;
+use filament_exact::{Integer, Outcome, Quantity, Rational, ValueLimits};
 use filament_semantic_value::{
-    quantity::{convert_quantity, HandoffRefusal, QuantityTarget, QuantityUnit, UnitScope},
+    quantity::{HandoffRefusal, QuantityTarget, QuantityUnit, UnitScope, convert_quantity},
     semantic_node::IdentityRefusal,
     unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode},
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use ix_trace_rs::trace;
-use crate::support::request_owner::RequestOwner;
 
 /// Thirty-two real roots share one normalized base dimension. Their producer
 /// identities each retain the package name, so the combined target crosses
@@ -38,7 +39,7 @@ fn source() -> String {
     )
 }
 
-fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
+fn retained_graph(context: &fsl_replay::AdmittedContext, owner: &RequestOwner) -> UnitGraph {
     let table = context.unit_table();
     let dimensions = context
         .dimensions()
@@ -49,9 +50,21 @@ fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
             let NominalUnitForm::Dimension { terms, .. } = &nominal.form else {
                 panic!("FSL dimension has dimension facts")
             };
+            let terms = terms
+                .iter()
+                .map(|(key, power)| {
+                    Ok((
+                        key.clone(),
+                        power
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("copy admitted dimension exponent"),
+                    ))
+                })
+                .collect::<Result<Vec<_>, filament_exact::Stop>>()
+                .expect("copy admitted dimension terms");
             (
                 nominal.key.clone(),
-                DimensionNode::checked(terms.clone(), nominal.declaration.clone())
+                DimensionNode::checked(terms, nominal.declaration.clone())
                     .expect("FSL checked the dimension"),
             )
         })
@@ -74,15 +87,20 @@ fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
                 UnitNode::checked(
                     dimension.clone(),
                     target.clone(),
-                    scale.clone(),
-                    offset.clone(),
+                    scale
+                        .checked_copy(&owner.bounds, &owner.workspace)
+                        .expect("copy admitted unit scale"),
+                    offset
+                        .checked_copy(&owner.bounds, &owner.workspace)
+                        .expect("copy admitted unit offset"),
                     nominal.declaration.clone(),
                 )
                 .expect("FSL checked the unit"),
             )
         })
         .collect::<BTreeMap<_, _>>();
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("retained FSL graph is valid")
+    UnitGraph::from_checked_nodes(&dimensions, &units, &owner.bounds, &owner.workspace)
+        .expect("retained FSL graph is valid")
 }
 
 #[test]
@@ -90,18 +108,28 @@ fn retained_graph(context: &fsl_replay::AdmittedContext) -> UnitGraph {
 fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     let package_name = "p".repeat(16_777_216 / 32);
     let source = source();
-    let compiled = fsl_replay::compile_admitted(CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("test", "it-016-retained-units"),
-            package_name,
-            path: "it-016-retained-units.native",
-            bytes: source.as_bytes(),
-        },
-        &fsl_model_intake::ModelPackageInput::new(),
-        &fsl_replay::spine::DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let limits = ValueLimits {
+        text_input_bytes: 32 * 1024 * 1024,
+        text_scalars: 32 * 1024 * 1024,
+        normalized_scalars: 32 * 1024 * 1024,
+        ..support::request_owner::test_value_limits()
+    };
+    let owner = RequestOwner::with_cancel(limits, filament_exact::Cancel::new(), 64 * 1024 * 1024);
+    let compiled = fsl_replay::compile_admitted(
+        CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("test", "it-016-retained-units"),
+                package_name,
+                path: "it-016-retained-units.native",
+                bytes: source.as_bytes(),
+            },
+            &fsl_model_intake::ModelPackageInput::new(),
+            &fsl_replay::spine::DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &owner.fsl_exec(),
+    )
     .expect("FSL admits the authored source");
     let context = compiled.context();
     let mut roots = context
@@ -115,11 +143,13 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
         .collect::<Vec<_>>();
     roots.sort();
     assert_eq!(roots.len(), 32);
-    assert!(roots
-        .iter()
-        .all(|root| root.view().package() == context.package_name().as_str()));
+    assert!(
+        roots
+            .iter()
+            .all(|root| root.view().package() == context.package_name().as_str())
+    );
 
-    let graph = retained_graph(context);
+    let graph = retained_graph(context, &owner);
     let terms = roots
         .into_iter()
         .enumerate()
@@ -127,17 +157,29 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
         .collect::<Vec<_>>();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(&terms)
+            .compound_unit(&terms, &owner.bounds, &owner.workspace)
             .expect("FSL roots form a compound target"),
     );
     assert!(target.dimension().is_dimensionless());
-    let source_unit = QuantityUnit::Compound(graph.compound_unit(&[]).expect("empty unit"));
-    let source_id = source_unit.id().expect("empty identity fits");
+    let source_unit = QuantityUnit::Compound(
+        graph
+            .compound_unit(&[], &owner.bounds, &owner.workspace)
+            .expect("empty unit"),
+    );
+    let source_id = source_unit
+        .id(Limits::new(16_777_216), &owner.bounds, &owner.workspace)
+        .expect("empty identity encoding completes")
+        .expect("empty identity fits");
     let mut table = context.unit_table().clone();
-    table.insert(source_unit).expect("empty source is held");
-    let source = Quantity::new(Rational::from_integer(Integer::one()), source_id);
+    table
+        .insert(source_unit, &owner.bounds, &owner.workspace)
+        .expect("empty identity insertion completes")
+        .expect("empty source is held");
+    let one = Integer::one();
+    let source_value = Rational::from_parts(&one, &one, &owner.bounds, &owner.workspace)
+        .expect("one rational fits");
+    let source = Quantity::new(source_value, source_id);
     let scope = UnitScope::new(&table);
-    let owner = RequestOwner::new();
     let Outcome::Completed(conversion) = convert_quantity(
         scope.resolve(&source).expect("source resolves"),
         &target,
@@ -148,8 +190,9 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
     .expect("normalized dimensions agree") else {
         panic!("exact conversion completes before identity encoding")
     };
-    let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) =
-        conversion.identified_quantity()
+    let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = conversion
+        .identified_quantity(Limits::new(16_777_216), &owner.bounds, &owner.workspace)
+        .expect("identity handoff encoding completes")
     else {
         panic!("the consumer's actual handoff refuses oversized identity bytes")
     };
