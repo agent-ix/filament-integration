@@ -7,7 +7,7 @@ mod family_checked_source;
 mod support;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Text, TextPayload, TextProfile, TextType, Value, admit_text};
+use filament_exact::{Outcome, Text, TextProfile, TextType, Value, text_from_str};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -107,15 +107,12 @@ fn input_cases(row: &Row) -> Vec<(&'static str, &'static str, Expected)> {
     vec![(row.left, row.right, row.expected), boundary]
 }
 
-fn text(
-    value: &str,
-    profile: TextProfile,
-    owner: &mut support::request_owner::RequestOwner,
-) -> Text {
-    admit_text(
-        &TextPayload::from_utf8(value.as_bytes()).expect("authored UTF-8"),
+fn text(value: &str, profile: TextProfile, owner: &support::request_owner::RequestOwner) -> Text {
+    text_from_str(
+        value,
         &TextType::new(0, 16, profile).expect("authored text bounds"),
-        &mut owner.bounds,
+        &owner.bounds,
+        &owner.workspace,
     )
     .completed()
     .expect("authored operand admits under request bounds")
@@ -144,16 +141,18 @@ fn original_text_comparisons_use_owned_bounds() {
             case.name, case.profile.as_str(), case.profile.as_str(), case.row.syntax,
         ));
     }
-    let checked = family_checked_source::checked(&source).package();
+    let checked_source = family_checked_source::checked(&source);
+    let checked = checked_source.package();
     let objects = ObjectEnvironment::default();
     for case in &cases {
         for (left_input, right_input, expected) in input_cases(case.row) {
-            let mut owner = support::request_owner::RequestOwner::new();
-            let left = text(left_input, case.profile, &mut owner);
-            let right = text(right_input, case.profile, &mut owner);
+            let owner = support::request_owner::RequestOwner::new();
+            let left = text(left_input, case.profile, &owner);
+            let right = text(right_input, case.profile, &owner);
             let evaluation = checked
                 .call(
-                    &QualifiedName::unqualified(case.name.clone()).expect("function name"),
+                    &QualifiedName::unqualified(case.name.clone(), &owner.bounds, &owner.workspace)
+                        .expect("function name"),
                     vec![Value::Text(left), Value::Text(right)],
                     &objects,
                     &mut owner.eval_context(),

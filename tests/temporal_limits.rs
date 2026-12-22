@@ -8,13 +8,13 @@ mod projection_support;
 mod support;
 
 use filament_integration::temporal::{
-    join_tl, read_tl_bridge_definition, read_tl_join, read_tl_projection, ExpectedTlJoin,
-    ExpectedTlProjection, TlJoinError, TlLimits, TlProjectionError, TlProjectionLimit,
-    ValidatedTlProjection, TL_BRIDGE_DEFINITION,
+    ExpectedTlJoin, ExpectedTlProjection, TL_BRIDGE_DEFINITION, TlJoinError, TlLimits,
+    TlProjectionError, TlProjectionLimit, ValidatedTlProjection, join_tl,
+    read_tl_bridge_definition, read_tl_join, read_tl_projection,
 };
 use ix_trace_rs::trace;
 use owners::{evaluate_mapped, evaluate_native};
-use projection_support::{with_case, Case};
+use projection_support::{Case, with_case};
 
 const HIGH: u64 = 1 << 40;
 
@@ -253,7 +253,7 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 set(limit, n),
                 &case.owner.eval_context(),
             )
-                .expect("reader admits at n");
+            .expect("reader admits at n");
             assert_eq!(read.bytes(), admitted.bytes());
             let expected = ExpectedTlProjection {
                 package: case.package,
@@ -270,7 +270,7 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                     set(limit, n - 1),
                     &case.owner.eval_context(),
                 )
-                    .expect_err("reader refuses at n - 1"),
+                .expect_err("reader refuses at n - 1"),
                 limit,
                 n,
             );
@@ -283,7 +283,6 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
 fn one_action_crossing_two_limits_returns_the_first_in_table_order() {
     with_case("holds(true) and holds(false)", false, |case| {
         let rows = len(valuation_count(case.native.request));
-        let request = case.native.request;
         let mut limits = high();
         limits.max_valuations = rows - 1;
         assert_projection_limit(

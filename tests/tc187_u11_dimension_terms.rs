@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 U11 dimension-term first refusals through FSL intake.
 
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
+
+#[path = "support/mod.rs"]
+mod support;
 
 fn vector(id: &str, inputs: &str, expected: &str) -> String {
     let matches: Vec<_> = vectors_of(TestCase::Tc187)
@@ -35,12 +38,15 @@ fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
     .expect("U11 source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("U11 source forms");
+    let owner = support::request_owner::RequestOwner::new();
     let result = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/tc187-u11-dimension-terms".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (
         source,

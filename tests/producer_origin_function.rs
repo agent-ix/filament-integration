@@ -53,12 +53,15 @@ fn checked() -> CheckedPackage {
     .expect("producer source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("producer function forms build");
+    let owner = support::request_owner::RequestOwner::new();
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "agent-ix/it-016-functions".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("producer declarations assemble")
     .check(
@@ -78,7 +81,8 @@ fn call(
 ) -> Result<filament_eval::Evaluation, CallFailure> {
     let mut context = owner.eval_context();
     package.call(
-        &QualifiedName::unqualified(name).expect("function name is unqualified"),
+        &QualifiedName::unqualified(name, &owner.bounds, &owner.workspace)
+            .expect("function name is unqualified"),
         arguments,
         &ObjectEnvironment::default(),
         &mut context,
@@ -198,12 +202,12 @@ fn producer_function_calls_preserve_identity_nested_result_and_typed_refusals() 
         &cancelled,
     )
     .expect("cancellation is returned as a public outcome");
-    assert_eq!(
+    assert!(matches!(
         stopped.outcome,
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
             cause: CancelCause::Deadline,
         }))
-    );
+    ));
     let retry = call(
         &package,
         "parent",

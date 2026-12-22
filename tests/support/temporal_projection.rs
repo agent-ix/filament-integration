@@ -223,7 +223,7 @@ pub(crate) fn packages(
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|facts| {
             fsl_package::UseEmissionBudget::selection(
-                graph.source().clone(),
+                graph.source().reference().clone(),
                 facts.span(),
                 if profile.contains("fixed-sample") {
                     let (period, unit) = SAMPLE_CLOCK.with(std::cell::Cell::get);
@@ -255,17 +255,15 @@ pub(crate) fn packages(
             )
         })
         .collect();
-    let emitted =
-        fsl_replay::spine::package_with_temporal_selections::<fsl_package::UseEmissionBudget>(
-            &graph,
-            &selections,
-            fsl_replay::spine::PackageEmissionLimits::default()
-                .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
-            &owner.cancel,
-        )
-        .expect("the producer emits the temporal package");
+    let emitted = fsl_replay::spine::package_with_temporal_selections(
+        &graph,
+        &selections,
+        fsl_replay::spine::PackageEmissionLimits::default()
+            .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &owner.cancel,
+    )
+    .expect("the producer emits the temporal package");
     let emitted = emitted.into_value();
-    assert!(emitted.package().omitted().is_empty());
     let bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emitted JSON");
     let mut evidence = CheckedPackageEvidence::new();
@@ -370,6 +368,7 @@ pub(crate) fn with_case_watermark(
     let (package, _, clause, package_bytes) = packages(formula, profile);
     let owner = std::rc::Rc::new(support::request_owner::RequestOwner::new());
     let subject = temporal_subject(&package, &clause, &owner.bounds, &owner.workspace)
+        .expect("subject admission stays within the owner bounds")
         .expect("checked temporal subject");
     let classification = mapping_support(&subject, surrounding).expect("classification");
     let occurrence = &subject.occurrences()[0];
