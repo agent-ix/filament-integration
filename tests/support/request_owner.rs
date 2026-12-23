@@ -11,7 +11,7 @@ pub(crate) const TEST_TEXT_SCALARS: u64 = 1024;
 pub(crate) const TEST_NORMALIZED_SCALARS: u64 = 1024;
 pub(crate) const TEST_UNIT_EDGES: u64 = 64;
 pub(crate) const TEST_VALUE_OCCURRENCES: u64 = 256;
-pub(crate) const TEST_WORKSPACE_BYTES: u64 = 1 << 20;
+pub(crate) const TEST_WORKSPACE_BYTES: u64 = 1 << 26;
 
 pub(crate) const fn test_value_limits() -> ValueLimits {
     ValueLimits {

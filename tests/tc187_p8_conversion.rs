@@ -136,6 +136,17 @@ fn conversion(
     );
     match &source_outcome {
         Outcome::Completed(_) => assert!(evaluated.location.is_none()),
+        // Value ceilings are per value: an over-wide literal stops where it is
+        // loaded, before the conversion node above it.
+        Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            ..
+        }) => {
+            assert_eq!(
+                evaluated.location,
+                Some(function.body().children()[0].location().clone())
+            )
+        }
         Outcome::Stopped(_) => {
             assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
@@ -255,8 +266,8 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
 fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
     bind(
         "U10",
-        "Convert `100 cm` to `m` with a finite value bound",
-        "the exact tuple returns `1 m`; a tight integer bound stops without a partial quantity",
+        "Convert `100 cm` to `m` with `ScalarLimitsV1 { integer_bits: 8, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 1, value_occurrences: 1, work_units: 6, result_units: 1, projection_bytes: 1 }`; then deny `unit.result-retain`",
+        "the exact tuple returns `1 m`, with the largest amount `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event; the denied named final charge returns incomplete without a partial quantity",
     );
     let (healthy, context) = conversion(LENGTH, "cm", "m", 100, limits());
     completed(healthy, &context, "m", rational(1, 1));
@@ -456,46 +467,9 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 format!("{native:?}"),
                 "{expression} typed source/native outcome"
             );
-            if !bounded {
-                let identified = identified.expect("completed native unit");
-                let Outcome::Completed(Value::Quantity(quantity)) = actual else {
-                    panic!("healthy subtree completes");
-                };
-                assert!(evaluation.location.is_none());
-                assert_eq!(quantity.magnitude(), &rational(1, 1));
-                assert_eq!(
-                    quantity.unit(),
-                    original_unit,
-                    "genuine original static compound identity"
-                );
-                assert_eq!(
-                    quantity.unit(),
-                    &identified.id()
-                );
-                let terms = quantity
-                    .unit()
-                    .compound_terms()
-                    .expect("compound result identity");
-                if is_power {
-                    assert!(terms.is_empty());
-                    assert_eq!(identified.unit().dimension().exponents().count(), 0);
-                } else {
-                    let filament_semantic_value::quantity::QuantityUnit::Declared(m) =
-                        unit(&context, "m").quantity_unit()
-                    else {
-                        panic!("original declared m");
-                    };
-                    assert_eq!(terms, &[(m.root(), Integer::from(1_i64))]);
-                    assert_eq!(identified.unit().dimension(), m.dimension());
-                }
-                assert!(
-                    identified
-                        .unit()
-                        .dimension()
-                        .exponents()
-                        .all(|(_, exponent)| exponent != &Integer::from(0_i64))
-                );
-            } else {
+            // Forming the compound unit of a product walks a unit edge; a
+            // zero power forms none, so it completes under the same ceiling.
+            if bounded && !is_power {
                 assert!(
                     matches!(
                         actual,
@@ -506,7 +480,43 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     ),
                     "{actual:?}"
                 );
+                continue;
             }
+            let identified = identified.expect("completed native unit");
+            let Outcome::Completed(Value::Quantity(quantity)) = actual else {
+                panic!("healthy subtree completes");
+            };
+            assert!(evaluation.location.is_none());
+            assert_eq!(quantity.magnitude(), &rational(1, 1));
+            assert_eq!(
+                quantity.unit(),
+                original_unit,
+                "genuine original static compound identity"
+            );
+            assert_eq!(quantity.unit(), &identified.id());
+            let terms = quantity
+                .unit()
+                .compound_terms()
+                .expect("compound result identity");
+            if is_power {
+                assert!(terms.is_empty());
+                assert_eq!(identified.unit().dimension().exponents().count(), 0);
+            } else {
+                let filament_semantic_value::quantity::QuantityUnit::Declared(m) =
+                    unit(&context, "m").quantity_unit()
+                else {
+                    panic!("original declared m");
+                };
+                assert_eq!(terms, &[(m.root(), Integer::from(1_i64))]);
+                assert_eq!(identified.unit().dimension(), m.dimension());
+            }
+            assert!(
+                identified
+                    .unit()
+                    .dimension()
+                    .exponents()
+                    .all(|(_, exponent)| exponent != &Integer::from(0_i64))
+            );
         }
     }
 }

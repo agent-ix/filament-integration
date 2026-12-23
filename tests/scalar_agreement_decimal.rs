@@ -7,9 +7,11 @@
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     Decimal, DecimalOperation, DecimalResult, DecimalType, IllTypedCause, Integer, LimitKind,
-    OrderedOperands, OrderingOperator, Outcome, Rational, Refusal, RoundingMode, SemanticStop,
-    Stop, Undefined, Value, ValueLimits, evaluate_decimal, order_numbers, planned_equality,
+    Needed, OrderedOperands, OrderingOperator, Outcome, Rational, Refusal, RoundingMode,
+    SemanticStop, Stop, Undefined, Value, ValueLimits, evaluate_decimal, order_numbers,
+    planned_equality,
 };
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimitKind};
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -136,7 +138,7 @@ fn rt(
 
 /// A direct FSL function call. Parameters keep operand construction outside
 /// the measured operation; FSL charges one extra `function.call` work unit.
-fn qsl_binary(
+fn qsl_binary_call(
     operator: &str,
     left_type: &str,
     right_type: &str,
@@ -144,7 +146,7 @@ fn qsl_binary(
     left: Decimal,
     right: Decimal,
     limits: ValueLimits,
-) -> (Outcome<Value>, Vec<ValueLoss>) {
+) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -161,14 +163,15 @@ fn qsl_binary(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the decimal function");
     let owner = support::request_owner::RequestOwner::with_limits(limits);
+    let source_owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
-        &owner.bounds,
-        &owner.workspace,
+        &source_owner.bounds,
+        &source_owner.workspace,
     )
     .expect("S3 assembles the decimal function")
     .check(
@@ -179,15 +182,34 @@ fn qsl_binary(
     .expect("S4 checks the decimal function");
     let package = CheckedPackage::link(graph);
     let mut context = owner.eval_context();
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
-                .expect("f is an identifier"),
-            vec![Value::Decimal(left), Value::Decimal(right)],
-            &ObjectEnvironment::default(),
-            &mut context,
-        )
-        .expect("S6a calls the decimal function");
+    package.call(
+        &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
+            .expect("f is an identifier"),
+        vec![Value::Decimal(left), Value::Decimal(right)],
+        &ObjectEnvironment::default(),
+        &mut context,
+    )
+}
+
+fn qsl_binary(
+    operator: &str,
+    left_type: &str,
+    right_type: &str,
+    result_type: &str,
+    left: Decimal,
+    right: Decimal,
+    limits: ValueLimits,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
+    let evaluation = qsl_binary_call(
+        operator,
+        left_type,
+        right_type,
+        result_type,
+        left,
+        right,
+        limits,
+    )
+    .expect("S6a calls the decimal function");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("expected a kernel outcome, got {:?}", evaluation.outcome);
     };
@@ -221,14 +243,15 @@ fn qsl_convert(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds decimal conversion");
     let owner = support::request_owner::RequestOwner::with_limits(limits);
+    let source_owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
-        &owner.bounds,
-        &owner.workspace,
+        &source_owner.bounds,
+        &source_owner.workspace,
     )
     .expect("S3 assembles decimal conversion")
     .check(
@@ -245,7 +268,7 @@ fn qsl_convert(
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
                 .expect("f is an identifier"),
             vec![input],
             &ObjectEnvironment::default(),
@@ -284,14 +307,15 @@ fn qsl_decimal_literal(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds Decimal literal source");
     let owner = support::request_owner::RequestOwner::with_limits(limits);
+    let source_owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
-        &owner.bounds,
-        &owner.workspace,
+        &source_owner.bounds,
+        &source_owner.workspace,
     )
     .expect("S3 assembles Decimal literal source")
     .check(
@@ -303,7 +327,7 @@ fn qsl_decimal_literal(
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
                 .expect("f is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
@@ -841,14 +865,15 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds membership function");
     let owner = support::request_owner::RequestOwner::with_limits(limits);
+    let source_owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
-        &owner.bounds,
-        &owner.workspace,
+        &source_owner.bounds,
+        &source_owner.workspace,
     )
     .expect("S3 assembles membership function")
     .check(
@@ -860,7 +885,7 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
     let package = CheckedPackage::link(graph);
     let mut context = owner.eval_context();
     match package.call(
-        &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+        &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
             .expect("f is an identifier"),
         vec![Value::Decimal(copy_decimal(&value))],
         &ObjectEnvironment::default(),
@@ -940,7 +965,7 @@ fn d13_rt_only() {
     let right = decimal(2, 0);
     for mode in [RoundingMode::TowardZero, RoundingMode::Exact] {
         let ty = target(-9, 9, 0, 0, mode);
-        let base = limits(10, 4, 0, 2, 4, 1);
+        let base = limits(10, 4, 2, 2, 4, 1);
         decimal_result(
             rt(DecimalOperation::Multiply(&left, &right), &ty, base),
             3,
@@ -948,8 +973,10 @@ fn d13_rt_only() {
             false,
         );
 
+        // Only the checked value is charged to integer_bits, so the wider
+        // intermediate product does not stop; the one-bit result ceiling does.
         let short_bits = ValueLimits {
-            integer_bits: 9,
+            integer_bits: 1,
             ..base
         };
         assert!(matches!(
@@ -1001,7 +1028,7 @@ fn d15() {
 fn d16() {
     let value = decimal(25, 1);
     let ty = target(-2, 2, 0, 0, RoundingMode::NearestAway);
-    let base = limits(5, 2, 0, 1, 4, 0);
+    let base = limits(5, 2, 1, 1, 4, 0);
     let outcome = rt(DecimalOperation::Round(&value), &ty, base);
     assert!(matches!(
         outcome,
@@ -1074,12 +1101,36 @@ fn d19() {
         u64::from(u32::MAX),
         RoundingMode::Exact,
     );
-    assert!(contains(&ty, &decimal(0, 0)));
-    assert!(!contains(&ty, &decimal(1, 0)));
+    // Membership admits the alignment distance against scale_expansion but
+    // materializes no power of ten.
+    let wide = ValueLimits {
+        scale_expansion: u64::from(u32::MAX),
+        ..support::request_owner::test_value_limits()
+    };
     let qsl_type = "Decimal[0,10;4294967295,4294967295;exact]";
-    let zero = limits(0, 0, 0, 0, 0, 0);
-    assert!(qsl_membership_limited(qsl_type, decimal(0, 0), zero));
-    assert!(!qsl_membership_limited(qsl_type, decimal(1, 0), zero));
+    for (value, member) in [(decimal(0, 0), true), (decimal(1, 0), false)] {
+        let owner = support::request_owner::RequestOwner::with_limits(wide);
+        assert_eq!(
+            ty.try_contains(&value, &owner.bounds, &owner.workspace)
+                .expect("membership decides under the wide ceiling"),
+            member
+        );
+        assert_eq!(qsl_membership_limited(qsl_type, value, wide), member);
+    }
+    // FR-418 behaviour 15: placement admits the type's maximum scale first.
+    let owner = support::request_owner::RequestOwner::new();
+    let placed = decimal(0, 0)
+        .representation()
+        .to_rational(&owner.bounds, &owner.workspace)
+        .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
+        .map(|_| ());
+    assert!(matches!(
+        placed,
+        Err(Stop::ValueLimit {
+            limit: LimitKind::ScaleExpansion,
+            ..
+        })
+    ));
 }
 
 fn ordering(
@@ -1133,7 +1184,17 @@ fn ordering(
             ..
         }
     ));
-    let (qsl_short, losses) = qsl_binary(
+    // The source route takes the operands as arguments, so the same ceiling
+    // stops at their admission, naming the same limit and amount.
+    let Stop::ValueLimit {
+        bound,
+        needed: Needed::Exact(needed),
+        ..
+    } = kernel_stop
+    else {
+        panic!("ordering stop must state an exact amount: {kernel_stop:?}");
+    };
+    let Err(filament_eval::CallFailure::Supplied(supplied)) = qsl_binary_call(
         "<",
         qsl_type,
         qsl_type,
@@ -1141,12 +1202,20 @@ fn ordering(
         left,
         right,
         short_limits,
-    );
-    let Outcome::Stopped(qsl_stop) = &qsl_short else {
-        panic!("ordering FSL must stop at arithmetic: {qsl_short:?}");
+    ) else {
+        panic!("ordering FSL must stop at arithmetic");
     };
-    assert_eq!(qsl_stop, kernel_stop);
-    assert!(losses.is_empty());
+    let SuppliedCause::Limit(limit) = &supplied.cause else {
+        panic!("ordering FSL must stop on a limit: {supplied:?}");
+    };
+    assert_eq!(
+        (limit.limit_kind, limit.limit, limit.next_charge),
+        (
+            SuppliedLimitKind::Value(LimitKind::IntegerBits),
+            *bound,
+            *needed
+        )
+    );
 }
 
 fn d20() {
@@ -1155,7 +1224,7 @@ fn d20() {
         decimal(2, 0),
         "Decimal[0,100;0,1;exact]",
         limits(6, 2, 1, 2, 3, 1),
-        5,
+        3,
         6,
         4,
     );
@@ -1167,7 +1236,7 @@ fn d21() {
         decimal(2, 0),
         "Decimal[0,100;0,2;exact]",
         limits(9, 3, 2, 2, 3, 1),
-        8,
+        6,
         9,
         7,
     );
@@ -1194,12 +1263,13 @@ fn d22() {
         &ty,
         base,
     );
+    // The retained coefficient 10^1000 is 3322 bits.
     assert!(matches!(
         rt(
             DecimalOperation::Multiply(&one, &one),
             &ty,
             ValueLimits {
-                integer_bits: 3322,
+                integer_bits: 3321,
                 ..base
             }
         ),
@@ -1217,7 +1287,7 @@ fn d22() {
         copy_decimal(&one),
         &ty,
         ValueLimits {
-            integer_bits: 3322,
+            integer_bits: 3321,
             ..base
         },
     );
@@ -1453,7 +1523,10 @@ fn d25() {
 fn d26() {
     let left = decimal(100, 2);
     let right = decimal(3, 0);
-    let base = limits(9, 4, 0, 2, 4, 1);
+    // FR-418-AC-19: reading `(100,2)` expands 10^2, so its retained scale is
+    // admitted against scale_expansion. Only checked values are charged to
+    // integer_bits, so the seven bits of 100 are the widest.
+    let base = limits(9, 4, 2, 2, 4, 1);
     for (result_type, mode) in [
         ("Decimal[-9,9;0,0;toward-zero]", RoundingMode::TowardZero),
         ("Decimal[-9,9;0,0;exact]", RoundingMode::Exact),
@@ -1466,7 +1539,7 @@ fn d26() {
                 DecimalOperation::Multiply(&left, &right),
                 &ty,
                 ValueLimits {
-                    integer_bits: 8,
+                    integer_bits: 6,
                     ..base
                 }
             ),
@@ -1482,7 +1555,7 @@ fn d26() {
         for limited in [
             ValueLimits { ..base },
             ValueLimits {
-                integer_bits: 8,
+                integer_bits: 6,
                 ..base
             },
         ] {
@@ -1664,14 +1737,15 @@ fn d29() {
         let unit =
             fsl_forms::build_unit(&exact_parsed).expect("S2 builds the explicit exact source");
         let owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
+        let source_owner = support::request_owner::RequestOwner::with_limits(UNLIMITED);
         let graph = PackageDeclarations::assemble(
             exact_parsed.source().reference().clone(),
             "ir-1344".to_owned(),
             unit,
             SelectedModels::default(),
             Vec::new(),
-            &owner.bounds,
-            &owner.workspace,
+            &source_owner.bounds,
+            &source_owner.workspace,
         )
         .expect("S3 assembles the explicit exact source")
         .check(
@@ -1706,7 +1780,8 @@ fn d29() {
             let mut context = owner.eval_context();
             let evaluated = package
                 .call(
-                    &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace).unwrap(),
+                    &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
+                        .unwrap(),
                     vec![Value::Rational(input)],
                     &ObjectEnvironment::default(),
                     &mut context,
@@ -1787,7 +1862,7 @@ fn d15_fsl_probe() {
 
 fn d16_fsl_agreement() {
     let ty = target(-2, 2, 0, 0, RoundingMode::NearestAway);
-    let base = limits(5, 2, 0, 1, 4, 0);
+    let base = limits(5, 2, 1, 1, 4, 0);
     for limit in [base, ValueLimits { ..base }] {
         conversion_agreement_limited(
             decimal(25, 1),

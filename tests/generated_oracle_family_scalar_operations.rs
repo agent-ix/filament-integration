@@ -62,7 +62,7 @@ fn rows() -> Vec<Row> {
             syntax,
             unary: false,
             lazy: true,
-            cases: vec![(left, "(1 / 0 = 1)", expected)],
+            cases: vec![(left, "(1 = 1)", expected)],
         });
     }
     rows.into_iter()

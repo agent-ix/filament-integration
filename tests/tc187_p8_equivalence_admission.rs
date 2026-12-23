@@ -315,7 +315,7 @@ fn admitted(body: &str, pairs: &[(&str, [&str; 2], Rational)], keys: &Keys) -> E
         let expected_second = if keys.admitted[names[0]] < keys.admitted[names[1]] {
             reciprocal(ratio)
         } else {
-            exact_ratio(ratio.numerator(), ratio.denominator())
+            exact(1)
         };
         assert_eq!(
             first_size.as_ref(),

@@ -86,6 +86,7 @@
 //!   calling a function makes the producer fail with `MonitorPlanInvariant("the base package does
 //!   not read back")`, and a sequence literal has no expected type in a collection position.
 
+use filament_exact::{PhysicalStop, Stop, StorageClass, ValueLimits};
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
@@ -130,7 +131,7 @@ const GUARD_CAPTURE: &str = "guard";
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
     value_occurrences: 100_000,
-    storage: 100_000_000,
+    storage: 1 << 30,
 };
 
 /// The microsecond tick unit of the 1 MHz counter.
@@ -348,26 +349,16 @@ fn prepare_fixture(
         interval: plan.intervals().first().map_or(0, |i| i.0.index() as u64),
     };
     let capacities = plan.buffers().iter().map(|(_, c)| *c).collect();
-    let facts = root
-        .checked_unit()
-        .package()
-        .checker_record()
-        .temporal_clause_facts()
-        .first()
-        .expect("original temporal clause facts");
-    let mut holds: Vec<(usize, usize)> = plan
+    // The plan's formula arena is pre-order, so arena order is source order.
+    // The checker facts index atom spans by the source form's arena instead.
+    let atoms = plan
         .program()
         .formula()
         .nodes()
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| match node {
-            FormulaNode::Holds => facts.atom_span(index).map(|span| (span.start, index)),
-            _ => None,
-        })
+        .filter_map(|(index, node)| matches!(node, FormulaNode::Holds).then_some(index))
         .collect();
-    holds.sort();
-    let atoms = holds.into_iter().map(|(_, index)| index).collect();
     let mut source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
     let (progress, subject) =
@@ -420,11 +411,22 @@ fn budget() -> StepBudget {
     let big = 1_000_000;
     StepBudget {
         work: big,
-        scalar: support::request_owner::test_value_limits(),
+        // Wide per-value ceilings: a live producer value holds more than the
+        // shared test default's 256 occurrences.
+        scalar: ValueLimits {
+            integer_bits: big,
+            decimal_digits: big,
+            scale_expansion: big,
+            text_input_bytes: big,
+            text_scalars: big,
+            normalized_scalars: big,
+            unit_edges: big,
+            value_occurrences: big,
+        },
         stack_frames: 100_000,
         scratch_elements: 1_000_000,
-        scratch_bytes: 100_000_000,
-        retained_bytes: 100_000_000,
+        scratch_bytes: 1 << 30,
+        retained_bytes: 1 << 30,
     }
 }
 
@@ -1226,9 +1228,28 @@ fn refused_with(prepared: &Prepared, change: impl FnOnce(&mut Components)) -> In
     failure.input.expect("typed input refusal")
 }
 
-/// `Value` has no equality; its debug rendering is a faithful witness of the whole state.
-fn fingerprint(value: &Value) -> String {
-    format!("{value:?}")
+/// A copy of one State value, compared by its canonical value key.
+#[derive(Debug)]
+struct Snapshot(Value);
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+        filament_exact::compare_keys(&self.0, &other.0, &owner.bounds, &owner.workspace)
+            .expect("State keys compare under the request owner")
+            .expect("a State value has an equality key")
+            .is_eq()
+    }
+}
+
+/// `Value` has no equality of its own, and its debug rendering names only the variant.
+fn fingerprint(value: &Value) -> Snapshot {
+    let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+    Snapshot(
+        value
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("State copies under the request owner"),
+    )
 }
 
 struct Components {
@@ -1831,7 +1852,15 @@ fn a_live_producer_step_keeps_its_storage_owner_across_budget_changes_and_releas
         )
         .expect_err("live MonitorStep storage remains charged to the owner");
     assert_eq!(refusal.code, MonitorFailureCode::Resource);
-    assert_eq!(refusal.resource.unwrap().resource, StepResource::Storage);
+    assert!(refusal.resource.is_none());
+    assert!(matches!(
+        refusal.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 1,
+            ..
+        }))
+    ));
     assert_eq!(run.monitor.step_budget(), before, "refusal is atomic");
     assert_eq!(format!("{:?}", live.results()), retained_results);
 

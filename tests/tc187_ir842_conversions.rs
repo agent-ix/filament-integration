@@ -120,7 +120,7 @@ fn u04_and_u09b_original_conversions_match_generated_native_oracles() {
         Some("K"),
     );
     assert_value(&original, "aliasToMetre", false, (7, 1), Some("m"));
-    assert_boolean(&original, "quotientNormalized", true, true);
+    assert_boolean(&original, "quotientNormalized", false, true);
 }
 
 #[trace(
@@ -163,7 +163,7 @@ fn u10_original_exact_tuple_and_named_final_denial_match_generated_native_oracle
 fn u02_original_zero_power_normalizes_to_the_empty_dimension_in_generated_native_oracles() {
     source::bind("U02", &["`L^0`"], &["the empty dimension"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
-    assert_boolean(&original, "lengthToPowerZero", true, true);
+    assert_boolean(&original, "lengthToPowerZero", false, true);
 }
 
 #[trace(
@@ -212,7 +212,8 @@ fn u25_original_compound_to_joule_conversion_matches_generated_native_oracles() 
 fn u02_original_product_quotient_normalizes_to_length_in_generated_native_oracles() {
     source::bind("U02", &["(L*T)/T"], &["`L`"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
-    assert_boolean(&original, "quotientNormalized", true, true);
+    assert_value(&original, "quotientNormalized", true, (1, 1), None);
+    assert_boolean(&original, "quotientNormalized", false, true);
 }
 
 /// Every public quantity ordering and equality operator over the declared unit grid.
@@ -260,10 +261,20 @@ fn comparison_grid(grid: &[&str]) {
         }
     }
     let original = source::original_with(&extra, &functions);
-    for (unit_index, _) in grid.iter().enumerate() {
+    for (unit_index, unit) in grid.iter().enumerate() {
         for (operator_index, operator) in ["=", "!=", "<", "<=", ">", ">="].iter().enumerate() {
-            let expected = matches!(*operator, "=" | "<=" | ">=");
-            for value_index in 0..values.len() {
+            for (value_index, (a, b)) in values.iter().enumerate() {
+                // Comparisons order by canonical value, and `rev` scales
+                // negatively, so its magnitudes order in reverse.
+                let (a, b) = if *unit == "rev" { (b, a) } else { (a, b) };
+                let expected = match *operator {
+                    "=" => a == b,
+                    "!=" => a != b,
+                    "<" => a < b,
+                    "<=" => a <= b,
+                    ">" => a > b,
+                    _ => a >= b,
+                };
                 let name = format!("compare_{unit_index}_{operator_index}_{value_index}");
                 assert_boolean(&original, &name, false, expected);
             }

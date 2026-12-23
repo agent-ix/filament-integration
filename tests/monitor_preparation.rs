@@ -13,11 +13,12 @@ use filament_contract_ir::{
     SelectedExactIdentities, TemporalBinding,
 };
 use filament_driver::monitor::{
-    admit_monitor_clock_selection, admit_monitor_selection, project_monitor_initializer,
     MonitorPreparationError, MonitorPreparationErrorCode, MonitorPreparationRequest,
-    MonitorSelection, MonitorSelectionField,
+    MonitorSelection, MonitorSelectionField, admit_monitor_clock_selection,
+    admit_monitor_selection, project_monitor_initializer,
 };
 use filament_driver::monitor_refusal::TargetPremise;
+use filament_exact::{PhysicalStop, Stop};
 use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 mod support;
@@ -438,9 +439,11 @@ fn identity_worklist_storage_stops_before_exceeding_zero_or_one_slot() {
                 MonitorPreparationErrorCode::from_code("storage"),
                 Some(error.code())
             );
-            let MonitorPreparationError::Storage {
-                limit: observed, ..
-            } = error
+            let MonitorPreparationError::BoundedStop(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    bound: observed, ..
+                },
+            )) = error
             else {
                 panic!("typed scratch capacity stop");
             };
@@ -500,7 +503,7 @@ fn deep_caller_keys_return_typed_stops_on_a_small_stack() {
                     assert_eq!(field, MonitorSelectionField::RootKey);
                     assert_eq!(node.as_ref(), edited.selection_root());
                     let mut limited = edited;
-                    limited.limits.storage = 4096;
+                    limited.limits.storage = 0;
                     let error = admit_monitor_selection(&limited, &Cancel::new())
                         .err()
                         .expect("finite storage must stop the same deep request");
@@ -516,8 +519,8 @@ fn deep_caller_keys_return_typed_stops_on_a_small_stack() {
 #[test]
 fn initializer_projection_preserves_caller_cancellation() {
     with_request(|request| {
-        let admitted = admit_monitor_selection(&request, &Cancel::new())
-            .expect("original selection admits");
+        let admitted =
+            admit_monitor_selection(&request, &Cancel::new()).expect("original selection admits");
         let owner = RequestOwner::new();
         let identities = SelectedExactIdentities::from_stage_rows_bounded(
             request.package,
@@ -531,7 +534,10 @@ fn initializer_projection_preserves_caller_cancellation() {
         cancel.cancel(CancelCause::Requested);
         let error = project_monitor_initializer(&admitted, &identities, &cancel)
             .expect_err("caller cancellation stops initializer projection");
-        assert!(matches!(error, MonitorPreparationError::Cancelled(CancelCause::Requested)));
+        assert!(matches!(
+            error,
+            MonitorPreparationError::Cancelled(CancelCause::Requested)
+        ));
     });
 }
 
@@ -542,13 +548,11 @@ fn bounded_native_read_preserves_source_identity_and_storage_stop() {
         let owner = RequestOwner::new();
         let native = request
             .package
-            .source_callable_bounded(
-                plan.init().node_id(),
-                &owner.bounds,
-                &owner.workspace,
-            )
+            .source_callable_bounded(plan.init().node_id(), &owner.bounds, &owner.workspace)
             .expect("the caller-owned read admits the selected callable");
-        assert!(native.callable().is_some());
+        // A monitor plan entry is lowered, not source-declared, so the source
+        // callable read admits it and selects nothing.
+        assert!(native.callable().is_none());
 
         let mut absent = plan.init().node_id().clone();
         absent.ordinal += 1;
@@ -692,11 +696,13 @@ fn clock_admission_reads_native_model_time_without_optional_expectation() {
 #[test]
 fn timed_model_clock_refuses_an_independent_extra_configured_row() {
     with_request(|request| {
-        assert!(request
-            .package
-            .temporal_bindings()
-            .unwrap_or_default()
-            .is_empty());
+        assert!(
+            request
+                .package
+                .temporal_bindings()
+                .unwrap_or_default()
+                .is_empty()
+        );
         let [region] = request.occurrence.regions.as_slice() else {
             panic!("original clause has one authored source region");
         };

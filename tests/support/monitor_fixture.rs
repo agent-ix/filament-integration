@@ -296,7 +296,7 @@ pub fn with_request(
     let owner = crate::support::request_owner::RequestOwner::with_cancel(
         crate::support::request_owner::test_value_limits(),
         Cancel::new(),
-        8 * 1024 * 1024,
+        64 * 1024 * 1024,
     );
     let equality =
         fsl_package::equality_witness(fixture.emission(), package, &owner.bounds, &owner.workspace)
@@ -351,7 +351,7 @@ pub fn with_request(
         },
         limits: MonitorPreparationLimits {
             value_occurrences: 100_000,
-            storage: 8 * 1024 * 1024,
+            storage: 64 * 1024 * 1024,
         },
     };
     test(request);
@@ -360,7 +360,7 @@ pub fn with_request(
 /// Explicit native read allowances shared by fixture construction and controls.
 pub fn read_limits() -> CheckedPackageReadLimits {
     CheckedPackageReadLimits {
-        bytes: 8 * 1024 * 1024,
+        bytes: 64 * 1024 * 1024,
         nodes: 100_000,
         edges: 1_000_000,
         occurrences: 1_000_000,

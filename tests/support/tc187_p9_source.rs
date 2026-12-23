@@ -44,6 +44,32 @@ pub fn original(functions: &str) -> Original {
 
 /// Check original functions with additional original unit declarations.
 pub fn original_with(extra: &str, functions: &str) -> Original {
+    let (package, units, keys) = check(extra, functions);
+    Original {
+        package: package.expect("original quantity source checks"),
+        units,
+        keys,
+    }
+}
+
+/// The checker's refusal of functions it must not admit, as its debug text.
+#[allow(dead_code)]
+pub fn refusal(functions: &str) -> String {
+    match check("", functions).0 {
+        Ok(_) => panic!("original quantity source must be refused"),
+        Err(failure) => format!("{failure:?}"),
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn check(
+    extra: &str,
+    functions: &str,
+) -> (
+    Result<CheckedUnit, spine::FrontEndFailure>,
+    UnitGraph,
+    BTreeMap<String, NodeKey>,
+) {
     let source = source_text(extra, functions);
     let owner = RequestOwner::new();
     let parsed = spine::parse(
@@ -91,13 +117,8 @@ pub fn original_with(extra: &str, functions: &str) -> Original {
             &owner.workspace,
         ),
     )
-    .expect("original quantity source checks")
-    .into_value();
-    Original {
-        package,
-        units,
-        keys,
-    }
+    .map(|checked| checked.into_value());
+    (package, units, keys)
 }
 
 /// Evaluate the original closed body or its actual left checked child.

@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-193 binary32 addition through checked FSL source and the exact runtime.
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 #[path = "support/mod.rs"]
 mod support;
 
 use filament_exact::{
     CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
     IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic,
-    IntegerInterval, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
-    Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee,
-    ieee_to_exact,
+    IntegerInterval, Needed, Outcome, Rational, RationalDomain, Refusal, RoundingMode,
+    SemanticStop, Stop, Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width,
+    evaluate_ieee, exact_to_ieee, ieee_to_exact,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind};
 use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -294,21 +295,46 @@ fn observed_sqrt(
     (outcome, losses)
 }
 
+/// A limit or cancellation that refuses a supplied argument is the same
+/// kernel stop the direct operation reports.
+fn admission_stop(cause: &SuppliedCause) -> Outcome<Value> {
+    match cause {
+        SuppliedCause::Limit(SuppliedLimit {
+            limit_kind: SuppliedLimitKind::Value(limit),
+            limit: bound,
+            next_charge,
+            ..
+        }) => Outcome::Stopped(Stop::ValueLimit {
+            limit: *limit,
+            bound: *bound,
+            needed: Needed::Exact(*next_charge),
+        }),
+        SuppliedCause::Cancelled(cause) => Outcome::Stopped(Stop::Cancelled { cause: *cause }),
+        other => panic!("argument admission failed: {other:?}"),
+    }
+}
+
 fn observed_float_source(
     function: &str,
     arguments: Vec<Value>,
     owner: &support::request_owner::RequestOwner,
 ) -> (Outcome<Value>, Vec<ValueLoss>) {
     let package = checked_float_source(function);
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
-                .expect("f is an identifier"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut owner.eval_context(),
-        )
-        .expect("S6a calls the checked IEEE callable");
+    let names = support::request_owner::RequestOwner::new();
+    let called = package.call(
+        &QualifiedName::unqualified("f", &names.bounds, &names.workspace)
+            .expect("f is an identifier"),
+        arguments,
+        &ObjectEnvironment::default(),
+        &mut owner.eval_context(),
+    );
+    let evaluation = match called {
+        Err(CallFailure::Supplied(stop)) => return (admission_stop(&stop.cause), Vec::new()),
+        Err(CallFailure::Cancelled(cause)) => {
+            return (Outcome::Stopped(Stop::Cancelled { cause }), Vec::new());
+        }
+        called => called.expect("S6a calls the checked IEEE callable"),
+    };
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!(
             "FSL did not reach IEEE callable evaluation: {:?}",
@@ -338,7 +364,7 @@ fn checked_float_source(function: &str) -> CheckedPackage {
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
-    let owner = support::request_owner::RequestOwner::new();
+    let owner = support::request_owner::RequestOwner::with_limits(LIMITS);
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -489,7 +515,7 @@ fn admitted_rational_domain(
 }
 
 fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
-    let owner = support::request_owner::RequestOwner::new();
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
     Rational::from_parts(&numerator, &denominator, &owner.bounds, &owner.workspace)
         .expect("the selected rational fixture is admitted")
 }
@@ -2115,12 +2141,13 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             limits,
             expected,
             |owner| {
+                let input_owner = support::request_owner::RequestOwner::new();
                 exact_to_ieee(
                     &Decimal::from_coefficient(
                         Integer::from(100_i64),
                         2,
-                        &owner.bounds,
-                        &owner.workspace,
+                        &input_owner.bounds,
+                        &input_owner.workspace,
                     )
                     .expect("decimal conversion input admits"),
                     IeeeWidth::Binary32,
@@ -2161,7 +2188,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         (1_i64.into(), bounded_power_of_two(1074)),
     );
     let large_ty = {
-        let owner = support::request_owner::RequestOwner::new();
+        let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
         let text = tiny_denominator
             .to_decimal_text(&owner.bounds, &owner.workspace)
             .expect("denominator spelling admits");
