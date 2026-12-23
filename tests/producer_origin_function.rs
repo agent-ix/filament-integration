@@ -79,9 +79,10 @@ fn call(
     arguments: Vec<Value>,
     owner: &support::request_owner::RequestOwner,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
+    let naming = support::request_owner::RequestOwner::new();
     let mut context = owner.eval_context();
     package.call(
-        &QualifiedName::unqualified(name, &owner.bounds, &owner.workspace)
+        &QualifiedName::unqualified(name, &naming.bounds, &naming.workspace)
             .expect("function name is unqualified"),
         arguments,
         &ObjectEnvironment::default(),

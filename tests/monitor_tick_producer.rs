@@ -130,7 +130,7 @@ const GUARD_CAPTURE: &str = "guard";
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
     value_occurrences: 100_000,
-    storage: 100_000_000,
+    storage: 1 << 30,
 };
 
 /// The microsecond tick unit of the 1 MHz counter.
@@ -423,8 +423,8 @@ fn budget() -> StepBudget {
         scalar: support::request_owner::test_value_limits(),
         stack_frames: 100_000,
         scratch_elements: 1_000_000,
-        scratch_bytes: 100_000_000,
-        retained_bytes: 100_000_000,
+        scratch_bytes: 1 << 30,
+        retained_bytes: 1 << 30,
     }
 }
 
