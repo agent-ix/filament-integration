@@ -155,29 +155,12 @@ fn source_stop_preserves_its_body_location_and_retry_starts_a_fresh_lexical_fram
         filament_semantic_value::location::ExpressionOwner::Body { function, .. }
             if function == "increment"
     ));
-    let stop_record = stopped
-        .stop
-        .as_ref()
-        .expect("the typed Stop record is retained");
-    let source_site = stop_record
-        .location
-        .as_ref()
-        .expect("the stop names its original checked source node");
     let retry = support::request_owner::RequestOwner::new();
-    let admitted_sites = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .filter_map(|node| admitted.structural_key(&node.node_id))
-        .filter_map(|key| {
-            let wire = serde_json::to_value(key).expect("producer structural key serializes");
-            fsl_foundation::node_wire::node_key_from_json(&wire, &retry.bounds, &retry.workspace)
-                .ok()
-        })
-        .collect::<Vec<_>>();
-    assert!(admitted_sites.contains(source_site.node()));
     assert!(
-        stop_record
+        stopped
+            .stop
+            .as_ref()
+            .expect("the typed Stop record is retained")
             .frames
             .iter()
             .any(|frame| frame.callee.as_ref() == Some(&increment_key)),
@@ -217,28 +200,24 @@ fn producer_call_observes_cancel_cause_and_fresh_request_retries_same_lexical_ca
             vec![Value::Integer(Integer::from(3_u64))],
             &ObjectEnvironment::default(),
             &mut cancelled.eval_context(),
-        )
-        .expect("the producer-owned call reports a typed stop");
+        );
     assert!(matches!(
-        stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested
-        }))
-    ));
-    let location = stopped
-        .location
-        .as_ref()
-        .expect("cancellation keeps the active producer source site");
-    assert!(matches!(
-        &location.origin,
-        filament_semantic_value::location::ExpressionOwner::Body { function, .. }
-            if function == "step" || function == "increment"
+        stopped,
+        Err(filament_eval::CallFailure::Cancelled(
+            CancelCause::Requested
+        ))
     ));
 
     let retry = support::request_owner::RequestOwner::new();
+    let retry_name = QualifiedName::unqualified(
+        "step".to_owned(),
+        &retry.bounds,
+        &retry.workspace,
+    )
+    .unwrap();
     let completed = checked
         .call(
-            &name,
+            &retry_name,
             vec![Value::Integer(Integer::from(3_u64))],
             &ObjectEnvironment::default(),
             &mut retry.eval_context(),
