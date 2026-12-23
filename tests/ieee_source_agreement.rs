@@ -2188,7 +2188,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         (1_i64.into(), bounded_power_of_two(1074)),
     );
     let large_ty = {
-        let owner = support::request_owner::RequestOwner::new();
+        let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
         let text = tiny_denominator
             .to_decimal_text(&owner.bounds, &owner.workspace)
             .expect("denominator spelling admits");
