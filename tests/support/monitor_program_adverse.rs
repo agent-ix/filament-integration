@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original AC3 inputs passed through the public FSL producer and strict IR reader.
 
+use crate::support::request_owner::RequestOwner;
 use filament_contract_ir::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_analyze::{
     monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES},
     monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest},
@@ -29,13 +30,27 @@ pub struct Produced {
     library: LibraryName,
 }
 
-pub fn target() -> MonitorTarget {
+pub fn target(owner: &RequestOwner) -> MonitorTarget {
     MonitorTarget {
         counter: "ac3-counter".to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: Rational::from_integer(Integer::zero()),
-        max_event_rate: Some(Rational::from_integer(Integer::from(2_u64))),
+        uncertainty: Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded zero uncertainty"),
+        max_event_rate: Some(
+            Rational::from_parts(
+                &Integer::from(2_u64),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("bounded event rate"),
+        ),
         max_reading_gap: 100,
         max_activations: 8,
     }
@@ -66,7 +81,6 @@ fn read_result(
             edges: 1_000_000,
             occurrences: 1_000_000,
             diagnostics: 1_000,
-            work: 100_000_000,
         },
         &evidence,
     )
@@ -74,6 +88,7 @@ fn read_result(
 
 impl Produced {
     pub fn healthy() -> Self {
+        let owner = RequestOwner::new();
         let document = std::fs::read(
             super::support::fsl_root().join("examples/config-version/model.semantic-ir.json"),
         )
@@ -97,7 +112,8 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
         );
         let source_identity = SourceIdentity::new("agent-ix", "monitor-program-adverse");
         let library = LibraryName::new("agent-ix/monitor-program-adverse").unwrap();
-        let packages = package_input([document.as_slice()]).unwrap();
+        let packages =
+            package_input([document.as_slice()], &owner.bounds, &owner.workspace).unwrap();
         let root = emit_plan_root(
             &PlanRootRequest {
                 source: &source_identity,
@@ -107,10 +123,12 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
                 package_name: &library,
                 limits: SpineLimits::default(),
                 clause: "Construction",
-                target: &target(),
+                target: &target(&owner),
                 settings: &TimingObligationSettings::default(),
+                bounds: &owner.bounds,
+                storage: &owner.workspace,
             },
-            &Cancel::new(),
+            &owner.cancel,
         )
         .expect("the public producer emits the actual complete plan root");
         let package = read(root.emission(), &identity, &document);
@@ -134,7 +152,9 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
     /// Recheck owner-generated entry source and let the producer assign all new keys.
     /// With `unsupported` false this must reproduce the healthy emission exactly.
     pub fn entry_emission(&self, unsupported: bool) -> (Emission, Box<CheckedPackageV2>) {
-        let mut entries = render(&spec_from_plan(self.root.plan()).unwrap());
+        let owner = RequestOwner::new();
+        let mut entries =
+            render(&spec_from_plan(self.root.plan(), &owner.bounds, &owner.workspace).unwrap());
         if unsupported {
             const BEFORE: &str = "let initial = State { now: 0, history_start:";
             const AFTER: &str = "let initial = State { now: 0 mod 1, history_start:";
@@ -148,9 +168,9 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
         let mut combined = self.source.as_bytes().to_vec();
         combined.push(b'\n');
         combined.extend_from_slice(entries.as_bytes());
-        let packages = package_input([self.document.as_slice()]).unwrap();
+        let packages =
+            package_input([self.document.as_slice()], &owner.bounds, &owner.workspace).unwrap();
         let limits = SpineLimits::default();
-        let cancel = Cancel::new();
         let parsed = parse(
             &ParseRequest {
                 source: &self.source_identity,
@@ -158,13 +178,19 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
                 bytes: &combined,
             },
             limits.source,
-            &cancel,
+            &owner.cancel,
         )
         .unwrap()
         .into_value();
-        let selected = select(&parsed, &packages, limits.model, &cancel)
-            .unwrap()
-            .into_value();
+        let selected = select(
+            &parsed,
+            &packages,
+            limits.model,
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .unwrap()
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -172,7 +198,8 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
                 &selected,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &owner.bounds,
+                &owner.workspace,
             ),
         )
         .unwrap()
@@ -225,6 +252,8 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
             },
             fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
             fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("the producer rekeys the real checked entry and its retained witnesses");
         let package = read(&emission, &self.identity, &self.document);

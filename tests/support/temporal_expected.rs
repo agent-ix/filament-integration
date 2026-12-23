@@ -10,7 +10,7 @@ use fsl_eval::temporal::evidence::{EvidenceRef, ExecutionDisposition};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::Closure;
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::projection_support::Case;
 
@@ -102,7 +102,13 @@ pub(crate) fn expected_members(
     let operands = fsl_eval::temporal::evidence::native_atom_operands(case.subject);
     let bound = fsl_eval::temporal::evidence::bound_atom_indices(
         case.subject.formula_graph(),
-        &fsl_package::checked_views::instance_bound_atoms(case.subject).unwrap(),
+        &fsl_package::checked_views::instance_bound_atoms(
+            case.subject,
+            &case.owner.bounds,
+            &case.owner.workspace,
+        )
+        .expect("instance-bound atom extraction stops only under owner limits")
+        .expect("instance-bound atoms admit"),
     )
     .unwrap();
     let mut cells = std::collections::BTreeMap::new();
@@ -159,7 +165,10 @@ pub(crate) fn expected_members(
         "intervals": case.subject.formula_graph().iter().map(|node| {
             let (lower, upper) = match &node.interval {
                 Some(filament_contract_ir::CheckedOperationInterval::Integer { lower, upper }) =>
-                    (dec(lower), upper.as_ref().map_or(Value::Null, dec)),
+                    (
+                        dec(&**lower),
+                        upper.as_ref().map_or(Value::Null, |value| dec(&**value)),
+                    ),
                 _ => (Value::Null, Value::Null),
             };
             json!({"node": ir(&node.node), "operation": ir(&node.operation), "lower": lower, "upper": upper})

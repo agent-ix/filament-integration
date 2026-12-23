@@ -12,6 +12,8 @@ use fsl_package::checked_views::{
     PredicateSelection, Support, Target, TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{CheckedNodeId, CheckedOperationInterval, CheckedPackageV2};
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
 use super::{validate_mapping_binding, MappingBindingRefusal};
@@ -23,8 +25,6 @@ pub struct TlFormulaLimits {
     pub max_bytes: u64,
     /// Maximum formula occurrences, including repeated checked nodes.
     pub max_nodes: u64,
-    /// Maximum component scheduling and emission visits, one unit each.
-    pub max_work: u64,
 }
 
 impl Default for TlFormulaLimits {
@@ -32,7 +32,6 @@ impl Default for TlFormulaLimits {
         Self {
             max_bytes: 16_777_216,
             max_nodes: 65_536,
-            max_work: 4_294_967_296,
         }
     }
 }
@@ -44,8 +43,6 @@ pub enum TlFormulaLimit {
     Bytes,
     /// Occurrence nodes.
     Nodes,
-    /// Component visits.
-    Work,
 }
 
 /// Stable component error catalog.
@@ -120,6 +117,9 @@ pub enum TlFormulaError {
     /// Original owner predicate refusal.
     #[error("static predicate admission refused: {0:?}")]
     Predicate(ViewRefusal),
+    /// Original bounded predicate-view stop.
+    #[error("predicate view stopped: {0:?}")]
+    Stopped(Stop),
     /// First excess unit, rejected before its action.
     #[error("formula limit {limit:?} reached at {value}, setting {setting}")]
     LimitReached {
@@ -149,6 +149,7 @@ impl TlFormulaError {
             Self::Unsupported(_) => TlFormulaCode::Unsupported,
             Self::Representation(_) => TlFormulaCode::Representation,
             Self::Predicate(_) => TlFormulaCode::Predicate,
+            Self::Stopped(_) => TlFormulaCode::Predicate,
             Self::LimitReached { .. } => TlFormulaCode::LimitReached,
             Self::OwnerConstruction(_) => TlFormulaCode::OwnerConstruction,
             Self::OwnerEncoding(_) => TlFormulaCode::OwnerEncoding,
@@ -175,7 +176,6 @@ pub struct TlFormulaComponent {
     bytes: Vec<u8>,
     classification: Classification,
     leaves: Vec<TlFormulaLeaf>,
-    work: u64,
 }
 
 impl TlFormulaComponent {
@@ -195,22 +195,6 @@ impl TlFormulaComponent {
     pub fn leaves(&self) -> &[TlFormulaLeaf] {
         &self.leaves
     }
-    /// Component visits only; excludes owner-internal work.
-    pub fn work(&self) -> u64 {
-        self.work
-    }
-}
-
-fn charge(used: &mut u64, setting: u64, limit: TlFormulaLimit) -> Result<(), TlFormulaError> {
-    if *used >= setting {
-        return Err(TlFormulaError::LimitReached {
-            limit,
-            value: setting.saturating_add(1),
-            setting,
-        });
-    }
-    *used += 1;
-    Ok(())
 }
 
 /// Construct a formula, retaining rather than discharging projection premises.
@@ -228,6 +212,7 @@ pub fn construct_tl_formula(
     classification: &Classification,
     surrounding: Closure,
     limits: TlFormulaLimits,
+    context: &EvalContext<'_>,
 ) -> Result<TlFormulaComponent, TlFormulaError> {
     validate_mapping_binding(package, subject, classification, surrounding)
         .map_err(TlFormulaError::Binding)?;
@@ -250,10 +235,15 @@ pub fn construct_tl_formula(
     };
     let graph = subject.formula_graph();
     let invalid = || TlFormulaError::Representation(subject.declaration().clone());
-    let mut work = 0;
     let mut count = 0;
-    charge(&mut count, limits.max_nodes, TlFormulaLimit::Nodes)?;
-    charge(&mut work, limits.max_work, TlFormulaLimit::Work)?;
+    if count >= limits.max_nodes {
+        return Err(TlFormulaError::LimitReached {
+            limit: TlFormulaLimit::Nodes,
+            value: count.saturating_add(1),
+            setting: limits.max_nodes,
+        });
+    }
+    count += 1;
     let root_use = graph.first().ok_or_else(invalid)?;
     let mut pending = vec![(0, root_use, 0)];
     let mut ids = BTreeMap::new();
@@ -262,14 +252,19 @@ pub fn construct_tl_formula(
     let mut leaves = Vec::new();
     while let Some((at, used, next_operand)) = pending.last_mut() {
         if let Some(&operand) = used.operands.get(*next_operand) {
-            charge(&mut count, limits.max_nodes, TlFormulaLimit::Nodes)?;
-            charge(&mut work, limits.max_work, TlFormulaLimit::Work)?;
+            if count >= limits.max_nodes {
+                return Err(TlFormulaError::LimitReached {
+                    limit: TlFormulaLimit::Nodes,
+                    value: count.saturating_add(1),
+                    setting: limits.max_nodes,
+                });
+            }
+            count += 1;
             *next_operand += 1;
             let operand_use = graph.get(operand).ok_or_else(invalid)?;
             pending.push((operand, operand_use, 0));
             continue;
         }
-        charge(&mut work, limits.max_work, TlFormulaLimit::Work)?;
         let (at, used) = (*at, *used);
         pending.pop();
         let id = NodeId(u32::try_from(nodes.len()).map_err(|_| invalid())?);
@@ -286,7 +281,10 @@ pub fn construct_tl_formula(
                     clause: subject.declaration().clone(),
                     leaf: leaf.clone(),
                 },
+                context.bounds(),
+                context.builder(),
             )
+            .map_err(TlFormulaError::Stopped)?
             .map_err(TlFormulaError::Predicate)?;
             let proposition = PropositionId(u32::try_from(leaves.len()).map_err(|_| invalid())?);
             leaves.push(TlFormulaLeaf {
@@ -319,7 +317,6 @@ pub fn construct_tl_formula(
         bytes,
         classification: classification.clone(),
         leaves,
-        work,
     })
 }
 

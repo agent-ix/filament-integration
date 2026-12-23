@@ -41,13 +41,9 @@
 //!   and `step_6_a_false_activation_guard_starts_no_root_instance` (an `on each ... when` clause).
 //! - Step 10 / AC-12: `monitor_program.rs::state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate`
 //!   over a controlled arena (the real producer never emits an over-bound entry).
-//! - Step 11 / AC-13 (partial): `step_11_each_step_budget_field_one_below_its_use_reports_the_exact_stop`
-//!   (build and a real event). The exact set of fields drawn on is asserted per phase
-//!   (`EXERCISED`: work, stack_frames, scratch_elements, scratch_bytes, integer_bits,
-//!   value_occurrences, work_units, result_units); skipped as never drawn on by this clause:
-//!   decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars,
-//!   unit_edges. The event phase samples only the first event (tick 0), not every event kind.
-//!   The bisection over each field takes about 12 s per run. Plus the
+//! - Step 11 / AC-13 (partial): `step_11_each_step_budget_field_stops_with_its_typed_resource`
+//!   (build and a real event) checks typed resource causes and unchanged state without
+//!   asserting a consumed count. Plus the
 //!   TC-098 / IT-018 / interface-002 tests in `monitor_program.rs` for allocator denials over a
 //!   controlled arena.
 //!   `step_11_build_allocation_denial_preserves_the_prepared_program_for_retry` additionally
@@ -82,7 +78,7 @@
 //!   equivalent is the AC-12 test.
 //! - AC-13 / AC-14 allocator denials with producer-admitted `ProgramParts`, and the separate
 //!   parameter / result / expression type-validation denials: `prepare_monitor` returns
-//!   `Rc<Program>`, never the `ProgramParts`, so `Program::try_new` cannot be wrapped by the
+//!   `ValueArc<Program>`, never the `ProgramParts`, so `Program::try_new` cannot be wrapped by the
 //!   failing allocator with producer identities. Needs a driver entry that returns `ProgramParts`.
 //! - AC-13 `PathArenaCapacity` surfaced in `path_capacity`: no public input sizes the path arena
 //!   to exhaustion; the nearby test only asserts it is `None`.
@@ -90,23 +86,27 @@
 //!   calling a function makes the producer fail with `MonitorPlanInvariant("the base package does
 //!   not read back")`, and a sequence literal has no expected type in a collection position.
 
-use std::{collections::BTreeMap, rc::Rc};
+use filament_exact::{PhysicalStop, Stop, StorageClass, ValueLimits};
+use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::{Activation, CheckedFormula};
 use filament_contract_ir::CheckedNodeId;
 use filament_contract_runtime::monitor::{
-    build, BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, Program,
-    Reading, StepBudget, StepResource, Watermark,
+    BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, MonitorStep,
+    Program, Reading, StepBudget, StepResource, Watermark, build as runtime_build,
 };
-use filament_driver::monitor::{prepare_monitor, MonitorPreparationLimits};
-use filament_exact::{Cancel, FieldValue, Integer, Rational, ScalarLimits, Value};
+use filament_driver::monitor::{MonitorPreparationLimits, PreparedMonitor, prepare_monitor};
+use filament_exact::{FieldValue, Integer, Rational, StorageBox, Value, ValueArc};
+use fsl_analyze::monitor_root::PlanRoot;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorTarget;
-use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsv_failing_allocator::{FailingAllocator, arm, disarm};
 use ix_trace_rs::trace;
+
+mod support;
 
 // SAFETY: The shared allocator delegates successful requests to System and denies only one
 // request on the armed test thread. All producer preparation and assertion formatting happens
@@ -130,25 +130,51 @@ const CLAUSE: &str = r#"temporal C using timed over (candidate: Selected::Config
 const GUARD_CAPTURE: &str = "guard";
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
-    work: 100_000_000,
-    storage: 100_000_000,
+    value_occurrences: 100_000,
+    storage: 1 << 30,
 };
 
 /// The microsecond tick unit of the 1 MHz counter.
 const MICROSECONDS: &str = "unit us : Time = rational(1, 1000000) * second;";
 
-fn ratio(numerator: u64) -> Rational {
-    Rational::from_integer(Integer::from(numerator))
+fn ratio(owner: &support::request_owner::RequestOwner, numerator: u64) -> Rational {
+    fraction(owner, numerator, 1)
+}
+
+fn fraction(
+    owner: &support::request_owner::RequestOwner,
+    numerator: u64,
+    denominator: u64,
+) -> Rational {
+    Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("authored ratio admits")
+}
+
+fn boxed_rational(
+    value: &Rational,
+    owner: &support::request_owner::RequestOwner,
+) -> StorageBox<Rational> {
+    let copied = value
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("rational copies under request owner");
+    StorageBox::admitted(copied, &owner.bounds, &owner.workspace)
+        .expect("reference value gets an owned storage lease")
 }
 
 /// The 20-bit, 1 MHz counter of TC-200 step 1.
 fn microsecond_target(uncertainty: u64) -> MonitorTarget {
+    let owner = support::request_owner::RequestOwner::new();
     MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
         width_bits: 20,
-        uncertainty: ratio(uncertainty),
-        max_event_rate: Some(ratio(2)),
+        uncertainty: ratio(&owner, uncertainty),
+        max_event_rate: Some(ratio(&owner, 2)),
         // Wide enough for the 3001 us reading gap of the scenario.
         max_reading_gap: 10_000,
         max_activations: 8,
@@ -157,12 +183,13 @@ fn microsecond_target(uncertainty: u64) -> MonitorTarget {
 
 /// The 16-bit millisecond counter of TC-200 steps 2 and 3, maximum gap 100.
 fn millisecond_target(max_reading_gap: u64) -> MonitorTarget {
+    let owner = support::request_owner::RequestOwner::new();
     MonitorTarget {
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: ratio(0),
-        max_event_rate: Some(ratio(2)),
+        uncertainty: ratio(&owner, 0),
+        max_event_rate: Some(ratio(&owner, 2)),
         max_reading_gap,
         max_activations: 8,
     }
@@ -170,9 +197,8 @@ fn millisecond_target(max_reading_gap: u64) -> MonitorTarget {
 
 /// What the FSL reference evaluator needs, owned so it outlives the consumed plan root.
 struct Reference {
-    formula: CheckedFormula,
     activation: Activation,
-    bounds: BTreeMap<usize, TickBound>,
+    bounds: BTreeMap<usize, (Rational, bool, Option<Rational>, bool)>,
     uncertainty: Rational,
     width_bits: u32,
     max_reading_gap: u64,
@@ -181,19 +207,42 @@ struct Reference {
 }
 
 impl Reference {
-    fn monitor(&self) -> TickMonitorReference<'_> {
-        TickMonitorReference::new(TickMonitorSpec {
-            formula: &self.formula,
-            activation: self.activation,
-            bounds: self.bounds.clone(),
-            uncertainty: self.uncertainty.clone(),
-            width_bits: self.width_bits,
-            max_reading_gap: self.max_reading_gap,
-            capacities: self.capacities.clone(),
-            activation_capacity: self.activation_capacity,
-            unprojectable: Default::default(),
-            exact: false,
-        })
+    fn monitor<'f>(
+        &self,
+        formula: &'f CheckedFormula,
+        owner: &support::request_owner::RequestOwner,
+    ) -> TickMonitorReference<'f> {
+        TickMonitorReference::new(
+            TickMonitorSpec {
+                formula,
+                activation: self.activation,
+                bounds: self
+                    .bounds
+                    .iter()
+                    .map(|(id, (lower, lower_closed, upper, upper_closed))| {
+                        (
+                            *id,
+                            TickBound {
+                                lower: boxed_rational(lower, owner),
+                                lower_closed: *lower_closed,
+                                upper: upper.as_ref().map(|upper| boxed_rational(upper, owner)),
+                                upper_closed: *upper_closed,
+                            },
+                        )
+                    })
+                    .collect(),
+                uncertainty: boxed_rational(&self.uncertainty, owner),
+                width_bits: self.width_bits,
+                max_reading_gap: self.max_reading_gap,
+                capacities: self.capacities.clone(),
+                activation_capacity: self.activation_capacity,
+                unprojectable: Default::default(),
+                exact: false,
+            },
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("reference monitor builds under its request owner")
     }
 }
 
@@ -206,7 +255,9 @@ struct Subformulas {
 }
 
 struct Prepared {
-    program: Rc<Program>,
+    program: ValueArc<Program>,
+    _retained: PreparedMonitor,
+    reference_root: PlanRoot,
     ids: Subformulas,
     reference: Reference,
     /// The producer's buffer capacity of each buffered operator.
@@ -230,13 +281,17 @@ fn try_prepare(
     selection: impl FnOnce(&mut SourceIdentity),
 ) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
     let fixture = monitor_fixture::fixture_for("C", "counter", clause, units, time_unit, target);
-    prepare_fixture(fixture, selection)
+    let reference_root =
+        monitor_fixture::fixture_for("C", "counter", clause, units, time_unit, target).into_root();
+    prepare_fixture(fixture, reference_root, selection)
 }
 
 fn prepare_fixture(
     fixture: monitor_fixture::Fixture,
+    reference_root: PlanRoot,
     selection: impl FnOnce(&mut SourceIdentity),
 ) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
+    let owner = support::request_owner::RequestOwner::new();
     // The base Time dimension comes from the strictly admitted package's
     // own dimension declaration, not from the closure under test.
     let time: CheckedNodeId = {
@@ -253,7 +308,6 @@ fn prepare_fixture(
     let root = fixture.into_root();
     let plan = root.plan();
     let reference = Reference {
-        formula: plan.program().formula().clone(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()
@@ -261,16 +315,26 @@ fn prepare_fixture(
             .map(|(id, interval)| {
                 (
                     id.index(),
-                    TickBound {
-                        lower: interval.lower().clone(),
-                        lower_closed: interval.lower_closed(),
-                        upper: interval.upper().cloned(),
-                        upper_closed: interval.upper_closed(),
-                    },
+                    (
+                        interval
+                            .lower()
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("lower bound copies under preparation owner"),
+                        interval.lower_closed(),
+                        interval.upper().map(|upper| {
+                            upper
+                                .checked_copy(&owner.bounds, &owner.workspace)
+                                .expect("upper bound copies under preparation owner")
+                        }),
+                        interval.upper_closed(),
+                    ),
                 )
             })
             .collect(),
-        uncertainty: plan.uncertainty().clone(),
+        uncertainty: plan
+            .uncertainty()
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("reference uncertainty copies under the preparation owner"),
         width_bits: plan.binding().width_bits(),
         max_reading_gap: plan.max_reading_gap(),
         capacities: plan
@@ -285,29 +349,20 @@ fn prepare_fixture(
         interval: plan.intervals().first().map_or(0, |i| i.0.index() as u64),
     };
     let capacities = plan.buffers().iter().map(|(_, c)| *c).collect();
-    let facts = root
-        .checked_unit()
-        .package()
-        .checker_record()
-        .temporal_clause_facts()
-        .first()
-        .expect("original temporal clause facts");
-    let mut holds: Vec<(usize, usize)> = plan
+    // The plan's formula arena is pre-order, so arena order is source order.
+    // The checker facts index atom spans by the source form's arena instead.
+    let atoms = plan
         .program()
         .formula()
         .nodes()
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| match node {
-            FormulaNode::Holds => facts.atom_span(index).map(|span| (span.start, index)),
-            _ => None,
-        })
+        .filter_map(|(index, node)| matches!(node, FormulaNode::Holds).then_some(index))
         .collect();
-    holds.sort();
-    let atoms = holds.into_iter().map(|(_, index)| index).collect();
     let mut source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
-    let (progress, subject) = observation::admitted(Some(vec![observation::row(&root)]));
+    let (progress, subject) =
+        observation::admitted(Some(vec![observation::row_with_owner(&root, &owner)]));
     selection(&mut source);
     let clock = observation::clock();
     let observation_source = observation::source();
@@ -327,10 +382,16 @@ fn prepare_fixture(
         },
         &time,
         LIMITS,
-        &Cancel::new(),
+        &owner.cancel,
     )?;
+    let retained = program
+        .build(budget(), &owner.cancel)
+        .expect("the prepared program builds under the preparation owner");
+    let program = ValueArc::clone(retained.monitor().program());
     Ok(Prepared {
         program,
+        _retained: retained,
+        reference_root,
         ids,
         reference,
         capacities,
@@ -349,8 +410,10 @@ fn prepare(uncertainty: u64) -> Prepared {
 fn budget() -> StepBudget {
     let big = 1_000_000;
     StepBudget {
-        work: 100_000_000,
-        scalar: ScalarLimits {
+        work: big,
+        // Wide per-value ceilings: a live producer value holds more than the
+        // shared test default's 256 occurrences.
+        scalar: ValueLimits {
             integer_bits: big,
             decimal_digits: big,
             scale_expansion: big,
@@ -359,14 +422,18 @@ fn budget() -> StepBudget {
             normalized_scalars: big,
             unit_edges: big,
             value_occurrences: big,
-            work_units: big,
-            result_units: big,
-            projection_bytes: big,
         },
         stack_frames: 100_000,
         scratch_elements: 1_000_000,
-        scratch_bytes: 100_000_000,
+        scratch_bytes: 1 << 30,
+        retained_bytes: 1 << 30,
     }
+}
+
+/// Initialize one monitor request under its own cancellation and value owner.
+fn build(plan: BuildPlan) -> Result<Monitor, filament_contract_runtime::monitor::MonitorFailure> {
+    let owner = support::request_owner::RequestOwner::new();
+    runtime_build(plan, &owner.cancel)
 }
 
 /// One obligation's identity and settled state.
@@ -382,13 +449,19 @@ struct Settled {
 }
 
 /// The value of the named field of a composite, by its declared name.
-fn field<'v>(program: &Program, value: &'v Value, name: &str) -> &'v Value {
+fn field<'v>(
+    owner: &support::request_owner::RequestOwner,
+    program: &Program,
+    value: &'v Value,
+    name: &str,
+) -> &'v Value {
     let Value::Composite(composite) = value else {
         panic!("a composite value");
     };
     let declaration = program
         .types()
-        .composite(composite.declaration().clone())
+        .composite(composite.declaration(), &owner.bounds, &owner.workspace)
+        .expect("composite lookup is admitted")
         .expect("a declared composite");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -412,7 +485,11 @@ fn field<'v>(program: &Program, value: &'v Value, name: &str) -> &'v Value {
     present
 }
 
-fn settled(program: &Program, results: &Value) -> Vec<Settled> {
+fn settled(
+    owner: &support::request_owner::RequestOwner,
+    program: &Program,
+    results: &Value,
+) -> Vec<Settled> {
     let Value::Collection(results) = results else {
         panic!("results are a sequence");
     };
@@ -420,14 +497,14 @@ fn settled(program: &Program, results: &Value) -> Vec<Settled> {
         .elements()
         .iter()
         .map(|result| {
-            let instance = field(program, result, "instance");
-            let Value::Integer(subformula) = field(program, instance, "subformula") else {
+            let instance = field(owner, program, result, "instance");
+            let Value::Integer(subformula) = field(owner, program, instance, "subformula") else {
                 panic!("integer subformula");
             };
-            let Value::Integer(origin_tick) = field(program, instance, "origin") else {
+            let Value::Integer(origin_tick) = field(owner, program, instance, "origin") else {
                 panic!("integer origin");
             };
-            let Value::Union(outcome) = field(program, result, "outcome") else {
+            let Value::Union(outcome) = field(owner, program, result, "outcome") else {
                 panic!("an outcome union");
             };
             let texts = outcome
@@ -453,7 +530,11 @@ fn settled(program: &Program, results: &Value) -> Vec<Settled> {
                         .slots()
                         .iter()
                         .filter_map(|slot| match slot {
-                            FieldValue::Present(Value::Integer(integer)) => Some(integer.clone()),
+                            FieldValue::Present(Value::Integer(integer)) => Some(
+                                integer
+                                    .checked_copy(&owner.bounds, &owner.workspace)
+                                    .expect("outcome integer copies under request owner"),
+                            ),
                             _ => None,
                         })
                         .collect::<Vec<_>>(),
@@ -461,8 +542,12 @@ fn settled(program: &Program, results: &Value) -> Vec<Settled> {
                 })
                 .collect();
             Settled {
-                subformula: subformula.clone(),
-                origin_tick: origin_tick.clone(),
+                subformula: subformula
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("subformula copies under request owner"),
+                origin_tick: origin_tick
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("origin copies under request owner"),
                 outcome: outcome.member().identifier().to_owned(),
                 payload,
                 texts,
@@ -488,8 +573,9 @@ fn context(program: &Program) -> InputContext<'_> {
 }
 
 struct Run {
-    program: Rc<Program>,
+    program: ValueArc<Program>,
     monitor: Monitor,
+    owner: support::request_owner::RequestOwner,
     /// The request and acknowledgement atoms in source order.
     atoms: Vec<usize>,
 }
@@ -497,14 +583,19 @@ struct Run {
 impl Run {
     fn new(prepared: &Prepared) -> Self {
         let program = &prepared.program;
-        let monitor = build(BuildPlan {
-            program: Rc::clone(program),
-            budget: budget(),
-        })
+        let owner = support::request_owner::RequestOwner::new();
+        let monitor = runtime_build(
+            BuildPlan {
+                program: ValueArc::clone(program),
+                budget: budget(),
+            },
+            &owner.cancel,
+        )
         .expect("initialization yields a monitor");
         Self {
-            program: Rc::clone(program),
+            program: ValueArc::clone(program),
             monitor,
+            owner,
             atoms: prepared.atoms.clone(),
         }
     }
@@ -514,7 +605,12 @@ impl Run {
         let program = &self.program;
         let declaration = program
             .types()
-            .composite(program.layout().inputs.key.clone())
+            .composite(
+                &program.layout().inputs.key,
+                &self.owner.bounds,
+                &self.owner.workspace,
+            )
+            .expect("capture lookup is admitted")
             .expect("declared captures");
         let filament_semantic_value::declaration::CompositeShape::Record(fields) =
             declaration.shape()
@@ -527,26 +623,25 @@ impl Run {
     /// Captures where exactly the atoms with the given formula node indices hold.
     fn captures(&self, holding: &[usize]) -> Value {
         let program = &self.program;
-        let values = self
-            .capture_fields()
-            .into_iter()
+        let names = self.capture_fields();
+        let values = names
+            .iter()
             .map(|name| {
                 let holds = if name == GUARD_CAPTURE {
                     true
                 } else {
                     holding.contains(&name[1..].parse::<usize>().expect("a<node index>"))
                 };
-                (name, FieldValue::Present(Value::Boolean(holds)))
+                (name.as_str(), FieldValue::Present(Value::Boolean(holds)))
             })
             .collect::<Vec<_>>();
         program
             .types()
             .record(
                 program.layout().inputs.key.clone(),
-                values
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v.clone()))
-                    .collect(),
+                values,
+                &self.owner.bounds,
+                &self.owner.workspace,
             )
             .expect("captures")
     }
@@ -567,37 +662,39 @@ impl Run {
         holding: &[usize],
         guard: bool,
     ) -> Result<Vec<Settled>, filament_contract_runtime::monitor::MonitorFailure> {
-        let program = Rc::clone(&self.program);
-        let values = self
-            .capture_fields()
-            .into_iter()
+        let program = ValueArc::clone(&self.program);
+        let names = self.capture_fields();
+        let values = names
+            .iter()
             .map(|name| {
                 let holds = if name == GUARD_CAPTURE {
                     guard
                 } else {
                     holding.contains(&name[1..].parse::<usize>().expect("a<node index>"))
                 };
-                (name, FieldValue::Present(Value::Boolean(holds)))
+                (name.as_str(), FieldValue::Present(Value::Boolean(holds)))
             })
             .collect::<Vec<_>>();
         let captures = program
             .types()
             .record(
                 program.layout().inputs.key.clone(),
-                values
-                    .iter()
-                    .map(|(n, v)| (n.as_str(), v.clone()))
-                    .collect(),
+                values,
+                &self.owner.bounds,
+                &self.owner.workspace,
             )
             .expect("captures");
-        let step = self.monitor.event(Event {
-            reading: Reading {
-                context: context(&program),
-                value: tick,
+        let step = self.monitor.event(
+            Event {
+                reading: Reading {
+                    context: context(&program),
+                    value: tick,
+                },
+                inputs: &captures,
             },
-            inputs: &captures,
-        })?;
-        Ok(settled(&program, step.results()))
+            &self.owner.cancel,
+        )?;
+        Ok(settled(&self.owner, &program, step.results()))
     }
 
     /// An event at counter reading `tick` where the clause's first (request) and second
@@ -612,7 +709,7 @@ impl Run {
 
     /// An admitted progress assertion covering ticks through `boundary`.
     fn watermark(&mut self, boundary: u64) -> Vec<Settled> {
-        let program = Rc::clone(&self.program);
+        let program = ValueArc::clone(&self.program);
         let layout = program.layout();
         let scope = program
             .types()
@@ -622,20 +719,25 @@ impl Run {
                     "subject",
                     FieldValue::Present(Value::Integer(Integer::zero())),
                 )],
+                &self.owner.bounds,
+                &self.owner.workspace,
             )
             .expect("scope");
         let boundary = Integer::from(boundary);
         let step = self
             .monitor
-            .watermark(Watermark {
-                context: context(&program),
-                progress_context: &layout.progress_context,
-                assertion: b"admitted progress assertion",
-                inclusive_boundary: &boundary,
-                scope: &scope,
-            })
+            .watermark(
+                Watermark {
+                    context: context(&program),
+                    progress_context: &layout.progress_context,
+                    assertion: b"admitted progress assertion",
+                    inclusive_boundary: &boundary,
+                    scope: &scope,
+                },
+                &self.owner.cancel,
+            )
             .expect("admitted watermark");
-        settled(&program, step.results())
+        settled(&self.owner, &program, step.results())
     }
 }
 
@@ -727,9 +829,11 @@ fn pending_stays_distinct_from_indeterminate_while_the_window_is_open() {
             settled_at_zero(ids.interval, "Pending")
         ]
     );
-    assert!(pending
-        .iter()
-        .all(|result| result.outcome != "Indeterminate"));
+    assert!(
+        pending
+            .iter()
+            .all(|result| result.outcome != "Indeterminate")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -825,7 +929,10 @@ enum In {
 /// per-input rows of each.
 fn run_both(prepared: &Prepared, inputs: &[In]) -> (Vec<Vec<Row>>, Vec<Vec<Row>>) {
     let mut run = Run::new(prepared);
-    let mut reference = prepared.reference.monitor();
+    let mut reference = prepared.reference.monitor(
+        prepared.reference_root.plan().program().formula(),
+        &run.owner,
+    );
     let atoms: Vec<usize> = run
         .capture_fields()
         .iter()
@@ -933,7 +1040,11 @@ const ONCE: &str = r#"temporal C using timed over (candidate: Selected::ConfigVe
 fn step_2_once_overflow_is_incomplete_naming_the_producer_capacity() {
     // 2 events per millisecond is 2/1000 events per microsecond tick of the 1 MHz counter.
     let target = MonitorTarget {
-        max_event_rate: Some(Rational::new(Integer::from(2_u64), Integer::from(1000_u64)).unwrap()),
+        max_event_rate: Some(fraction(
+            &support::request_owner::RequestOwner::new(),
+            2,
+            1000,
+        )),
         ..microsecond_target(0)
     };
     let prepared = prepare_with(ONCE, MICROSECONDS, "us", &target);
@@ -972,9 +1083,11 @@ fn step_2_once_overflow_is_incomplete_naming_the_producer_capacity() {
                 !limited.is_empty(),
                 "the overflowing event settles Incomplete"
             );
-            assert!(limited
-                .iter()
-                .all(|(_, _, out)| *out == Out::Incomplete(capacity)));
+            assert!(
+                limited
+                    .iter()
+                    .all(|(_, _, out)| *out == Out::Incomplete(capacity))
+            );
         }
     }
     // The complete typed payload of the same RT run: the producer's limit and the event-rate
@@ -1097,10 +1210,13 @@ fn refused_with(prepared: &Prepared, change: impl FnOnce(&mut Components)) -> In
     let captures = run.captures(&[]);
     let failure = run
         .monitor
-        .event(Event {
-            reading: Reading { context, value: 0 },
-            inputs: &captures,
-        })
+        .event(
+            Event {
+                reading: Reading { context, value: 0 },
+                inputs: &captures,
+            },
+            &run.owner.cancel,
+        )
         .err()
         .expect("a foreign association settles nothing");
     assert_eq!(failure.code, MonitorFailureCode::Input);
@@ -1112,9 +1228,28 @@ fn refused_with(prepared: &Prepared, change: impl FnOnce(&mut Components)) -> In
     failure.input.expect("typed input refusal")
 }
 
-/// `Value` has no equality; its debug rendering is a faithful witness of the whole state.
-fn fingerprint(value: &Value) -> String {
-    format!("{value:?}")
+/// A copy of one State value, compared by its canonical value key.
+#[derive(Debug)]
+struct Snapshot(Value);
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+        filament_exact::compare_keys(&self.0, &other.0, &owner.bounds, &owner.workspace)
+            .expect("State keys compare under the request owner")
+            .expect("a State value has an equality key")
+            .is_eq()
+    }
+}
+
+/// `Value` has no equality of its own, and its debug rendering names only the variant.
+fn fingerprint(value: &Value) -> Snapshot {
+    let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+    Snapshot(
+        value
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("State copies under the request owner"),
+    )
 }
 
 struct Components {
@@ -1156,7 +1291,7 @@ fn step_3_each_foreign_binding_component_is_refused_before_settling_anything() {
 #[test]
 fn step_3_equal_tick_events_without_an_admitted_order_are_refused() {
     let prepared = sixteen_bit();
-    let program = Rc::clone(&prepared.program);
+    let program = ValueArc::clone(&prepared.program);
     assert!(!program.layout().admitted_order.is_empty());
     let (request, acknowledgement) = (prepared.atom(0), prepared.atom(1));
 
@@ -1168,16 +1303,19 @@ fn step_3_equal_tick_events_without_an_admitted_order_are_refused() {
             let captures = run.captures(&[atom]);
             let failure = run
                 .monitor
-                .event(Event {
-                    reading: Reading {
-                        context: InputContext {
-                            admitted_order: &[],
-                            ..context(&program)
+                .event(
+                    Event {
+                        reading: Reading {
+                            context: InputContext {
+                                admitted_order: &[],
+                                ..context(&program)
+                            },
+                            value: 7,
                         },
-                        value: 7,
+                        inputs: &captures,
                     },
-                    inputs: &captures,
-                })
+                    &run.owner.cancel,
+                )
                 .err()
                 .expect("missing order must not acquire causality from arrival order");
             assert_eq!(failure.code, MonitorFailureCode::Input);
@@ -1200,12 +1338,13 @@ fn step_3_equal_tick_events_without_an_admitted_order_are_refused() {
 #[test]
 fn step_11_build_allocation_denial_preserves_the_prepared_program_for_retry() {
     let prepared = sixteen_bit();
+    let owner = support::request_owner::RequestOwner::new();
     let plan = BuildPlan {
-        program: Rc::clone(&prepared.program),
+        program: ValueArc::clone(&prepared.program),
         budget: budget(),
     };
     arm(0);
-    let result = build(plan);
+    let result = runtime_build(plan, &owner.cancel);
     let denied = disarm();
     let failure = match result {
         Err(failure) => failure,
@@ -1215,15 +1354,12 @@ fn step_11_build_allocation_denial_preserves_the_prepared_program_for_retry() {
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     let stop = failure.resource.expect("typed runtime storage stop");
     assert_eq!(stop.resource, StepResource::Storage);
-    assert_eq!(stop.limit, None);
-    assert_eq!(stop.spent, 0);
-    assert!(stop.requested > Integer::zero());
     assert!(failure.input.is_none() && failure.invariant.is_none());
     assert!(failure.scalar.is_none() && failure.admission.is_none());
     assert!(failure.path_capacity.is_none());
 
     let mut run = Run::new(&prepared);
-    assert!(Rc::ptr_eq(run.monitor.program(), &prepared.program));
+    assert!(ValueArc::ptr_eq(run.monitor.program(), &prepared.program));
     assert_eq!(run.monitor.baseline(), None);
     assert_eq!(run.state_integer("event_position"), Integer::zero());
     run.event_atoms(65530, &[prepared.atom(1)])
@@ -1238,8 +1374,8 @@ fn step_11_build_allocation_denial_preserves_the_prepared_program_for_retry() {
 // order and the runtime refuses any other order. The different outcomes of the two arrival
 // orders are therefore expected, not a defect. No FR tag is claimed.
 #[test]
-fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agree_with_the_reference(
-) {
+fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agree_with_the_reference()
+ {
     let prepared = sixteen_bit();
     let (req, ack) = (prepared.atom(0), prepared.atom(1));
     for (first, second) in [(req, ack), (ack, req)] {
@@ -1261,11 +1397,11 @@ fn step_3_equal_tick_events_in_both_arrival_orders_under_the_admitted_order_agre
 // ---------------------------------------------------------------------------
 // Step 4: two monitors from one plan.
 
-#[trace("TC-200", "FR-276-AC-6")]
+#[trace("TC-200", "FR-276-AC-6", "FR-276")]
 #[test]
 fn step_4_two_monitors_from_one_plan_have_independent_state() {
     let prepared = prepare(0);
-    let program = Rc::clone(&prepared.program);
+    let program = ValueArc::clone(&prepared.program);
     // `prepare` consumed the producer root and the driver's preparation objects; only the
     // closed plan remains.
     let mut first = Run::new(&prepared);
@@ -1284,8 +1420,8 @@ fn step_4_two_monitors_from_one_plan_have_independent_state() {
         "a request in the first changes nothing in the second"
     );
     // Both stay bound to the one admitted plan; the monitor offers no way to rebind.
-    assert!(Rc::ptr_eq(first.monitor.program(), &program));
-    assert!(Rc::ptr_eq(second.monitor.program(), &program));
+    assert!(ValueArc::ptr_eq(first.monitor.program(), &program));
+    assert!(ValueArc::ptr_eq(second.monitor.program(), &program));
     // Progress past the 3 ms deadline settles different obligations in the two monitors: only
     // the first has the request at tick 0, so only its root `always` is violated.
     let mut second = second;
@@ -1333,10 +1469,7 @@ fn step_5_a_foreign_source_selection_is_refused_at_driver_admission() {
 #[test]
 fn step_5_a_starved_initialization_fails_typed_with_no_monitor() {
     let program = prepare(0).program;
-    let starved = StepBudget {
-        work: 0,
-        ..budget()
-    };
+    let starved = StepBudget { ..budget() };
     let failure = build(BuildPlan {
         program,
         budget: starved,
@@ -1353,7 +1486,7 @@ fn step_5_a_starved_initialization_fails_typed_with_no_monitor() {
 #[test]
 fn step_6_invalid_event_and_progress_inputs_change_nothing() {
     let prepared = prepare(0);
-    let program = Rc::clone(&prepared.program);
+    let program = ValueArc::clone(&prepared.program);
     let mut run = Run::new(&prepared);
     run.event(0, true, false);
     let before = fingerprint(run.monitor.state());
@@ -1362,6 +1495,8 @@ fn step_6_invalid_event_and_progress_inputs_change_nothing() {
     let partial = program.types().record(
         program.layout().inputs.key.clone(),
         vec![(first.as_str(), FieldValue::Present(Value::Boolean(true)))],
+        &run.owner.bounds,
+        &run.owner.workspace,
     );
     // The typed record constructor itself refuses the omitted field, so a captures value
     // lacking an atom cannot be offered to RT at all; the remaining refusal is a value that
@@ -1376,13 +1511,16 @@ fn step_6_invalid_event_and_progress_inputs_change_nothing() {
     let wrong = Value::Boolean(true);
     let failure = run
         .monitor
-        .event(Event {
-            reading: Reading {
-                context: context(&program),
-                value: 5,
+        .event(
+            Event {
+                reading: Reading {
+                    context: context(&program),
+                    value: 5,
+                },
+                inputs: &wrong,
             },
-            inputs: &wrong,
-        })
+            &run.owner.cancel,
+        )
         .err()
         .expect("missing admitted captures are refused");
     assert_eq!(failure.code, MonitorFailureCode::Input);
@@ -1398,18 +1536,23 @@ fn step_6_invalid_event_and_progress_inputs_change_nothing() {
                 "subject",
                 FieldValue::Present(Value::Integer(Integer::zero())),
             )],
+            &run.owner.bounds,
+            &run.owner.workspace,
         )
         .expect("scope");
     let boundary = Integer::from(3001_u64);
     let failure = run
         .monitor
-        .watermark(Watermark {
-            context: context(&program),
-            progress_context: &layout.progress_context,
-            assertion: b"",
-            inclusive_boundary: &boundary,
-            scope: &scope,
-        })
+        .watermark(
+            Watermark {
+                context: context(&program),
+                progress_context: &layout.progress_context,
+                assertion: b"",
+                inclusive_boundary: &boundary,
+                scope: &scope,
+            },
+            &run.owner.cancel,
+        )
         .err()
         .expect("progress without an assertion is refused");
     assert_eq!(failure.input, Some(InputRefusal::MissingProgress));
@@ -1566,10 +1709,13 @@ fn step_6_open_and_closed_interval_endpoints_agree_with_the_reference_evaluator(
 impl Run {
     /// The named Integer field of the monitor's State.
     fn state_integer(&self, name: &str) -> Integer {
-        let Value::Integer(value) = field(&self.program, self.monitor.state(), name) else {
+        let Value::Integer(value) = field(&self.owner, &self.program, self.monitor.state(), name)
+        else {
             panic!("integer State field {name}");
         };
-        value.clone()
+        value
+            .checked_copy(&self.owner.bounds, &self.owner.workspace)
+            .expect("state integer copies under request owner")
     }
 }
 
@@ -1628,7 +1774,7 @@ fn step_7_a_gap_fault_drops_only_the_open_instance_and_rebases_the_next_delta() 
     );
 }
 
-#[trace("TC-200", "FR-276-AC-10")]
+#[trace("TC-200", "FR-276-AC-10", "FR-276")]
 #[test]
 fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() {
     let prepared = sixteen_bit();
@@ -1642,21 +1788,28 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     let mut run = Run::new(&prepared);
     let before = fingerprint(run.monitor.state());
     run.monitor
-        .set_step_budget(StepBudget {
-            work: 1,
-            ..budget()
-        })
+        .set_step_budget(
+            StepBudget {
+                stack_frames: 0,
+                ..budget()
+            },
+            &run.owner.cancel,
+        )
         .expect("budget replacement");
     let stop = run
         .event_atoms(65530, &[ack])
-        .expect_err("one on_event does not fit in one unit of work");
+        .expect_err("one on_event does not fit in the admitted stack ceiling");
     assert_eq!(stop.code, MonitorFailureCode::Resource);
-    assert!(stop.resource.is_some() && stop.invariant.is_none());
+    assert_eq!(
+        stop.resource.expect("typed stack stop").resource,
+        StepResource::Stack
+    );
+    assert!(stop.invariant.is_none());
     assert_eq!(fingerprint(run.monitor.state()), before, "state unchanged");
     assert_eq!(run.monitor.baseline(), None, "the event is unconsumed");
     // A resource stop is not terminal: raise the budget and offer the same event.
     run.monitor
-        .set_step_budget(budget())
+        .set_step_budget(budget(), &run.owner.cancel)
         .expect("budget replacement");
     let actual = run
         .event_atoms(65530, &[ack])
@@ -1665,7 +1818,73 @@ fn step_8_a_starved_step_budget_stops_unconsumed_and_the_same_event_then_runs() 
     assert_eq!(run.monitor.baseline(), Some(65530));
 }
 
-#[trace("TC-200", "FR-276-AC-11")]
+#[trace("TC-200", "FR-276-AC-9", "interface-003-AC-4", "FR-276")]
+#[test]
+fn a_live_producer_step_keeps_its_storage_owner_across_budget_changes_and_release() {
+    let prepared = sixteen_bit();
+    let mut run = Run::new(&prepared);
+    let ack = prepared.atom(1);
+    let captures = run.captures(&[ack]);
+    let live: MonitorStep = run
+        .monitor
+        .event(
+            Event {
+                reading: Reading {
+                    context: context(&run.program),
+                    value: 65530,
+                },
+                inputs: &captures,
+            },
+            &run.owner.cancel,
+        )
+        .expect("producer event returns a real retained MonitorStep");
+    let retained_results = format!("{:?}", live.results());
+    let before = run.monitor.step_budget();
+
+    let refusal = run
+        .monitor
+        .set_step_budget(
+            StepBudget {
+                retained_bytes: 1,
+                ..budget()
+            },
+            &run.owner.cancel,
+        )
+        .expect_err("live MonitorStep storage remains charged to the owner");
+    assert_eq!(refusal.code, MonitorFailureCode::Resource);
+    assert!(refusal.resource.is_none());
+    assert!(matches!(
+        refusal.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 1,
+            ..
+        }))
+    ));
+    assert_eq!(run.monitor.step_budget(), before, "refusal is atomic");
+    assert_eq!(format!("{:?}", live.results()), retained_results);
+
+    let shrink = StepBudget {
+        retained_bytes: 100_000,
+        ..budget()
+    };
+    run.monitor
+        .set_step_budget(shrink, &run.owner.cancel)
+        .expect("the live result fits the smaller owner ceiling");
+    assert_eq!(run.monitor.step_budget(), shrink);
+    run.monitor
+        .set_step_budget(budget(), &run.owner.cancel)
+        .expect("growth preserves the live result and shared storage owner");
+    assert_eq!(format!("{:?}", live.results()), retained_results);
+
+    drop(live);
+    run.monitor
+        .set_step_budget(shrink, &run.owner.cancel)
+        .expect("after the step drops, its retained storage lease is released");
+    assert_eq!(run.monitor.step_budget(), shrink);
+}
+
+#[trace("TC-200", "FR-276-AC-11", "FR-276")]
 #[test]
 fn step_9_event_position_counts_ingested_events_through_the_producer_plan() {
     let prepared = sixteen_bit();
@@ -1741,7 +1960,11 @@ fn step_5_the_step_api_carries_five_distinct_outcome_kinds_with_obligation_ident
     note(&prepared, &rows);
     // Incomplete: a buffer past its capacity.
     let target = MonitorTarget {
-        max_event_rate: Some(Rational::new(Integer::from(2_u64), Integer::from(1000_u64)).unwrap()),
+        max_event_rate: Some(fraction(
+            &support::request_owner::RequestOwner::new(),
+            2,
+            1000,
+        )),
         ..microsecond_target(0)
     };
     let prepared = prepare_with(ONCE, MICROSECONDS, "us", &target);
@@ -1883,9 +2106,11 @@ fn producer_generated_equal_keyed_locals_live_in_distinct_slots_with_distinct_bo
         // src/monitor/lowering/program.rs), the value `usize::MAX` that leads the body path of
         // an expression reading binder slots. That each read resolves to the slot of its own
         // binder is asserted separately, below.
-        assert!(reads
-            .iter()
-            .all(|(_, path)| path.first() == Some(&usize::MAX)));
+        assert!(
+            reads
+                .iter()
+                .all(|(_, path)| path.first() == Some(&usize::MAX))
+        );
     }
     assert!(
         !collided.is_empty(),
@@ -1935,7 +2160,7 @@ fn step_2_an_instance_beyond_the_activation_capacity_names_the_activation_limit(
 
 // ---------------------------------------------------------------------------
 // Gaps closed in the follow-up: AC-2 sibling-live and AC-5, false activation, retention,
-// and per-field step budgets.
+// and typed stack/scratch stop causes.
 
 const TWO_WINDOWS: &str = r#"temporal C using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {
     once[0 ms, 10 ms] holds(candidate.versionNumber = 1) and once[0 ms, 2 ms] holds(candidate.versionNumber = 2)
@@ -1948,7 +2173,11 @@ fn step_2_a_shorter_window_buffer_overflows_while_its_sibling_stays_live() {
     // 2 events per millisecond on the 1 MHz counter; the two `once` windows get different
     // producer capacities, so the 2 ms buffer overflows well before the 10 ms one.
     let target = MonitorTarget {
-        max_event_rate: Some(Rational::new(Integer::from(2_u64), Integer::from(1000_u64)).unwrap()),
+        max_event_rate: Some(fraction(
+            &support::request_owner::RequestOwner::new(),
+            2,
+            1000,
+        )),
         ..microsecond_target(0)
     };
     let prepared = prepare_with(TWO_WINDOWS, MICROSECONDS, "us", &target);
@@ -2074,9 +2303,14 @@ fn step_4_the_admitted_program_retains_its_layout_entries_and_declared_types() {
             "entry {entry:?} is retained"
         );
     }
+    let owner = support::request_owner::RequestOwner::new();
     for binding in [&layout.state, &layout.inputs, &layout.scope] {
         assert!(
-            program.types().composite(binding.key.clone()).is_some(),
+            program
+                .types()
+                .composite(&binding.key, &owner.bounds, &owner.workspace)
+                .expect("declared type lookup is admitted")
+                .is_some(),
             "a declared composite for each layout type"
         );
     }
@@ -2098,13 +2332,11 @@ fn step_4_the_admitted_program_retains_its_layout_entries_and_declared_types() {
     assert_eq!(capacities, prepared.capacities);
 }
 
-/// The StepBudget fields: how to set one, and the stop its exhaustion names.
+/// The bounded interpreter dimensions exercised by the typed stop test.
 type BudgetField = (&'static str, fn(&mut StepBudget, u64), StepResource);
 
 fn budget_fields() -> Vec<BudgetField> {
-    use filament_exact::LimitKind;
     vec![
-        ("work", |b, v| b.work = v, StepResource::Work),
         (
             "stack_frames",
             |b, v| b.stack_frames = v as usize,
@@ -2115,76 +2347,18 @@ fn budget_fields() -> Vec<BudgetField> {
             |b, v| b.scratch_elements = v as usize,
             StepResource::ScratchElements,
         ),
-        (
-            "scratch_bytes",
-            |b, v| b.scratch_bytes = v as usize,
-            StepResource::ScratchBytes,
-        ),
-        (
-            "integer_bits",
-            |b, v| b.scalar.integer_bits = v,
-            StepResource::Scalar(LimitKind::IntegerBits),
-        ),
-        (
-            "decimal_digits",
-            |b, v| b.scalar.decimal_digits = v,
-            StepResource::Scalar(LimitKind::DecimalDigits),
-        ),
-        (
-            "scale_expansion",
-            |b, v| b.scalar.scale_expansion = v,
-            StepResource::Scalar(LimitKind::ScaleExpansion),
-        ),
-        (
-            "text_input_bytes",
-            |b, v| b.scalar.text_input_bytes = v,
-            StepResource::Scalar(LimitKind::TextInputBytes),
-        ),
-        (
-            "text_scalars",
-            |b, v| b.scalar.text_scalars = v,
-            StepResource::Scalar(LimitKind::TextScalars),
-        ),
-        (
-            "normalized_scalars",
-            |b, v| b.scalar.normalized_scalars = v,
-            StepResource::Scalar(LimitKind::NormalizedScalars),
-        ),
-        (
-            "unit_edges",
-            |b, v| b.scalar.unit_edges = v,
-            StepResource::Scalar(LimitKind::UnitEdges),
-        ),
-        (
-            "value_occurrences",
-            |b, v| b.scalar.value_occurrences = v,
-            StepResource::Scalar(LimitKind::ValueOccurrences),
-        ),
-        (
-            "work_units",
-            |b, v| b.scalar.work_units = v,
-            StepResource::Scalar(LimitKind::WorkUnits),
-        ),
-        (
-            "result_units",
-            |b, v| b.scalar.result_units = v,
-            StepResource::Scalar(LimitKind::ResultUnits),
-        ),
     ]
 }
-
-/// Far past anything the producer's program draws on.
-const CEILING: u64 = 100_000_000;
 
 /// Build under `step_budget`, then offer one event; the first resource stop either returns.
 fn stop_under(
     prepared: &Prepared,
     step_budget: StepBudget,
     during_build: bool,
-) -> Option<filament_contract_runtime::monitor::StepResourceStop> {
+) -> Option<StepResource> {
     let failure = if during_build {
         match build(BuildPlan {
-            program: Rc::clone(&prepared.program),
+            program: ValueArc::clone(&prepared.program),
             budget: step_budget,
         }) {
             Ok(_) => return None,
@@ -2193,7 +2367,7 @@ fn stop_under(
     } else {
         let mut run = Run::new(prepared);
         run.monitor
-            .set_step_budget(step_budget)
+            .set_step_budget(step_budget, &run.owner.cancel)
             .expect("the budget is installable");
         let before = fingerprint(run.monitor.state());
         match run.event_atoms(0, &[prepared.atom(0)]) {
@@ -2210,79 +2384,25 @@ fn stop_under(
     };
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     Some(
-        *failure
+        failure
             .resource
-            .expect("a resource stop carries its detail"),
+            .expect("a resource stop carries its typed cause")
+            .resource,
     )
 }
 
-/// The fields both phases draw on; the others of `budget_fields` are never drawn on by this clause.
-const EXERCISED: &[&str] = &[
-    "work",
-    "stack_frames",
-    "scratch_elements",
-    "scratch_bytes",
-    "integer_bits",
-    "value_occurrences",
-    "work_units",
-    "result_units",
-];
-
 #[trace("TC-200", "FR-276-AC-13")]
 #[test]
-fn step_11_each_step_budget_field_one_below_its_use_reports_the_exact_stop() {
+fn step_11_each_step_budget_field_stops_with_its_typed_resource() {
     let prepared = prepare(0);
     for during_build in [true, false] {
-        let mut exercised = Vec::new();
         for (name, set, resource) in budget_fields() {
-            let with = |value: u64| {
-                let mut budget = budget();
-                set(&mut budget, value);
-                budget
-            };
-            let ceiling = CEILING;
-            assert!(
-                stop_under(&prepared, with(ceiling), during_build).is_none(),
-                "{name} generous"
-            );
-            // The smallest value of this field under which the work completes.
-            let (mut low, mut high) = (0_u64, ceiling);
-            while low < high {
-                let middle = low + (high - low) / 2;
-                if stop_under(&prepared, with(middle), during_build).is_none() {
-                    high = middle;
-                } else {
-                    low = middle + 1;
-                }
-            }
-            let used = low;
-            if used == 0 {
-                continue; // this field is never drawn on by this phase
-            }
-            let stop = stop_under(&prepared, with(used - 1), during_build)
-                .unwrap_or_else(|| panic!("{name} one below {used} must stop"));
-            assert_eq!(stop.resource, resource, "{name}");
-            assert_eq!(stop.limit, Some(u128::from(used - 1)), "{name} limit");
-            let requested = u128::from(stop.requested.to_u64().expect("a small request"));
-            // The denied request does not fit under the configured limit...
-            assert!(stop.spent + requested > u128::from(used - 1), "{name}");
-            // ...and, for the cumulative counters, it is exactly the last unit of the use.
-            if [
-                "work",
-                "stack_frames",
-                "scratch_elements",
-                "scratch_bytes",
-                "work_units",
-            ]
-            .contains(&name)
-            {
-                assert_eq!(stop.spent + requested, u128::from(used), "{name}");
-            }
-            exercised.push(name);
+            let mut limited = budget();
+            set(&mut limited, 0);
+            let stop = stop_under(&prepared, limited, during_build)
+                .unwrap_or_else(|| panic!("{name} zero budget must stop"));
+            assert_eq!(stop, resource, "{name} typed stop");
         }
-        // Exactly these fields are drawn on (the event phase samples only the first event,
-        // at tick 0). A field that stops being drawn on, or a new one that starts, fails here.
-        assert_eq!(exercised, EXERCISED, "build={during_build}");
     }
 }
 

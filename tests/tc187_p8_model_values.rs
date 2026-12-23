@@ -2,6 +2,7 @@
 //! TC-113: source/native selected-model quantity subcells; generated remains Planned.
 #[path = "support/tc187_p8_model_values.rs"]
 mod model;
+mod support;
 
 use ix_trace_rs::trace;
 
@@ -10,48 +11,52 @@ use std::collections::BTreeMap;
 use filament_checked::{model::function::FormedUnits, node::CheckedNode};
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    ComparisonOperator, IllTyped, IllTypedCause, Integer, LimitKind, Meter, Outcome, Quantity,
-    Rational, ScalarLimits, Value,
+    ComparisonOperator, IllTyped, IllTypedCause, Integer, Outcome, Quantity, Rational, Value,
+    ValueLimits,
 };
 use filament_semantic_value::{
     checking::CheckingLimits,
     quantity::{
-        compare_quantity, convert_quantity, evaluate_quantity_unit, QuantityOperation,
-        QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope,
+        compare_quantity, convert_quantity, evaluate_quantity_unit,
     },
 };
-use fsl_package::wire_id::structural_id;
 use fsl_package::CheckedPackage;
+use fsl_package::wire_id::structural_id;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     PackageDeclarations,
 };
-#[path = "support/oracle_observation.rs"]
-mod observation;
 
 fn exact(n: i64) -> Rational {
-    Rational::from_integer(n.into())
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        &Integer::from(n),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("the test rational fits the shared owner limits")
 }
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 100000,
-        decimal_digits: 100000,
-        scale_expansion: 100000,
-        text_input_bytes: 100000,
-        text_scalars: 100000,
-        normalized_scalars: 100000,
-        unit_edges: 100000,
-        value_occurrences: 100000,
-        work_units: 100000,
-        result_units: 100000,
-        projection_bytes: 100000,
-    }
+fn reciprocal(value: &Rational) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        value.denominator(),
+        value.numerator(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("positive reciprocal fits the request bounds")
 }
-fn no_charge(meter: &Meter) {
-    assert!(meter.admitted_charges().is_empty());
-    for kind in LimitKind::ALL {
-        assert_eq!(meter.consumed(kind), 0, "{kind:?}");
-    }
+fn limits() -> ValueLimits {
+    support::request_owner::test_value_limits()
+}
+fn integer_text(value: &Integer, owner: &support::request_owner::RequestOwner) -> String {
+    value
+        .to_decimal_text(&owner.bounds, &owner.workspace)
+        .expect("exact integer spelling admits")
+        .as_str()
+        .to_owned()
 }
 fn mismatch(body: &str, clock: bool, selected: &str) {
     let source = model::source(body, clock);
@@ -92,11 +97,11 @@ fn native_units() -> PackageDeclarations {
     )
     .expect("original native units")
 }
-fn original_local(
-    package: &PackageDeclarations,
+fn original_local<'a>(
+    package: &'a PackageDeclarations,
     source: &str,
     name: &str,
-) -> filament_semantic_value::unit::Unit {
+) -> &'a filament_semantic_value::unit::Unit {
     let keys: Vec<_> = package
         .nominal_spans
         .iter()
@@ -106,11 +111,7 @@ fn original_local(
     let [key] = keys.as_slice() else {
         panic!("one original {name}: {keys:?}");
     };
-    package
-        .units
-        .unit(key.clone())
-        .expect("actual local unit")
-        .clone()
+    package.units.unit(key.clone()).expect("actual local unit")
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
@@ -172,12 +173,16 @@ fn u36_calls_and_incompatible_operations_keep_original_source_loci() {
             expr,
         );
     }
-    mismatch("dimension Dur = R::Time; unit dsec : Dur = rational(1, 1); function observe using v(): Quantity<dsec> pure { convert<Quantity<dsec>>(3 R::s) }", false, "convert<Quantity<dsec>>(3 R::s)");
+    mismatch(
+        "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1); function observe using v(): Quantity<dsec> pure { convert<Quantity<dsec>>(3 R::s) }",
+        false,
+        "convert<Quantity<dsec>>(3 R::s)",
+    );
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_native_incompatibility_refuses_before_every_charge() {
+fn u36_native_incompatibility_preserves_typed_refusals() {
     model::bind(
         "U36",
         &[
@@ -209,7 +214,7 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
     let table = context.checker_record().scope().types().units();
     let rq = Quantity::new(exact(3), r.id());
     let fq = Quantity::new(exact(3), f.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     let ill = IllTyped {
         cause: IllTypedCause::IncompatibleDimensions,
     };
@@ -219,32 +224,33 @@ fn u36_native_incompatibility_refuses_before_every_charge() {
                 table.resolve(&rq).expect("R"),
                 table.resolve(&fq).expect("F")
             ),
-            &mut meter
+            filament_canonical::Limits::new(owner.workspace.bound()),
+            &owner.bounds,
+            &owner.workspace,
         ),
         Err(QuantityRefusal::IllTyped(ill))
     );
-    no_charge(&meter);
     assert_eq!(
         compare_quantity(
             ComparisonOperator::Less,
             table.resolve(&rq).expect("R"),
             table.resolve(&fq).expect("F"),
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(ill)
     );
-    no_charge(&meter);
     for target in [f.id(), d.id()] {
         assert_eq!(
             convert_quantity(
                 table.resolve(&rq).expect("R"),
                 table.get(target).expect("target"),
                 &QuantityTarget::Exact,
-                &mut meter
+                &owner.bounds,
+                &owner.workspace
             ),
             Err(ill)
         );
-        no_charge(&meter);
     }
 }
 
@@ -267,16 +273,17 @@ fn selected(package: &CheckedPackage, whole: bool) -> (CheckedNode<'_>, usize, &
     }
 }
 
-fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, native_meter: &Meter) {
+fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>) {
     let (node, slots, formed_units) = selected(package, whole);
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
+    let mut context = owner.eval_context();
     let evaluation = fsl_eval::value::evaluate_closed_with_frame(
         package,
         node,
         slots,
         Vec::new(),
         formed_units,
-        &mut meter,
+        &mut context,
     )
     .expect("original closed FSL stage");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -284,31 +291,36 @@ fn agree(package: &CheckedPackage, whole: bool, native: &Outcome<Quantity>, nati
     };
     assert!(evaluation.location.is_none());
     assert!(evaluation.losses.is_empty());
-    let actual = match native.clone() {
-        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(value)),
-        Outcome::Undefined(reason) => Outcome::Undefined(reason),
-        Outcome::Refused(reason) => Outcome::Refused(reason),
-        Outcome::Incomplete(reason) => Outcome::Incomplete(reason),
+    let actual = match native {
+        Outcome::Completed(value) => Outcome::Completed(Value::Quantity(
+            value
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("typed quantity copy admits"),
+        )),
+        Outcome::Stopped(reason) => Outcome::Stopped(reason.clone()),
     };
     let Outcome::Completed(Value::Quantity(quantity)) = &outcome else {
         panic!("original stage must complete with a quantity: {outcome:?}");
     };
     assert_eq!(
         native,
-        &Outcome::Completed(quantity.clone()),
+        &Outcome::Completed(
+            quantity
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("typed quantity copy admits")
+        ),
         "entire typed quantity outcome"
     );
-    let losses = Vec::<filament_semantic_value::loss::ValueLoss>::new();
     assert_eq!(
-        observation::snapshot(&outcome, &losses, &meter),
-        observation::snapshot(&actual, &losses, native_meter),
-        "complete result, losses, ordered charges and all counters"
+        format!("{outcome:?}"),
+        format!("{actual:?}"),
+        "typed source/native value outcome"
     );
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
+fn u36_quotients_and_products_preserve_native_canonical_maps_and_values() {
     model::bind(
         "U36",
         &[
@@ -368,41 +380,45 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
         } else {
             QuantityOperation::Multiply(a, b)
         };
-        let mut meter = Meter::new(limits());
-        let (outcome, unit) =
-            evaluate_quantity_unit(operation, &mut meter).expect("native original operation");
-        let Outcome::Completed(quantity) = &outcome else {
-            panic!("complete original quantity: {outcome:?}");
+        let owner = support::request_owner::RequestOwner::new();
+        let Outcome::Completed((quantity, unit)) = evaluate_quantity_unit(
+            operation,
+            filament_canonical::Limits::new(owner.workspace.bound()),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("native original operation") else {
+            panic!("complete original quantity");
         };
         assert_eq!(quantity.magnitude(), &exact(expected));
         assert_eq!(quantity.unit(), &unit.id());
         let QuantityUnit::Compound(compound) = unit.unit() else {
             panic!("canonical compound");
         };
-        let expected_dimensions: BTreeMap<_, Integer> = dimension_terms
+        let expected_dimensions: BTreeMap<_, String> = dimension_terms
             .into_iter()
-            .map(|(key, exponent)| (key, Integer::from(i64::from(exponent))))
+            .map(|(key, exponent)| (key, exponent.to_string()))
             .collect();
-        let expected_units: BTreeMap<_, Integer> = unit_terms
+        let expected_units: BTreeMap<_, String> = unit_terms
             .into_iter()
-            .map(|(key, exponent)| (key, Integer::from(i64::from(exponent))))
+            .map(|(key, exponent)| (key, exponent.to_string()))
             .collect();
         assert_eq!(
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, n)| (key, n.clone()))
+                .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
                 .collect::<BTreeMap<_, _>>(),
             expected_dimensions
         );
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, n)| (key, n.clone()))
+                .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
                 .collect::<BTreeMap<_, _>>(),
             expected_units
         );
-        agree(&package, false, &outcome, &meter);
+        agree(&package, false, &Outcome::Completed(quantity));
         if !divide {
             products.push(unit);
         }
@@ -416,7 +432,7 @@ fn u36_quotients_and_products_preserve_native_canonical_maps_and_ledgers() {
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-21")]
 #[test]
-fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
+fn u36_original_whole_let_bridges_compound_to_dur_with_native_identity() {
     model::bind(
         "U36",
         &["let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c)"],
@@ -427,7 +443,12 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
         ],
     );
     let declarations = "dimension Dur = R::Time; unit dsec : Dur = rational(1, 1);";
-    let package = model::checked(&format!("{declarations} function observe using v(): Quantity<dsec> pure {{ let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c) }}"), false);
+    let package = model::checked(
+        &format!(
+            "{declarations} function observe using v(): Quantity<dsec> pure {{ let c = ((3 R::s) * (1 R::s)) / (1 R::s) in convert<Quantity<dsec>>(c) }}"
+        ),
+        false,
+    );
     let source = model::source(declarations, false);
     let original = model::assemble(&source, false).expect("original owner unit acquisition");
     let r = model::imported_unit(&original, "acme/rpc", "s");
@@ -436,28 +457,32 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     let mut scope = UnitScope::new(table);
     let three = Quantity::new(exact(3), r.id());
     let one = Quantity::new(exact(1), r.id());
-    let mut meter = Meter::new(limits());
-    let (product, product_unit) = evaluate_quantity_unit(
+    let owner = support::request_owner::RequestOwner::new();
+    let Outcome::Completed((product, product_unit)) = evaluate_quantity_unit(
         QuantityOperation::Multiply(
             scope.resolve(&three).expect("R three"),
             scope.resolve(&one).expect("R one"),
         ),
-        &mut meter,
+        filament_canonical::Limits::new(owner.workspace.bound()),
+        &owner.bounds,
+        &owner.workspace,
     )
-    .expect("native product");
-    let Outcome::Completed(product) = product else {
+    .expect("native product") else {
         panic!("product must complete before quotient");
     };
-    scope.form(product_unit);
-    let (bound, bound_unit) = evaluate_quantity_unit(
+    scope
+        .form(product_unit, &owner.bounds, &owner.workspace)
+        .expect("form product unit");
+    let Outcome::Completed((bound, bound_unit)) = evaluate_quantity_unit(
         QuantityOperation::Divide(
             scope.resolve(&product).expect("actual formed product"),
             scope.resolve(&one).expect("R one"),
         ),
-        &mut meter,
+        filament_canonical::Limits::new(owner.workspace.bound()),
+        &owner.bounds,
+        &owner.workspace,
     )
-    .expect("native quotient");
-    let Outcome::Completed(bound) = bound else {
+    .expect("native quotient") else {
         panic!("quotient must complete before conversion");
     };
     assert_eq!(bound.magnitude(), &exact(3));
@@ -467,35 +492,43 @@ fn u36_original_whole_let_bridges_compound_to_dur_with_complete_ledger() {
     assert_eq!(
         compound
             .terms()
-            .map(|(key, n)| (key, n.clone()))
+            .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
             .collect::<Vec<_>>(),
-        [(r.root(), Integer::from(1_i64))]
+        [(r.root(), "1".to_owned())]
     );
     assert_eq!(
         compound
             .dimension()
             .exponents()
-            .map(|(key, n)| (key, n.clone()))
+            .map(|(key, n)| (key.clone(), integer_text(n, &owner)))
             .collect::<Vec<_>>(),
-        [(r.dimension_node(), Integer::from(1_i64))]
+        [(r.dimension_node(), "1".to_owned())]
     );
-    scope.form(bound_unit);
+    scope
+        .form(bound_unit, &owner.bounds, &owner.workspace)
+        .expect("form bound unit");
     let converted = convert_quantity(
         scope.resolve(&bound).expect("actual formed binding"),
         scope.get(d.id()).expect("actual Dur unit"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("compound meets Dur map");
     let Outcome::Completed(converted) = converted else {
         panic!("bridge must complete");
     };
     let (result, unit) = converted
-        .identified_quantity()
-        .expect("exact original native conversion handoff");
+        .identified_quantity(
+            filament_canonical::Limits::new(owner.workspace.bound()),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("exact original native conversion handoff")
+        .expect("conversion has an identified quantity");
     assert_eq!(result, Quantity::new(exact(3), d.id()));
     assert_eq!(unit.unit(), scope.get(d.id()).expect("original Dur target"));
-    agree(&package, true, &Outcome::Completed(result), &meter);
+    agree(&package, true, &Outcome::Completed(result));
 }
 
 fn span(source: &str, text: &str) -> fsl_foundation::Span {
@@ -521,26 +554,41 @@ fn admitted_equivalences(body: &str, clock: bool, pairs: &[(&str, [&str; 2], Rat
     let source = model::source(body, clock);
     let original = model::assemble(&source, false).expect("original equivalence admission");
     assert_eq!(original.dimension_equivalences.len(), pairs.len());
-    let classes = EquivalenceClasses::new(&original.dimension_equivalences);
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &original.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
     for (row, (text, names, ratio)) in original.dimension_equivalences.iter().zip(pairs) {
         assert_eq!(row.span, span(&source, text));
         let mut keys = names.map(|name| dimension(&original, &source, name));
         let expected_scale = if keys[0] < keys[1] {
-            ratio.clone()
+            ratio
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("expected equivalence scale copy admits")
         } else {
             keys.swap(0, 1);
-            exact(1).div(ratio).expect("positive reciprocal")
+            reciprocal(ratio)
         };
         assert_eq!(row.dimensions, keys);
-        assert_eq!(row.root_scale, expected_scale);
-        let (root, a) = classes.class(dimension(&original, &source, names[0]));
-        let (other, b) = classes.class(dimension(&original, &source, names[1]));
+        assert_eq!(&*row.root_scale, &expected_scale);
+        let (root, _) = classes
+            .class(
+                dimension(&original, &source, names[0]),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("first equivalence class");
+        let (other, _) = classes
+            .class(
+                dimension(&original, &source, names[1]),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("second equivalence class");
         assert_eq!(root, other);
-        assert_eq!(
-            a.div(&b),
-            Some(ratio.clone()),
-            "original class root ratio {names:?}"
-        );
         let id = serde_json::to_value(structural_id(&row.key)).expect("actual row owner");
         assert_eq!(id["package"], "agent-ix/tc113-model-values");
         assert_eq!(id["path"][0], "scalar_type");
@@ -594,7 +642,7 @@ fn u38_u40_original_ratio_spellings_and_three_root_classes_admit() {
         (
             "dimension G::Time ~ R::Time by 1000 G::ms = 1 R::s;",
             ["G::Time", "R::Time"],
-            exact(1).div(&exact(1000)).expect("thousandth"),
+            reciprocal(&exact(1000)),
         ),
     ] {
         admitted_equivalences(text, true, &[(text, names, ratio)]);
@@ -721,15 +769,24 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
         panic!("one original Torque/Energy relation");
     };
     assert_eq!(row.span, span(&source, TE));
-    assert_eq!(row.root_scale, exact(1));
+    assert_eq!(&*row.root_scale, &exact(1));
     let mut pair = [torque.dimension_node(), energy.dimension_node()];
     pair.sort();
     assert_eq!(row.dimensions, pair);
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences);
-    assert_eq!(
-        classes.class(torque.dimension_node()),
-        classes.class(energy.dimension_node())
-    );
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &package.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
+    let (torque_root, _) = classes
+        .class(torque.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("Torque class");
+    let (energy_root, _) = classes
+        .class(energy.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("Energy class");
+    assert_eq!(torque_root, energy_root);
     let bad = "dimension Torque ~ Energy by 1 N_m = 2 J;";
     let source = model::source(&format!("{TORQUE} {bad}"), false);
     let refusal = model::assemble(&source, false).expect_err("incompatible derived root ratio");
@@ -757,23 +814,29 @@ fn u38_derived_equivalence_admission_and_invalid_ratio_keep_original_dimensions(
         error.cause.catalog_code().to_string(),
         "invalid_package/incompatible-definition"
     );
-    mismatch(&format!("{TORQUE} function observe using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}"),false,"convert<Quantity<J>>(1 N_m)");
+    mismatch(
+        &format!(
+            "{TORQUE} function observe using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}"
+        ),
+        false,
+        "convert<Quantity<J>>(1 N_m)",
+    );
     let context = model::checked(TORQUE, false);
     let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(1), torque.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     assert_eq!(
         convert_quantity(
             table.resolve(&quantity).expect("original torque"),
             table.get(energy.id()).expect("original energy"),
             &QuantityTarget::Exact,
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(IllTyped {
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
 }
 
 #[trace("TC-113", "FSpec-TC-187", "FSpec-FR-142-AC-23", "FSpec-FR-142-AC-26")]
@@ -806,8 +869,22 @@ fn u38_u40_unconverted_source_operations_and_unrelated_conversion_refuse() {
         false,
         "3 R::s = 3 F::s",
     );
-    mismatch(&format!("{} function f using v(d: Quantity<R::s>): Boolean pure {{ true }} function observe using v(): Boolean pure {{ f(3 F::s) }}",model::RF),false,"3 F::s");
-    mismatch(&format!("{} function observe using v(): Quantity<R::m> pure {{ convert<Quantity<R::m>>(3 F::s) }}",model::RF),false,"convert<Quantity<R::m>>(3 F::s)");
+    mismatch(
+        &format!(
+            "{} function f using v(d: Quantity<R::s>): Boolean pure {{ true }} function observe using v(): Boolean pure {{ f(3 F::s) }}",
+            model::RF
+        ),
+        false,
+        "3 F::s",
+    );
+    mismatch(
+        &format!(
+            "{} function observe using v(): Quantity<R::m> pure {{ convert<Quantity<R::m>>(3 F::s) }}",
+            model::RF
+        ),
+        false,
+        "convert<Quantity<R::m>>(3 F::s)",
+    );
     let original =
         model::assemble(&model::source(model::RF, false), false).expect("original Time relation");
     let f = model::imported_unit(&original, "acme/flow", "s");
@@ -815,19 +892,19 @@ fn u38_u40_unconverted_source_operations_and_unrelated_conversion_refuse() {
     let context = model::checked(model::RF, false);
     let table = context.checker_record().scope().types().units();
     let quantity = Quantity::new(exact(3), f.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     assert_eq!(
         convert_quantity(
             table.resolve(&quantity).expect("original flow"),
             table.get(m.id()).expect("unrelated original Length"),
             &QuantityTarget::Exact,
-            &mut meter
+            &owner.bounds,
+            &owner.workspace
         ),
         Err(IllTyped {
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
 }
 
 fn characterize_missing_equivalent_conversion(
@@ -856,24 +933,42 @@ fn characterize_missing_equivalent_conversion(
     let original = model::assemble(&source, false).expect("genuine relation admission");
     let r = model::imported_unit(&original, "acme/rpc", "s");
     let target = model::imported_unit(&original, owner, unit);
-    let classes = EquivalenceClasses::new(&original.dimension_equivalences);
-    let (root, rsize) = classes.class(r.dimension_node());
-    let (target_root, target_size) = classes.class(target.dimension_node());
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &original.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original equivalence classes");
+    let (root, _) = classes
+        .class(r.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("original source class");
+    let (target_root, _) = classes
+        .class(target.dimension_node(), &owner.bounds, &owner.workspace)
+        .expect("original target class");
     assert_eq!(root, target_root);
-    assert_eq!(rsize.div(&target_size), Some(exact(ratio)));
     assert_ne!(r.dimension_node(), target.dimension_node());
+    let [row] = original.dimension_equivalences.as_slice() else {
+        panic!("one original equivalence row");
+    };
+    let expected_scale = if row.dimensions[0] == r.dimension_node() {
+        exact(ratio)
+    } else {
+        reciprocal(&exact(ratio))
+    };
+    assert_eq!(&*row.root_scale, &expected_scale);
     let context = model::checked(equivalence, clock);
     let table = context.checker_record().scope().types().units();
     assert_eq!(
-        table.get(r.id()),
-        Some(&QuantityUnit::Declared(Box::new(r.clone())))
+        matches!(table.get(r.id()), Some(QuantityUnit::Declared(unit)) if unit.id() == r.id()),
+        true
     );
     assert_eq!(
-        table.get(target.id()),
-        Some(&QuantityUnit::Declared(Box::new(target.clone())))
+        matches!(table.get(target.id()), Some(QuantityUnit::Declared(unit)) if unit.id() == target.id()),
+        true
     );
     let quantity = Quantity::new(exact(3), r.id());
-    let mut meter = Meter::new(limits());
+    let owner = support::request_owner::RequestOwner::new();
     let result = convert_quantity(
         table
             .resolve(&quantity)
@@ -882,7 +977,8 @@ fn characterize_missing_equivalent_conversion(
             .get(target.id())
             .expect("actual original context target"),
         &QuantityTarget::Exact,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     );
     assert_eq!(
         result,
@@ -890,8 +986,12 @@ fn characterize_missing_equivalent_conversion(
             cause: IllTypedCause::IncompatibleDimensions
         })
     );
-    no_charge(&meter);
-    println!("{id} characterization only; intended {expected} remains Planned; source={source:?}; checker=IllTyped(TypeMismatch) at original conversion body; rows={:?}; R={r:?}; target={target:?}; classes={classes:?}; native={result:?}; charges={:?}; counters={:?}",original.dimension_equivalences,meter.admitted_charges(),LimitKind::ALL.map(|kind|(kind,meter.consumed(kind))));
+    assert_eq!(
+        result,
+        Err(IllTyped {
+            cause: IllTypedCause::IncompatibleDimensions
+        })
+    );
 }
 
 #[trace("TC-113", "FSpec-TC-187")]

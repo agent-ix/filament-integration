@@ -4,21 +4,24 @@
 mod support;
 
 use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration, ClockExactNumber, TemporalForm,
+    read_checked_package,
 };
 use filament_integration::temporal::{
-    construct_tl_formula, MappingBindingRefusal, TlFormulaCode, TlFormulaComponent, TlFormulaError,
-    TlFormulaLimit, TlFormulaLimits,
+    MappingBindingRefusal, TlFormulaCode, TlFormulaComponent, TlFormulaError, TlFormulaLimit,
+    TlFormulaLimits, construct_tl_formula,
 };
 use filament_mltl::syntax::{
     FormulaDocument, FormulaSchemaVersion, Interval, NodeId, NodeKind, PropositionId,
     SemanticProfile, SyntaxArtifactLimits,
 };
-use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
+use fsl_package::checked_views::{
+    Classification, Closure, Support, TemporalSubjectView, Unmatched, mapping_support,
+    temporal_subject as admitted_temporal_subject,
+};
 use fsl_semantics::{
-    check::{CheckCause, RetainedCheckRefusal, SourceCheckedGraph, TemporalCause},
+    check::{CheckCause, RetainedCheckRefusal, TemporalCause},
     model::accounting::ModelNormalizationLimits,
 };
 use ix_trace_rs::trace;
@@ -28,7 +31,8 @@ fn checked_formula(
     formula: &str,
     profile: &str,
     document: &[u8],
-) -> Result<SourceCheckedGraph, Vec<RetainedCheckRefusal>> {
+    owner: &support::request_owner::RequestOwner,
+) -> Result<fsl_replay::spine::CheckedUnit, Vec<RetainedCheckRefusal>> {
     // A formula marked `@value` ranges over an integer subject, the only subject a
     // window aggregate atom accepts.
     let source = if let Some(body) = formula.strip_prefix("@value ") {
@@ -53,7 +57,6 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
 "#
         )
     };
-    let cancel = fsl_replay::Cancel::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
@@ -61,14 +64,17 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             bytes: source.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("the real source stages admit the temporal unit");
+    let packages = fsl_model_intake::package_input([document], &owner.bounds, &owner.workspace)
+        .expect("the original domain document reads");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([document]).expect("the original domain document reads"),
+        &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("the selected original model admits");
     match fsl_replay::spine::check(
@@ -78,10 +84,11 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {{
             models.value(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     ) {
-        Ok(checked) => Ok(checked.value().package().checker_record().clone()),
+        Ok(checked) => Ok(checked.into_value()),
         Err(error) => match *error
             .into_refused()
             .expect("a native semantic check refusal")
@@ -97,14 +104,17 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
     let document =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
-    let graph = checked_formula(formula, profile, &document).expect("the temporal package checks");
-    let selections: Vec<_> = graph
+    let owner = support::request_owner::RequestOwner::new();
+    let graph =
+        checked_formula(formula, profile, &document, &owner).expect("the temporal package checks");
+    let record = graph.package().checker_record();
+    let selections: Vec<_> = record
         .temporal_clause_facts()
         .iter()
         .filter(|_| !profile.contains("infinite-trace"))
         .map(|facts| {
             fsl_package::UseEmissionBudget::selection(
-                graph.source().clone(),
+                graph.source().reference().clone(),
                 facts.span(),
                 if profile.contains("fixed-sample") {
                     ClockConfiguration::FixedSample {
@@ -128,15 +138,15 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
             )
         })
         .collect();
-    let emitted = fsl_package::emit(
-        &fsl_package::CheckedPackage::link(graph),
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(
-            fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
-        ))
-        .selections(&selections),
+    let emitted = fsl_replay::spine::package_with_temporal_selections(
+        &graph,
+        &selections,
+        fsl_replay::spine::PackageEmissionLimits::default()
+            .with_output_bytes(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+        &owner.cancel,
     )
-    .expect("the producer emits the temporal package");
-    assert!(emitted.omitted().is_empty());
+    .expect("the producer emits the temporal package")
+    .into_value();
     let bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("emitted JSON");
     let mut evidence = CheckedPackageEvidence::new();
@@ -170,19 +180,42 @@ fn packages(formula: &str, profile: &str) -> (CheckedPackageV2, CheckedPackageV2
     (first, second, clause.clone())
 }
 
+fn admit_subject<'a>(
+    package: &'a CheckedPackageV2,
+    clause: &'a CheckedNodeId,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<TemporalSubjectView<'a>, fsl_package::checked_views::ViewRefusal> {
+    admitted_temporal_subject(package, clause, &owner.bounds, &owner.workspace)
+        .expect("subject view admission stays within the request owner")
+}
+
+fn construct(
+    package: &CheckedPackageV2,
+    subject: &TemporalSubjectView<'_>,
+    classification: &Classification,
+    closure: Closure,
+    limits: TlFormulaLimits,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<TlFormulaComponent, TlFormulaError> {
+    let context = owner.eval_context();
+    construct_tl_formula(package, subject, classification, closure, limits, &context)
+}
+
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 const SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 
 fn component(formula: &str, profile: &str, closure: Closure) -> TlFormulaComponent {
     let (package, _, clause) = packages(formula, profile);
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, closure).expect("classification");
-    let result = construct_tl_formula(
+    let result = construct(
         &package,
         &subject,
         &classification,
         closure,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect("formula component");
     assert_eq!(result.classification(), &classification);
@@ -212,14 +245,16 @@ fn asymmetric_postorder_preserves_repeated_checked_leaf_occurrences() {
         "(not holds(true)) implies (holds(false) or holds(true))",
         EVENT,
     );
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let result = construct_tl_formula(
+    let result = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect("formula");
     assert_eq!(
@@ -272,7 +307,6 @@ fn asymmetric_postorder_preserves_repeated_checked_leaf_occurrences() {
             .collect::<Vec<_>>(),
         vec![NodeId(0), NodeId(2), NodeId(3)]
     );
-    assert_eq!(result.work(), 12);
 }
 
 #[trace("IT-020-SC-01")]
@@ -413,15 +447,17 @@ fn every_bounded_past_operator_and_previous_retains_history_premises() {
 #[test]
 fn binding_and_unsupported_stops_never_produce_a_component() {
     let (package, foreign, clause) = packages("eventually[0,2] holds(true)", EVENT);
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     assert!(matches!(
-        construct_tl_formula(
+        construct(
             &foreign,
             &subject,
             &classification,
             Closure::Complete,
-            TlFormulaLimits::default()
+            TlFormulaLimits::default(),
+            &owner,
         ),
         Err(TlFormulaError::Binding(
             MappingBindingRefusal::ForeignSubject
@@ -430,38 +466,41 @@ fn binding_and_unsupported_stops_never_produce_a_component() {
     let mut altered = classification.clone();
     altered.support = Support::Unsupported { dimensions: vec![] };
     assert!(matches!(
-        construct_tl_formula(
+        construct(
             &package,
             &subject,
             &altered,
             Closure::Complete,
-            TlFormulaLimits::default()
+            TlFormulaLimits::default(),
+            &owner,
         ),
         Err(TlFormulaError::Binding(
             MappingBindingRefusal::ClassificationMismatch
         ))
     ));
     assert!(matches!(
-        construct_tl_formula(
+        construct(
             &package,
             &subject,
             &classification,
             Closure::Open,
-            TlFormulaLimits::default()
+            TlFormulaLimits::default(),
+            &owner,
         ),
         Err(TlFormulaError::Binding(
             MappingBindingRefusal::ClassificationMismatch
         ))
     ));
     let (package, _, clause) = packages("eventually[0,2] (once[0,1] holds(true))", EVENT);
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("mixed directions");
     let TlFormulaError::Unsupported(retained) = error else {
@@ -478,24 +517,25 @@ fn binding_and_unsupported_stops_never_produce_a_component() {
 
 #[trace("IT-020-SC-03")]
 #[test]
-fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
+fn exact_node_and_canonical_byte_settings_admit_and_first_excess_stops() {
     let (package, _, clause) = packages("holds(true) and holds(false)", EVENT);
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let run = |limits| {
-        construct_tl_formula(
+        construct(
             &package,
             &subject,
             &classification,
             Closure::Complete,
             limits,
+            &owner,
         )
     };
     let baseline = run(TlFormulaLimits::default()).expect("baseline");
     let exact = TlFormulaLimits {
         max_bytes: u64::try_from(baseline.bytes().len()).expect("length"),
         max_nodes: 3,
-        max_work: 6,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -521,27 +561,10 @@ fn exact_node_work_and_canonical_byte_settings_admit_and_first_excess_stops() {
             },
         ),
         (
-            TlFormulaLimit::Work,
-            5,
-            TlFormulaLimits {
-                max_work: 5,
-                ..exact
-            },
-        ),
-        (
             TlFormulaLimit::Nodes,
             0,
             TlFormulaLimits {
                 max_nodes: 0,
-                max_work: 0,
-                ..exact
-            },
-        ),
-        (
-            TlFormulaLimit::Work,
-            0,
-            TlFormulaLimits {
-                max_work: 0,
                 ..exact
             },
         ),
@@ -570,14 +593,16 @@ fn unbounded_source_retains_original_infinite_trace_classification_and_codes_rou
         "eventually holds(true)",
         "filament.temporal.infinite-trace/v1",
     );
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("unbounded infinite profile remains unsupported");
     let TlFormulaError::Unsupported(retained) = &error else {
@@ -604,7 +629,8 @@ fn finite_formula_bridge_retains_the_supported_infinite_target_without_emitting_
         "once[0,1] holds(true)",
         "filament.temporal.infinite-trace/v1",
     );
-    let subject = temporal_subject(&package, &clause).expect("original infinite subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("original infinite subject");
     let classification =
         mapping_support(&subject, Closure::Complete).expect("owner classification");
     assert!(matches!(
@@ -614,12 +640,13 @@ fn finite_formula_bridge_retains_the_supported_infinite_target_without_emitting_
             ..
         }
     ));
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("the finite bridge does not construct an infinite formula");
     let TlFormulaError::Unsupported(retained) = &error else {
@@ -636,14 +663,16 @@ fn all_owner_unsupported_dimensions_are_retained_in_order() {
         "eventually[0,2] (once[0,1] holds(true))",
         "filament.temporal.timestamped-event.finite-window/v1",
     );
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("two unsupported dimensions");
     let TlFormulaError::Unsupported(retained) = error else {
@@ -674,14 +703,16 @@ fn bounded_endpoint_conversion_is_exact_and_out_of_owner_range_refuses() {
         }
     );
     let (package, _, clause) = packages("eventually[4294967296,4294967296] holds(true)", EVENT);
-    let subject = temporal_subject(&package, &clause).expect("subject");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("subject");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("owner endpoint range");
     assert_eq!(error.code(), TlFormulaCode::Representation);
@@ -697,8 +728,9 @@ fn bounded_profiles_refuse_missing_intervals_before_any_checked_package_exists()
     let document =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("selected owner model fixture");
+    let owner = support::request_owner::RequestOwner::new();
     for profile in [EVENT, SAMPLE] {
-        let refusals = checked_formula("eventually holds(true)", profile, &document)
+        let refusals = checked_formula("eventually holds(true)", profile, &document, &owner)
             .expect_err("bounded profiles require an explicit closed interval");
         let [refusal] = refusals.as_slice() else {
             panic!("exactly one native missing-interval refusal: {refusals:?}")
@@ -720,14 +752,16 @@ fn an_aggregate_atom_is_a_representation_refusal() {
         "@value capture n: Int[0, 9] = e; always[0,5] (sum of n over past[0,2] <= 15)",
         EVENT,
     );
-    let subject = temporal_subject(&package, &clause).expect("aggregate is a readable atom");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = admit_subject(&package, &clause, &owner).expect("aggregate is a readable atom");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
-    let error = construct_tl_formula(
+    let error = construct(
         &package,
         &subject,
         &classification,
         Closure::Complete,
         TlFormulaLimits::default(),
+        &owner,
     )
     .expect_err("an aggregate atom has no proposition");
     assert_eq!(error.code(), TlFormulaCode::Representation);

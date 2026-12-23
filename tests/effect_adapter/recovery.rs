@@ -222,7 +222,7 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
         assert_eq!(walk.recovery(), expected);
         log.finish(&walk.prefix)
     });
-    let root = assessed_root(
+    let root = admitted_assessed_root(
         &decisions[0]["receiver"],
         &DocumentReference {
             authority: "counter-observer".into(),
@@ -244,7 +244,7 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
     let origin = OriginRecording { item, recording };
     let original = adapter.outcome(&requests[0]).unwrap();
     drop(adapter);
-    let mut adapter = EffectAdapter::open_existing(dir.path(), manifest(), budget).unwrap();
+    let mut adapter = reopen_with(dir.path(), manifest(), budget).unwrap();
     let calls = adapter.transport_calls();
     for key in &requests {
         assert_eq!(
@@ -318,7 +318,7 @@ fn exercise(reports: Option<[u8; 2]>, expected: &str) {
             DeliveryOutcome::UncertainDelivery
         );
         drop(adapter);
-        adapter = EffectAdapter::open_existing(dir.path(), manifest(), budget).unwrap();
+        adapter = reopen_with(dir.path(), manifest(), budget).unwrap();
         assert_eq!(
             adapter.outcome(&third).unwrap(),
             DeliveryOutcome::UncertainDelivery

@@ -8,9 +8,9 @@ use self::family_function_selection::{body, declared};
 
 use filament_contract_codegen::oracle::operator_catalog::IntegerOperator;
 use filament_contract_codegen::{
-    generate_exact_function_oracles, routed_contract_lowering_profile, ClaimDisposition,
-    ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
+    ClaimDisposition, ContractDriverResultSelection, ContractRequestPosition, ExactFunctionBody,
     ExactFunctionDeclaration, ExactFunctionItem, FunctionParameter,
+    generate_exact_function_oracles, routed_contract_lowering_profile,
 };
 use filament_contract_ir::{
     CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
@@ -18,8 +18,8 @@ use filament_contract_ir::{
     ContractPackageWireV1,
 };
 use fsl_replay::{
-    acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-    StageLimits,
+    CompileUnit, DependencyInput, ReplayLimits, SourceIdentity, StageLimits,
+    acquire_checked_closure,
 };
 use ix_trace_rs::trace;
 
@@ -148,9 +148,13 @@ fn actual_generated_function_preserves_the_whole_fsl_call_envelope() {
         "include!(\"family_function_selection.rs\");",
         include_str!("family_function_selection.rs"),
     );
+    let driver = driver.replace(
+        "include!(\"request_owner.rs\");",
+        include_str!("request_owner.rs"),
+    );
     let observations = super::generated_oracle::execute(&output.artifacts, &driver);
     assert_eq!(
         observations,
-        ["whole-function-envelope: 3 exact comparisons"]
+        ["whole-function-envelope: direct checked call, typed size stop, source input refusals"]
     );
 }

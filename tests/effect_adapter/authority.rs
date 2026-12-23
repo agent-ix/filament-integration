@@ -38,7 +38,7 @@ fn reject_live_and_replayed(approved: Approval) {
     drop(adapter);
     std::fs::write(&path, canonical(&event)).unwrap();
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        reopen_with(root.path(), manifest(), limits()),
         Err(EffectFault::InvalidHistory)
     ));
 }
@@ -139,7 +139,7 @@ fn reopen_requires_the_committed_object_spelling_of_a_pending_entry() {
     assert!(positional.len() < original.len());
     std::fs::write(&path, &positional).unwrap();
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        reopen_with(root.path(), manifest(), limits()),
         Err(EffectFault::InvalidHistory)
     ));
     assert_eq!(std::fs::read(&path).unwrap(), positional);
@@ -177,7 +177,7 @@ fn reopen_cannot_reassign_the_observer_of_a_delivered_or_compensating_request() 
         changed["operations"][0]["observer"] = json!("replacement");
         let replacement = EffectAdapterManifest::admit(&canonical(&changed), 131_072).unwrap();
         assert!(matches!(
-            EffectAdapter::open_existing(root.path(), replacement, limits()),
+            reopen_with(root.path(), replacement, limits()),
             Err(EffectFault::InvalidHistory)
         ));
         assert_eq!(history_bytes(&reopen(root.path())), original);

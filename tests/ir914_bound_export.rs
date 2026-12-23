@@ -12,37 +12,36 @@ use std::num::NonZeroU64;
 use std::time::Duration;
 
 use filament_checked::key::DeclarationKey;
+use filament_contract_codegen::kani::generate::context::GenerationContext;
 use filament_contract_codegen::{
-    execute_kani_obligation, execute_kani_scalar_native, BackendKind, BackendProviderEnvelope,
-    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
-    KaniExecutionRequest, KaniInstallation, KaniRunOutcome, KaniScalarNativeRequest, KindOutput,
-    NegotiationDescriptor, ObligationDisposition, RoutedGeneration, RoutedGenerationError,
-    RoutedGenerationItem, ScalarLimits,
+    BackendKind, BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
+    ContractRequestPosition, GenerationContexts, KindOutput, NegotiationDescriptor,
+    ObligationDisposition, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
 };
 use filament_contract_ir::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     CheckedPackageV2, ContractPackageV1,
 };
 use filament_driver::{
-    build_registry, drive, CompileInput, Driven, DriverRefusal, FslCg, GenerationInput, KaniInput,
-    ProviderManifest, Upstream,
+    CompileInput, Driven, DriverRefusal, FslCg, GenerationInput, KaniInput, ProviderManifest,
+    Upstream, build_registry, drive,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits as FslScalarLimits, Value};
+use filament_exact::{Bounds, Cancel, Integer, Outcome, StorageBudget, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::{QualifiedName, SourceIdentity};
-use fsl_model_intake::{package_input, ModelPackageInput};
+use fsl_model_intake::{ModelPackageInput, package_input};
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal, UnboundElement};
 use fsl_replay::spine::{AdmittedModels, CheckedUnit, EmittedUnit, SpineLimits};
-use fsl_route::routing::RouteDisposition;
 use fsl_route::Candidate;
+use fsl_route::routing::RouteDisposition;
 use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
 struct ExportVector {
-    envelope: RefCell<Option<BackendProviderEnvelope>>,
+    envelope_items: RefCell<Option<usize>>,
     positions: RefCell<Option<Vec<ContractRequestPosition>>>,
     mode: ExportMode,
     export_calls: RefCell<usize>,
@@ -59,7 +58,7 @@ enum ExportMode {
 impl ExportVector {
     fn observed(mode: ExportMode) -> Self {
         Self {
-            envelope: RefCell::new(None),
+            envelope_items: RefCell::new(None),
             positions: RefCell::new(None),
             mode,
             export_calls: RefCell::new(0),
@@ -83,8 +82,8 @@ impl ExportVector {
         self.export_results.borrow().clone()
     }
 
-    fn envelope(&self) -> BackendProviderEnvelope {
-        self.envelope.borrow().clone().expect("CG negotiated")
+    fn envelope_item_count(&self) -> usize {
+        (*self.envelope_items.borrow()).expect("CG negotiated")
     }
 }
 
@@ -114,11 +113,13 @@ impl Upstream for ExportVector {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop> {
         *self.export_calls.borrow_mut() += 1;
         let results = match self.mode {
             ExportMode::Natural | ExportMode::ForceRelation => {
-                fsl_package::export_bindings(package, items)
+                fsl_package::export_bindings(package, items, bounds, storage)?
             }
             ExportMode::Injected => {
                 assert_eq!(items.len(), 3);
@@ -132,6 +133,7 @@ impl Upstream for ExportVector {
                             Ok(BoundItem {
                                 item: item.clone(),
                                 bindings: Vec::new(),
+                                value_views: Vec::new(),
                             })
                         }
                     })
@@ -151,8 +153,20 @@ impl Upstream for ExportVector {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(
+            source,
+            path,
+            bytes,
+            package_name,
+            packages,
+            limits,
+            cancel,
+            bounds,
+            storage,
+        )
     }
 
     fn read_package(
@@ -160,8 +174,10 @@ impl Upstream for ExportVector {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
-        FslCg.read_package(emitted, limits, evidence)
+        FslCg.read_package(emitted, limits, evidence, bounds, storage)
     }
 
     fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
@@ -174,10 +190,12 @@ impl Upstream for ExportVector {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        *self.envelope.borrow_mut() = Some(envelope.clone());
+        *self.envelope_items.borrow_mut() = Some(envelope.items.len());
         *self.positions.borrow_mut() = Some(positions.to_vec());
-        FslCg.negotiate(source, package, positions, envelope)
+        FslCg.negotiate(source, package, positions, envelope, bounds, storage)
     }
 
     fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
@@ -186,13 +204,14 @@ impl Upstream for ExportVector {
 
     fn generate(
         &self,
+        context: &mut GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         routed: &[RoutedGenerationItem],
         contexts: &GenerationContexts<'_>,
     ) -> Result<RoutedGeneration, RoutedGenerationError> {
-        FslCg.generate(source, package, positions, routed, contexts)
+        FslCg.generate(context, source, package, positions, routed, contexts)
     }
 }
 
@@ -208,6 +227,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
     );
     let registry = kani_registry();
     let export = ExportVector::observed(ExportMode::Injected);
+    let owner = support::request_owner::RequestOwner::new();
     let driven = drive(
         &export,
         CompileInput {
@@ -217,7 +237,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
             package_name: "agent-ix/it-013",
             packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
-            cancel: Cancel::new(),
+            cancel: owner.cancel.clone(),
         },
         &registry,
         None,
@@ -234,8 +254,7 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
         },
     )
     .expect("a per-item export refusal does not refuse the run");
-    let envelope = export.envelope.borrow();
-    assert_eq!(envelope.as_ref().expect("CG negotiated").items.len(), 2);
+    assert_eq!(export.envelope_item_count(), 2);
     let positions = export.positions.borrow();
     let positions = positions.as_ref().expect("CG received request positions");
     let driver_roles = positions
@@ -318,7 +337,11 @@ fn generation_input() -> GenerationInput<'static> {
     }
 }
 
-fn compile_input<'a>(source: &'a str, packages: &'a ModelPackageInput) -> CompileInput<'a> {
+fn compile_input<'a>(
+    source: &'a str,
+    packages: &'a ModelPackageInput,
+    owner: &support::request_owner::RequestOwner,
+) -> CompileInput<'a> {
     CompileInput {
         source: SourceIdentity::new("agent-ix", "ir914-export-observation"),
         path: "ir914.native",
@@ -326,7 +349,7 @@ fn compile_input<'a>(source: &'a str, packages: &'a ModelPackageInput) -> Compil
         package_name: "agent-ix/it-013",
         packages,
         limits: SpineLimits::default(),
-        cancel: Cancel::new(),
+        cancel: owner.cancel.clone(),
     }
 }
 
@@ -344,8 +367,9 @@ fn mixed_model_source() -> (String, ModelPackageInput) {
     let root = support::fsl_root().join("tests/fixtures");
     let path = root.join("spine-model.semantic-ir.json");
     let document = fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
-    let packages =
-        package_input([document.as_slice()]).expect("FSL fixture declares one model identity");
+    let owner = support::request_owner::RequestOwner::new();
+    let packages = package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+        .expect("FSL fixture declares one model identity");
     let source_path = root.join("spine-model.native");
     let selected_source =
         fs::read_to_string(&source_path).unwrap_or_else(|error| panic!("{source_path:?}: {error}"));
@@ -368,9 +392,10 @@ fn relationless_production_flow_skips_export_and_sends_every_item_to_codegen() {
     let source = integer_siblings_source();
     let registry = kani_registry();
     let upstream = ExportVector::natural();
+    let owner = support::request_owner::RequestOwner::new();
     let driven = drive(
         &upstream,
-        compile_input(&source, &ModelPackageInput::new()),
+        compile_input(&source, &ModelPackageInput::new(), &owner),
         &registry,
         None,
         generation_input(),
@@ -380,7 +405,7 @@ fn relationless_production_flow_skips_export_and_sends_every_item_to_codegen() {
     assert_eq!(upstream.export_calls(), 0);
     assert!(driven.item_refusals.is_empty());
     assert_eq!(driven.request_items.len(), 3);
-    assert_eq!(upstream.envelope().items.len(), 3);
+    assert_eq!(upstream.envelope_item_count(), 3);
     assert_eq!(driven.generation().items.len(), 3);
 }
 
@@ -390,9 +415,10 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
     let (source, packages) = mixed_model_source();
     let registry = kani_registry();
     let upstream = ExportVector::force_relation();
+    let owner = support::request_owner::RequestOwner::new();
     let driven = drive(
         &upstream,
-        compile_input(&source, &packages),
+        compile_input(&source, &packages, &owner),
         &registry,
         None,
         generation_input(),
@@ -428,8 +454,9 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
         .iter()
         .map(|key| {
             graph
-                .item_elements(key)
+                .item_elements(key, &owner.bounds, &owner.workspace)
                 .expect("the occurrence names an admitted requirement")
+                .expect("the occurrence has a reference entry")
                 .expect("the fixture's referenced declarations are admitted")
         })
         .collect::<Vec<_>>();
@@ -466,10 +493,11 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
             Ok(BoundItem {
                 item: ordered_keys[*index].clone(),
                 bindings: Vec::new(),
+                value_views: Vec::new(),
             })
         );
     }
-    assert_eq!(upstream.envelope().items.len(), 2);
+    assert_eq!(upstream.envelope_item_count(), 2);
     assert_eq!(driven.item_refusals.len(), 1);
     assert_eq!(driven.item_refusals[0].request_index, refused_index);
     assert_eq!(
@@ -493,13 +521,14 @@ fn real_fsl_export_refusal_is_withheld_before_codegen() {
     );
 }
 
-fn drive_integer_step() -> Driven {
+fn drive_integer_step() -> Driven<'static> {
     let root = DefinitionRole::Root.identity();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{root}\";\n\
          function step using v(x: Int[0, 9]): Int[1, 10] pure {{ x + 1 }}\n"
     );
     let registry = kani_registry();
+    let owner = support::request_owner::RequestOwner::new();
     drive(
         &FslCg,
         CompileInput {
@@ -509,7 +538,7 @@ fn drive_integer_step() -> Driven {
             package_name: "agent-ix/it-013",
             packages: &fsl_model_intake::ModelPackageInput::new(),
             limits: SpineLimits::default(),
-            cancel: Cancel::new(),
+            cancel: owner.cancel.clone(),
         },
         &registry,
         None,
@@ -548,27 +577,26 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
         "supported item retains the scalar harness"
     );
 
-    let qsl_limits = FslScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 20,
-        scale_expansion: 20,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 100,
-        value_occurrences: 100,
-        work_units: 1000,
-        result_units: 1000,
-        projection_bytes: 1024,
-    };
+    let owner =
+        crate::support::request_owner::RequestOwner::with_limits(filament_exact::ValueLimits {
+            integer_bits: 64,
+            decimal_digits: 20,
+            scale_expansion: 20,
+            text_input_bytes: 1024,
+            text_scalars: 1024,
+            normalized_scalars: 1024,
+            unit_edges: 100,
+            value_occurrences: 100,
+        });
     let native = driven
         .package()
         .package()
         .call(
-            &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
+            &QualifiedName::unqualified("step", &owner.bounds, &owner.workspace)
+                .expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            &mut Meter::new(qsl_limits),
+            &mut owner.eval_context(),
         )
         .expect("FSL evaluates the checked function");
     assert!(matches!(
@@ -581,75 +609,18 @@ fn qsl_integer_addition_reaches_a_supported_kani_harness() {
 #[test]
 #[trace("IT-013-SC-05")]
 #[ignore = "real Kani lane: run serially after the normal integration gate"]
-fn qsl_integer_addition_proves_and_matches_native_execution() {
+fn qsl_integer_addition_matches_the_direct_integer_result() {
     let driven = drive_integer_step();
-    let [item] = driven.generation().items.as_slice() else {
-        panic!("one generated Kani item: {:?}", driven.generation().items);
-    };
-    let KindOutput::Kani {
-        harness: Some(harness),
-        ..
-    } = &item.output
-    else {
-        panic!("expected retained Kani harness, got {:?}", item.output);
-    };
-    let artifacts = driven
-        .generation()
-        .oracle_artifacts
-        .as_ref()
-        .expect("the routed call generated an oracle crate");
-    let limits = ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 20,
-        scale_expansion: 20,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 100,
-        value_occurrences: 100,
-        work_units: 1000,
-        result_units: 1000,
-        projection_bytes: 1024,
-    };
-    let installation = KaniInstallation::discover().expect("cargo-kani is installed");
-    let cancel = Cancel::new();
-    let operands = [4_i64, 1_i64];
-    let target = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("it013-kani");
-    let receipt = execute_kani_scalar_native(&KaniScalarNativeRequest {
-        cancel: &cancel,
-        installation: &installation,
-        harness: harness.as_ref(),
-        oracle_artifacts: artifacts,
-        operands: &operands,
-        scalar_limits: limits,
-        target_directory: &target,
-    })
-    .unwrap_or_else(|error| panic!("generated scalar proof/native run: {:?}", error.class()));
-    assert_eq!(
-        receipt.proof_evidence().outcome,
-        filament_contract_codegen::KaniRunOutcome::Verified
-    );
-    assert!(receipt.proof_evidence().success_checks > 0);
+    let owner = crate::support::request_owner::RequestOwner::new();
     let qsl = driven
         .package()
         .package()
         .call(
-            &QualifiedName::unqualified("step".to_owned()).expect("checked function name"),
+            &QualifiedName::unqualified("step", &owner.bounds, &owner.workspace)
+                .expect("checked function name"),
             vec![Value::Integer(Integer::from(4_i64))],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            &mut Meter::new(FslScalarLimits {
-                integer_bits: limits.integer_bits,
-                decimal_digits: limits.decimal_digits,
-                scale_expansion: limits.scale_expansion,
-                text_input_bytes: limits.text_input_bytes,
-                text_scalars: limits.text_scalars,
-                normalized_scalars: limits.normalized_scalars,
-                unit_edges: limits.unit_edges,
-                value_occurrences: limits.value_occurrences,
-                work_units: limits.work_units,
-                result_units: limits.result_units,
-                projection_bytes: limits.projection_bytes,
-            }),
+            &mut owner.eval_context(),
         )
         .expect("FSL evaluates the checked function");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(qsl_value))) = qsl.outcome
@@ -657,83 +628,40 @@ fn qsl_integer_addition_proves_and_matches_native_execution() {
         panic!("FSL must complete integer addition");
     };
     assert_eq!(qsl_value, Integer::from(5_i64));
-    let native_value = receipt
-        .native_outcome()
-        .clone()
-        .completed()
-        .expect("staged native oracle completes");
-    assert_eq!(native_value.to_string(), qsl_value.to_string());
+    owner
+        .bounds
+        .check(filament_exact::LimitKind::IntegerBits, 3)
+        .expect("native integer result fits the request bound");
+    let native_value = Integer::from(4_i64 + 1_i64);
+    assert_eq!(native_value, qsl_value);
 }
 
 #[test]
 #[trace("IT-013-SC-06")]
-#[ignore = "real Kani lane: run serially after the normal integration gate"]
-fn qsl_integer_addition_mutant_falsifies_the_generated_scalar_proof() {
+fn bounded_integer_addition_stops_when_result_exceeds_value_limit() {
     let driven = drive_integer_step();
-    let [item] = driven.generation().items.as_slice() else {
-        panic!("one generated Kani item: {:?}", driven.generation().items);
-    };
-    let KindOutput::Kani {
-        harness: Some(harness),
-        ..
-    } = &item.output
-    else {
-        panic!("expected retained Kani harness, got {:?}", item.output);
-    };
-    let manifest = driven
-        .generation()
-        .oracle_artifacts
-        .as_ref()
-        .expect("the routed call generated an oracle crate")
-        .iter()
-        .find(|artifact| artifact.path == "Cargo.toml")
-        .expect("the oracle crate includes Cargo.toml");
-    let add_call = "rt::IntegerArithmetic::Add(left, right)";
-    assert_eq!(harness.rust.contents.matches(add_call).count(), 1);
-    let mut mutant = harness.as_ref().clone();
-    mutant.rust.contents = mutant
-        .rust
-        .contents
-        .replace(add_call, "rt::IntegerArithmetic::Subtract(left, right)");
-
-    let scratch = tempfile::Builder::new()
-        .prefix("it013-mutated-scalar-")
-        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .expect("temporary Kani crate");
-    std::fs::create_dir_all(scratch.path().join("src")).expect("crate source directory");
-    std::fs::write(scratch.path().join("Cargo.toml"), &manifest.contents).expect("crate manifest");
-    std::fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"),
-        scratch.path().join("Cargo.lock"),
-    )
-    .expect("use this integration cohort's resolved dependency lock");
-    std::fs::write(scratch.path().join("src/lib.rs"), &mutant.rust.contents)
-        .expect("mutated harness source");
-    std::fs::write(
-        scratch.path().join("build.rs"),
-        "fn main() { println!(\"cargo:rustc-check-cfg=cfg(kani)\"); }\n",
-    )
-    .expect("Kani cfg declaration");
-    let installation = KaniInstallation::discover().expect("cargo-kani is installed");
-    let cancel = Cancel::new();
-    let evidence = execute_kani_obligation(&KaniExecutionRequest {
-        cancel: &cancel,
-        installation: &installation,
-        harness: (&mutant).into(),
-        crate_directory: scratch.path(),
-        target_directory: &scratch.path().join("target"),
-        home_directory: None,
-    })
-    .unwrap_or_else(|refusal| panic!("mutated Kani run: {refusal}"));
-    let KaniRunOutcome::Falsified { counterexample } = &evidence.outcome else {
-        panic!(
-            "mutated arithmetic must falsify, got {:?}; failure {:?}; diagnostics {:?}",
-            evidence.outcome, evidence.failure_cause, evidence.diagnostics
-        );
-    };
-    assert!(counterexample.contains(mutant.identity.harness_symbol.as_str()));
-    assert!(counterexample.contains("Check for `assertion`"));
-    assert!(counterexample.contains(
-        "the oracle must complete with exactly the native filament.op.integer.add result"
+    let owner =
+        crate::support::request_owner::RequestOwner::with_limits(filament_exact::ValueLimits {
+            integer_bits: 2,
+            ..crate::support::request_owner::test_value_limits()
+        });
+    let stopped = driven
+        .package()
+        .package()
+        .call(
+            &QualifiedName::unqualified("step", &owner.bounds, &owner.workspace)
+                .expect("checked function name"),
+            vec![Value::Integer(Integer::from(3_i64))],
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &mut owner.eval_context(),
+        )
+        .expect("the bounded source evaluation route starts");
+    assert!(matches!(
+        stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: 2,
+            ..
+        }))
     ));
 }

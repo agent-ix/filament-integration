@@ -5,8 +5,8 @@ use super::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_replay::{
-    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits,
-    SourceIdentity, StageLimits,
+    CheckedClosureCompilation, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits, acquire_checked_closure,
 };
 
 /// Original declarations, selected call occurrences and closed input constructors.
@@ -52,11 +52,12 @@ pub const SOURCE: &str = concat!(
     "function makePayloadChoiceA using v(): PayloadChoice pure { PayloadChoice::First(1) }\n",
     "function makePayloadChoiceB using v(): PayloadChoice pure { PayloadChoice::First(2) }\n",
     "function makePayloadChoiceC using v(): PayloadChoice pure { PayloadChoice::Second(1) }\n",
-
 );
 
 /// Independently check, emit and strictly admit the provided original source.
 pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
+    let owner = crate::support::request_owner::RequestOwner::new();
+    let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "function-equality"),
@@ -68,6 +69,7 @@ pub fn acquire(bytes: &[u8]) -> (CheckedClosureCompilation, CheckedPackageV2) {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &exec,
     )
     .expect("original equality source checks and emits");
     let mut evidence = CheckedPackageEvidence::new();

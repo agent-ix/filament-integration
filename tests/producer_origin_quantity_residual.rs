@@ -7,23 +7,25 @@ mod support;
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
+use filament_canonical::Limits;
 use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::{
-    ChargePoint, CheckedInvariantCause, Decimal, DecimalType, IllTyped, IllTypedCause, Integer,
-    IntegerInterval, LimitKind, Meter, NodeKey, Outcome, Quantity, Rational, RationalDomain,
-    Refusal, RoundingMode, ScalarLimits, UnitId, Value as ExactValue, ValueType,
+    CancelCause, CheckedInvariantCause, Decimal, DecimalType, IllTyped, IllTypedCause, Integer,
+    IntegerInterval, LimitKind, NodeKey, Outcome, Quantity, Rational, RationalDomain, Refusal,
+    RoundingMode, Stop, UnitId, Value as ExactValue, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     declaration::{
-        admits_equality_conversion, operand_value, EqualityOperand, EqualityOperator,
-        TypeEnvironment,
+        EqualityOperand, EqualityOperator, TypeEnvironment, admits_equality_conversion,
+        operand_value,
     },
     enumeration::EnumMemberIndex,
     quantity::{
-        convert_quantity, evaluate_quantity, ConvertedValue, HandoffRefusal, QuantityOperation,
-        QuantityRefusal, QuantityTarget, QuantityUnit, UnitScope, UnitTable,
+        Conversion, ConvertedValue, HandoffRefusal, QuantityOperation, QuantityRefusal,
+        QuantityTarget, QuantityUnit, UnitScope, UnitTable,
+        convert_quantity as bounded_convert_quantity,
+        evaluate_quantity as bounded_evaluate_quantity,
     },
-    stop::Stop,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
 use fsl_foundation::node_wire::node_key_from_json;
@@ -87,7 +89,7 @@ const UNIT_NAMES: [&str; 21] = [
     "target_leaf",
 ];
 
-const LIMITS: ScalarLimits = ScalarLimits {
+const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 1024,
     decimal_digits: 1024,
     scale_expansion: 1024,
@@ -96,13 +98,26 @@ const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 1024,
     unit_edges: 1024,
     value_occurrences: 1024,
-    work_units: 1024,
-    result_units: 1024,
-    projection_bytes: 1024,
 };
 
-fn meter() -> Meter {
-    Meter::new(LIMITS)
+fn owner() -> support::request_owner::RequestOwner {
+    support::request_owner::RequestOwner::with_limits(LIMITS)
+}
+
+fn convert_quantity(
+    source: filament_semantic_value::quantity::UnitQuantity<'_>,
+    unit: &QuantityUnit,
+    target: &QuantityTarget,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<Outcome<Conversion>, IllTyped> {
+    bounded_convert_quantity(source, unit, target, &owner.bounds, &owner.workspace)
+}
+
+fn evaluate_quantity(
+    operation: QuantityOperation<'_>,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<Outcome<Quantity>, QuantityRefusal> {
+    bounded_evaluate_quantity(operation, &owner.bounds, &owner.workspace)
 }
 
 fn integer(value: i64) -> Integer {
@@ -110,7 +125,25 @@ fn integer(value: i64) -> Integer {
 }
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(integer(numerator), integer(denominator)).expect("nonzero denominator")
+    let owner = owner();
+    Rational::from_parts(
+        &integer(numerator),
+        &integer(denominator),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("nonzero denominator admits")
+}
+
+fn decimal(coefficient: i64, scale: u32) -> Decimal {
+    let request = owner();
+    Decimal::from_coefficient(
+        Integer::from(coefficient),
+        scale,
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("authored decimal admits")
 }
 
 /// A package is emitted by the Cargo-lock-selected FSL binary and admitted
@@ -155,11 +188,14 @@ fn declaration(name: &str) -> &'static CheckedSemanticNodeV2 {
 }
 
 fn key(id: &CheckedNodeId) -> NodeKey {
+    let owner = owner();
     let structural = admitted()
         .structural_key(id)
         .expect("admitted structural key");
     node_key_from_json(
         &serde_json::to_value(structural).expect("admitted structural key serializes"),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("admitted structural ID decodes")
 }
@@ -186,17 +222,27 @@ fn body_key(body: &Value, field: &str) -> NodeKey {
 fn body_rational(body: &Value, field: &str) -> Rational {
     let number = &body[field];
     let parse = |part: &str| {
-        number[part]
+        let spelling = number[part]
             .as_str()
-            .unwrap_or_else(|| panic!("{field}.{part} is an integer"))
-            .parse::<Integer>()
-            .unwrap_or_else(|error| panic!("{field}.{part}: {error}"))
+            .unwrap_or_else(|| panic!("{field}.{part} is an integer"));
+        Integer::from(
+            spelling
+                .parse::<i64>()
+                .unwrap_or_else(|error| panic!("{field}.{part}: {error}")),
+        )
     };
-    Rational::new(parse("numerator"), parse("denominator"))
-        .expect("admitted rational denominator is nonzero")
+    let owner = owner();
+    Rational::from_parts(
+        &parse("numerator"),
+        &parse("denominator"),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("admitted rational denominator is nonzero")
 }
 
 fn graph() -> UnitGraph {
+    let owner = owner();
     let dimensions = [
         "Length",
         "Area",
@@ -219,7 +265,8 @@ fn graph() -> UnitGraph {
                 let exponent = term["exponent"]
                     .as_str()
                     .expect("canonical exponent")
-                    .parse::<Integer>()
+                    .parse::<i64>()
+                    .map(Integer::from)
                     .expect("admitted integer exponent");
                 (body_key(term, "dimension_node_id"), exponent)
             })
@@ -253,21 +300,114 @@ fn graph() -> UnitGraph {
             (named_key(name), unit)
         })
         .collect::<BTreeMap<_, _>>();
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("FSL's unit topology admits")
+    UnitGraph::from_checked_nodes(&dimensions, &units, &owner.bounds, &owner.workspace)
+        .expect("FSL's unit topology admits")
+}
+
+fn unit_table(graph: &UnitGraph) -> UnitTable {
+    let owner = owner();
+    UnitTable::declared(graph, &owner.bounds, &owner.workspace).expect("producer unit table admits")
+}
+
+fn unit_id(name: &str) -> UnitId {
+    let graph = graph();
+    let owner = owner();
+    graph
+        .declared_unit_id(named_key(name))
+        .expect("producer declaration is a unit")
+}
+
+fn interval(lower: i64, upper: i64) -> IntegerInterval {
+    let owner = owner();
+    IntegerInterval::construct(
+        integer(lower),
+        integer(upper),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("authored integer interval admits")
+}
+
+fn rational_domain(upper: i64, denominator_upper: i64) -> RationalDomain {
+    let request = owner();
+    RationalDomain::construct(
+        interval(0, upper),
+        interval(1, denominator_upper),
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("authored rational domain admits")
+}
+
+fn decimal_type(upper: i64, min_scale: u64, max_scale: u64) -> DecimalType {
+    let request = owner();
+    DecimalType::from_bounds(
+        integer(0),
+        integer(upper),
+        min_scale,
+        max_scale,
+        RoundingMode::Exact,
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("decimal type check completes")
+    .expect("authored decimal type admits")
+}
+
+fn admits_conversion(source: &ValueType, target: &ValueType, scope: &UnitScope<'_>) -> bool {
+    let request = owner();
+    admits_equality_conversion(source, target, scope, &request.bounds, &request.workspace)
+        .expect("equality conversion check completes")
+}
+
+fn compound_unit(
+    graph: &UnitGraph,
+    terms: &[(NodeKey, Integer)],
+) -> filament_semantic_value::unit::CompoundUnit {
+    let owner = owner();
+    graph
+        .compound_unit(terms, &owner.bounds, &owner.workspace)
+        .expect("producer roots form a canonical compound unit")
+}
+
+fn compound_id(graph: &UnitGraph, terms: &[(NodeKey, Integer)]) -> UnitId {
+    let unit = QuantityUnit::Compound(compound_unit(graph, terms));
+    let owner = owner();
+    unit.id(Limits::new(16_777_216), &owner.bounds, &owner.workspace)
+        .expect("compound identity encoding completes")
+        .expect("authored compound identity fits")
+}
+
+fn identified(
+    conversion: &Conversion,
+) -> Result<(Quantity, filament_semantic_value::quantity::IdentifiedUnit), HandoffRefusal> {
+    let owner = owner();
+    conversion
+        .identified_quantity(Limits::new(16_777_216), &owner.bounds, &owner.workspace)
+        .expect("quantity identity admission stays within the request bounds")
 }
 
 fn quantity(unit: &str, numerator: i64, denominator: i64) -> Quantity {
-    Quantity::new(
-        rational(numerator, denominator),
-        UnitId::declared(named_key(unit)),
-    )
+    Quantity::new(rational(numerator, denominator), unit_id(unit))
+}
+
+fn copy_value(value: &ExactValue, owner: &support::request_owner::RequestOwner) -> ExactValue {
+    value
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test value copy admits")
+}
+
+fn copy_type(value_type: &ValueType, owner: &support::request_owner::RequestOwner) -> ValueType {
+    value_type
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test type copy admits")
 }
 
 #[test]
 #[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
 fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("N_m", 1, 1);
     let mut terms = [
         (named_key("kg"), integer(1)),
@@ -275,9 +415,10 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
         (named_key("s"), integer(-2)),
     ];
     terms.sort_by(|left, right| left.0.cmp(&right.0));
-    let compound = QuantityUnit::Compound(graph.compound_unit(&terms).expect("admitted roots"));
-    let limits = ScalarLimits {
-        integer_bits: 1,
+    let compound = QuantityUnit::Compound(compound_unit(&graph, &terms));
+    let limits = ValueLimits {
+        // The compound target's exponent -2 is itself a two-bit value.
+        integer_bits: 2,
         decimal_digits: 0,
         scale_expansion: 0,
         text_input_bytes: 0,
@@ -285,16 +426,13 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 1,
-        work_units: 3,
-        result_units: 1,
-        projection_bytes: 0,
     };
-    let mut first = Meter::new(limits);
+    let first = support::request_owner::RequestOwner::with_limits(limits);
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted N_m"),
         &compound,
         &QuantityTarget::Exact,
-        &mut first,
+        &first,
     )
     .expect("equal admitted base dimensions") else {
         panic!("first compound target conversion completes");
@@ -302,83 +440,78 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
     assert_eq!(converted.value(), &ConvertedValue::Exact(rational(1, 1)));
     assert_eq!(converted.source(), &source);
     assert_eq!(converted.unit(), &compound);
-    let before_handoff = first.admission_count();
-    let (carried, identified) = converted.identified_quantity().expect("compound identity");
-    assert_eq!(first.admission_count(), before_handoff);
+    let first_owner = owner();
+    let (carried, identified) = converted
+        .identified_quantity(
+            Limits::new(16_777_216),
+            &first_owner.bounds,
+            &first_owner.workspace,
+        )
+        .expect("identity handoff completes")
+        .expect("compound identity");
     assert_eq!(carried.magnitude(), &rational(1, 1));
     assert_eq!(carried.unit(), &identified.id());
-    assert_ne!(carried.unit(), &UnitId::declared(named_key("J")));
+    assert_ne!(carried.unit(), &unit_id("J"));
     let mut scope = UnitScope::new(&table);
-    assert_eq!(scope.form(identified), carried.unit().clone());
-    let mut second = Meter::new(limits);
+    assert_eq!(
+        scope
+            .form(identified, &first_owner.bounds, &first_owner.workspace)
+            .expect("identified compound form resolves")
+            .eq(carried.unit()),
+        true
+    );
+    let second = support::request_owner::RequestOwner::with_limits(limits);
     let Outcome::Completed(back) = convert_quantity(
         scope
             .resolve(&carried)
             .expect("formed compound is readable"),
-        table
-            .get(UnitId::declared(named_key("J")))
-            .expect("admitted J"),
+        table.get(unit_id("J")).expect("admitted J"),
         &QuantityTarget::Exact,
-        &mut second,
+        &second,
     )
     .expect("equal admitted base dimensions") else {
         panic!("second declared target conversion completes");
     };
-    let (joules, _) = back.identified_quantity().expect("declared identity");
+    let second_owner = owner();
+    let (joules, _) = back
+        .identified_quantity(
+            Limits::new(16_777_216),
+            &second_owner.bounds,
+            &second_owner.workspace,
+        )
+        .expect("identity handoff completes")
+        .expect("declared identity");
     assert_eq!(joules.magnitude(), &rational(1, 1));
-    assert_eq!(joules.unit(), &UnitId::declared(named_key("J")));
-    for meter in [&first, &second] {
-        assert_eq!(
-            meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            [
-                ChargePoint::UnitIdentityRead,
-                ChargePoint::UnitTargetDomain,
-                ChargePoint::UnitResultRetain
-            ]
-        );
-        assert_eq!(meter.consumed(LimitKind::UnitEdges), 0);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
-    }
+    assert_eq!(joules.unit(), &unit_id("J"));
 }
 
 #[test]
 #[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
-fn admitted_integer_conversion_refuses_exact_quantity_handoff_without_charge() {
+fn admitted_integer_conversion_refuses_exact_quantity_handoff() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("N_m", 1, 1);
-    let mut charged = meter();
+    let mut charged = owner();
     let Outcome::Completed(converted) = convert_quantity(
         table.resolve(&source).expect("admitted N_m"),
-        table
-            .get(UnitId::declared(named_key("N_m")))
-            .expect("admitted N_m"),
+        table.get(unit_id("N_m")).expect("admitted N_m"),
         &QuantityTarget::Integer {
-            domain: IntegerInterval::spanning(integer(0), integer(10)),
+            domain: interval(0, 10),
             rounding: RoundingMode::Exact,
         },
-        &mut charged,
+        &charged,
     )
     .expect("same admitted dimension") else {
         panic!("integer target conversion completes");
     };
-    let before_handoff = charged.admission_count();
-    assert_eq!(
-        converted.identified_quantity(),
-        Err(HandoffRefusal::NotExact)
-    );
-    assert_eq!(charged.admission_count(), before_handoff);
+    assert_eq!(identified(&converted), Err(HandoffRefusal::NotExact));
 }
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-034", "FR-007-AC-12")]
-fn admitted_quantity_operations_report_the_first_typed_cause_without_charge() {
+fn admitted_quantity_operations_report_the_first_typed_cause() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let metre = quantity("m", 1, 1);
     let kilometre = quantity("km", 1, 1);
     let kelvin = quantity("K", 1, 1);
@@ -418,12 +551,11 @@ fn admitted_quantity_operations_report_the_first_typed_cause_without_charge() {
             IllTypedCause::AffineUnitArithmetic,
         ),
     ] {
-        let mut charged = meter();
+        let mut charged = owner();
         assert_eq!(
-            evaluate_quantity(operation, &mut charged).unwrap_err(),
+            evaluate_quantity(operation, &charged).unwrap_err(),
             QuantityRefusal::IllTyped(IllTyped { cause: expected })
         );
-        assert_eq!(charged.admission_count(), 0);
     }
     for operation in [
         QuantityOperation::Multiply(km, k),
@@ -431,7 +563,7 @@ fn admitted_quantity_operations_report_the_first_typed_cause_without_charge() {
         QuantityOperation::Power(km, &integer(2)),
     ] {
         assert!(matches!(
-            evaluate_quantity(operation, &mut meter()),
+            evaluate_quantity(operation, &owner()),
             Ok(Outcome::Completed(_))
         ));
     }
@@ -439,12 +571,12 @@ fn admitted_quantity_operations_report_the_first_typed_cause_without_charge() {
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-032", "FR-011-AC-6")]
-fn admitted_quantity_huge_power_denies_before_computation_with_exact_over_u64_amount() {
+fn admitted_quantity_huge_power_stops_at_the_integer_bit_bound() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let base = quantity("m", 2, 1);
     let exponent = Integer::from(18_446_744_073_709_551_616_i128);
-    let mut charged = Meter::new(ScalarLimits {
+    let charged = support::request_owner::RequestOwner::with_limits(ValueLimits {
         integer_bits: 64,
         decimal_digits: 0,
         scale_expansion: 0,
@@ -453,30 +585,20 @@ fn admitted_quantity_huge_power_denies_before_computation_with_exact_over_u64_am
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 1,
-        work_units: 5,
-        result_units: 1,
-        projection_bytes: 0,
     });
-    let Outcome::Incomplete(record) = evaluate_quantity(
+    let stopped = evaluate_quantity(
         QuantityOperation::Power(table.resolve(&base).expect("admitted metre"), &exponent),
-        &mut charged,
+        &charged,
     )
-    .expect("power operation has a runtime outcome") else {
-        panic!("the derived amount must be denied before powering");
-    };
-    assert_eq!(record.limit_kind, LimitKind::IntegerBits);
-    assert_eq!(record.limit, 64);
-    assert_eq!(record.consumed, 2);
-    assert_eq!(record.charge_point, ChargePoint::UnitRationalArithmetic);
-    assert_eq!(record.next_charge.to_string(), "36893488147419103232");
-    assert_eq!(
-        charged
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect::<Vec<_>>(),
-        [ChargePoint::UnitIdentityRead]
-    );
+    .expect("power operation has a public typed outcome");
+    assert!(matches!(
+        stopped,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 64,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -488,9 +610,9 @@ fn admitted_quantity_huge_power_denies_before_computation_with_exact_over_u64_am
     "FR-007-AC-20",
     "FR-007-AC-23"
 )]
-fn admitted_noncommuting_multiedge_conversion_keeps_order_and_edge_count() {
+fn admitted_noncommuting_multiedge_conversion_keeps_ordered_values() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     for (source, target, expected) in [
         (
             quantity("source_leaf", 2, 1),
@@ -503,124 +625,127 @@ fn admitted_noncommuting_multiedge_conversion_keeps_order_and_edge_count() {
             rational(2, 1),
         ),
     ] {
-        let mut charged = meter();
+        let mut charged = owner();
         let Outcome::Completed(result) = convert_quantity(
             table.resolve(&source).expect("admitted source"),
-            table
-                .get(UnitId::declared(named_key(target)))
-                .expect("admitted target"),
+            table.get(unit_id(target)).expect("admitted target"),
             &QuantityTarget::Exact,
-            &mut charged,
+            &charged,
         )
         .expect("same dimension") else {
             panic!("two-edge conversion completes");
         };
         assert_eq!(result.value(), &ConvertedValue::Exact(expected));
-        assert_eq!(charged.consumed(LimitKind::UnitEdges), 4);
     }
 }
 
 #[test]
-#[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
-fn admitted_quantity_multiedge_and_affine_charge_order_is_exact() {
+#[trace("IT-016-SC-02", "TC-096", "TC-201", "FR-275-AC-23")]
+fn admitted_quantity_conversion_cancellation_retries_with_a_fresh_owner() {
     let graph = graph();
-    let mut table = UnitTable::declared(&graph);
-    let square_id = table
-        .insert(QuantityUnit::Compound(
-            graph
-                .compound_unit(&[(named_key("m"), integer(2))])
-                .expect("the admitted metre is a canonical root"),
-        ))
-        .expect("compound area can be resolved");
-    for (source, target, expected, edges, arithmetic, bits, work) in [
-        (quantity("inch", 1, 1), "cm", rational(127, 50), 2, 4, 15, 9),
+    let table = unit_table(&graph);
+    let source = quantity("cm", 250, 1);
+    let target = table.get(unit_id("m")).expect("admitted metre");
+    let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Deadline);
+    assert!(matches!(
+        convert_quantity(
+            table.resolve(&source).expect("admitted centimetre"),
+            target,
+            &QuantityTarget::Exact,
+            &cancelled,
+        )
+        .expect("cancellation returns an outcome"),
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        })
+    ));
+    let retry = owner();
+    let Outcome::Completed(result) = convert_quantity(
+        table.resolve(&source).expect("admitted centimetre"),
+        target,
+        &QuantityTarget::Exact,
+        &retry,
+    )
+    .expect("same declared dimensions") else {
+        panic!("fresh request completes the conversion");
+    };
+    assert_eq!(result.value(), &ConvertedValue::Exact(rational(5, 2)));
+}
+
+#[test]
+#[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
+fn admitted_quantity_multiedge_and_affine_conversions_keep_values() {
+    let graph = graph();
+    let mut table = unit_table(&graph);
+    let square_terms = [(named_key("m"), integer(2))];
+    let insert_owner = owner();
+    table
+        .insert(
+            QuantityUnit::Compound(compound_unit(&graph, &square_terms)),
+            &insert_owner.bounds,
+            &insert_owner.workspace,
+        )
+        .expect("compound identity insertion completes")
+        .expect("compound area identity fits");
+    for (source, target, expected) in [
+        (quantity("inch", 1, 1), "cm", rational(127, 50)),
         (
-            Quantity::new(rational(4, 1), square_id.clone()),
+            Quantity::new(rational(4, 1), compound_id(&graph, &square_terms)),
             "cm2",
             rational(40000, 1),
-            1,
-            2,
-            17,
-            6,
         ),
         (
-            Quantity::new(rational(4, 1), square_id.clone()),
+            Quantity::new(rational(4, 1), compound_id(&graph, &square_terms)),
             "m2",
             rational(4, 1),
-            0,
-            0,
-            3,
-            3,
         ),
-        (quantity("u2", 1, 1), "u1", rational(-9, 1), 3, 6, 6, 12),
+        (quantity("u2", 1, 1), "u1", rational(-9, 1)),
     ] {
-        let mut charged = meter();
+        let mut charged = owner();
         let Outcome::Completed(result) = convert_quantity(
             table.resolve(&source).expect("admitted source"),
-            table
-                .get(UnitId::declared(named_key(target)))
-                .expect("admitted target"),
+            table.get(unit_id(target)).expect("admitted target"),
             &QuantityTarget::Exact,
-            &mut charged,
+            &charged,
         )
         .expect("same dimension") else {
             panic!("listed conversion completes");
         };
         assert_eq!(result.value(), &ConvertedValue::Exact(expected));
-        let mut schedule = vec![ChargePoint::UnitIdentityRead];
-        schedule.extend(std::iter::repeat_n(ChargePoint::UnitEdge, edges));
-        schedule.extend(std::iter::repeat_n(
-            ChargePoint::UnitRationalArithmetic,
-            arithmetic,
-        ));
-        schedule.extend([ChargePoint::UnitTargetDomain, ChargePoint::UnitResultRetain]);
-        assert_eq!(
-            charged
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            schedule
-        );
-        assert_eq!(charged.consumed(LimitKind::IntegerBits), bits);
-        assert_eq!(charged.consumed(LimitKind::UnitEdges), edges as u64);
-        assert_eq!(charged.consumed(LimitKind::WorkUnits), work);
-        assert_eq!(charged.consumed(LimitKind::ResultUnits), 1);
     }
 }
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-23")]
-fn admitted_inch_conversion_reports_first_two_rational_charge_amounts() {
+fn admitted_inch_conversion_reports_integer_bit_stops() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let source = quantity("inch", 1, 1);
-    for (budget, consumed, next) in [(13, 1, 14), (14, 14, 15)] {
-        let mut limits = *meter().limits();
-        limits.integer_bits = budget;
-        let Outcome::Incomplete(record) = convert_quantity(
+    // Only values are charged, not intermediate products: 127/50 cm needs
+    // seven bits.
+    for budget in [1, 6] {
+        let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
+            integer_bits: budget,
+            ..LIMITS
+        });
+        let stopped = convert_quantity(
             table.resolve(&source).expect("admitted inch"),
-            table
-                .get(UnitId::declared(named_key("cm")))
-                .expect("admitted centimetre"),
+            table.get(unit_id("cm")).expect("admitted centimetre"),
             &QuantityTarget::Exact,
-            &mut Meter::new(limits),
+            &owner,
         )
-        .expect("same dimension") else {
-            panic!("the selected arithmetic charge must deny");
-        };
-        assert_eq!(record.limit_kind, LimitKind::IntegerBits);
-        assert_eq!(record.consumed, consumed);
-        assert_eq!(record.next_charge, integer(next));
-        assert_eq!(record.charge_point, ChargePoint::UnitRationalArithmetic);
+        .expect("same dimension");
+        assert!(matches!(&stopped, Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits, bound, ..
+        }) if *bound == budget));
     }
 }
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-24")]
-fn admitted_affine_units_refuse_arithmetic_without_charging() {
+fn admitted_affine_units_refuse_arithmetic() {
     let graph = graph();
-    let table = UnitTable::declared(&graph);
+    let table = unit_table(&graph);
     let c1 = quantity("C", 1, 1);
     let c2 = quantity("C", 2, 1);
     let u1 = quantity("u1", 1, 1);
@@ -643,14 +768,13 @@ fn admitted_affine_units_refuse_arithmetic_without_charging() {
             table.resolve(&metre).expect("metre"),
         ),
     ] {
-        let mut charged = meter();
+        let mut charged = owner();
         assert_eq!(
-            evaluate_quantity(operation, &mut charged).unwrap_err(),
+            evaluate_quantity(operation, &charged).unwrap_err(),
             QuantityRefusal::IllTyped(IllTyped {
                 cause: IllTypedCause::AffineUnitArithmetic
             })
         );
-        assert_eq!(charged.admission_count(), 0);
     }
     let u2_one = quantity("u2", 1, 1);
     let u2_two = quantity("u2", 2, 1);
@@ -659,86 +783,53 @@ fn admitted_affine_units_refuse_arithmetic_without_charging() {
             table.resolve(&u2_one).expect("u2"),
             table.resolve(&u2_two).expect("u2"),
         ),
-        &mut meter(),
+        &owner(),
     )
     .expect("u2 is non-affine") else {
         panic!("u2 addition completes");
     };
     assert_eq!(sum.magnitude(), &rational(3, 1));
-    assert_eq!(sum.unit(), &UnitId::declared(named_key("u2")));
+    assert_eq!(sum.unit(), &unit_id("u2"));
 }
 
 #[test]
 #[trace("IT-016-SC-05", "TC-096", "IT-016-SC-02", "TC-201", "FR-007-AC-25")]
-fn admitted_conversion_denials_preserve_charge_point_prefix_and_amounts() {
+fn admitted_conversion_denials_keep_typed_value_and_storage_stops() {
     let graph = graph();
-    let mut table = UnitTable::declared(&graph);
-    let square_id = table
-        .insert(QuantityUnit::Compound(
-            graph
-                .compound_unit(&[(named_key("m"), integer(2))])
-                .expect("the admitted metre is a canonical root"),
-        ))
-        .expect("compound area can be resolved");
+    let mut table = unit_table(&graph);
+    let square_terms = [(named_key("m"), integer(2))];
+    let insert_owner = owner();
+    table
+        .insert(
+            QuantityUnit::Compound(compound_unit(&graph, &square_terms)),
+            &insert_owner.bounds,
+            &insert_owner.workspace,
+        )
+        .expect("compound identity insertion completes")
+        .expect("compound area identity fits");
     let source = quantity("cm", 100, 1);
-    let mut charged = Meter::new(ScalarLimits {
-        result_units: 0,
-        ..LIMITS
-    });
-    let Outcome::Incomplete(record) = convert_quantity(
+    let starved =
+        support::request_owner::RequestOwner::with_cancel(LIMITS, filament_exact::Cancel::new(), 0);
+    let stopped = convert_quantity(
         table.resolve(&source).expect("admitted centimetre"),
-        table
-            .get(UnitId::declared(named_key("m")))
-            .expect("admitted metre"),
+        table.get(unit_id("m")).expect("admitted metre"),
         &QuantityTarget::Exact,
-        &mut charged,
+        &starved,
     )
-    .expect("same dimension") else {
-        panic!("retention denies after conversion work");
-    };
-    assert_eq!(record.limit_kind, LimitKind::ResultUnits);
-    assert_eq!(record.limit, 0);
-    assert_eq!(record.consumed, 0);
-    assert_eq!(record.next_charge, integer(1));
-    assert_eq!(record.charge_point, ChargePoint::UnitResultRetain);
+    .expect("same dimension");
+    assert!(matches!(stopped, Outcome::Stopped(Stop::Physical(_))));
 
-    for (source, target, kind, limit, consumed, next, point) in [
+    for (source, target, kind, limit) in [
+        (quantity("inch", 1, 1), "cm", LimitKind::UnitEdges, 1),
+        (quantity("u2", 1, 1), "u1", LimitKind::UnitEdges, 2),
         (
-            quantity("inch", 1, 1),
-            "cm",
-            LimitKind::UnitEdges,
-            1,
-            1,
-            2,
-            ChargePoint::UnitEdge,
-        ),
-        (
-            quantity("u2", 1, 1),
-            "u1",
-            LimitKind::UnitEdges,
-            2,
-            2,
-            3,
-            ChargePoint::UnitEdge,
-        ),
-        (
-            Quantity::new(rational(4, 1), square_id),
+            Quantity::new(rational(4, 1), compound_id(&graph, &square_terms)),
             "cm2",
             LimitKind::IntegerBits,
-            16,
-            5,
-            17,
-            ChargePoint::UnitRationalArithmetic,
+            // 40000 cm2 needs sixteen bits.
+            15,
         ),
-        (
-            quantity("inch", 1, 1),
-            "cm",
-            LimitKind::IntegerBits,
-            13,
-            1,
-            14,
-            ChargePoint::UnitRationalArithmetic,
-        ),
+        (quantity("inch", 1, 1), "cm", LimitKind::IntegerBits, 6),
     ] {
         let mut limits = LIMITS;
         match kind {
@@ -746,122 +837,107 @@ fn admitted_conversion_denials_preserve_charge_point_prefix_and_amounts() {
             LimitKind::IntegerBits => limits.integer_bits = limit,
             _ => panic!("listed denial uses edge or arithmetic limit"),
         }
-        let mut charged = Meter::new(limits);
-        let Outcome::Incomplete(record) = convert_quantity(
+        let owner = support::request_owner::RequestOwner::with_limits(limits);
+        let stopped = convert_quantity(
             table.resolve(&source).expect("admitted source"),
-            table
-                .get(UnitId::declared(named_key(target)))
-                .expect("admitted target"),
+            table.get(unit_id(target)).expect("admitted target"),
             &QuantityTarget::Exact,
-            &mut charged,
+            &owner,
         )
-        .expect("same dimension") else {
-            panic!("selected charge must deny");
-        };
-        assert_eq!(record.limit_kind, kind);
-        assert_eq!(record.limit, limit);
-        assert_eq!(record.consumed, consumed);
-        assert_eq!(record.next_charge, integer(next));
-        assert_eq!(record.charge_point, point);
+        .expect("same dimension");
+        assert!(matches!(&stopped, Outcome::Stopped(Stop::ValueLimit {
+            limit: actual, bound, ..
+        }) if *actual == kind && *bound == limit));
     }
 }
 
 #[test]
 #[trace("IT-016-SC-03", "TC-096", "TC-026", "FR-008-AC-5")]
 fn admitted_quantity_equality_converts_left_operand_before_comparison() {
-    let units = UnitTable::declared(&graph());
-    let metre = UnitId::declared(named_key("m"));
-    let centimetre = UnitId::declared(named_key("cm"));
+    let units = unit_table(&graph());
+    let metre = unit_id("m");
+    let centimetre = unit_id("cm");
     let types = TypeEnvironment::default().with_units(units);
+    let request = owner();
     let checked = types
         .check_equality(
             EqualityOperator::Equal,
             EqualityOperand::converted(
-                ValueType::Quantity(metre.clone()),
-                ValueType::Quantity(centimetre.clone()),
+                ValueType::Quantity(unit_id("m")),
+                ValueType::Quantity(unit_id("cm")),
             ),
-            EqualityOperand::typed(ValueType::Quantity(centimetre.clone())),
+            EqualityOperand::typed(ValueType::Quantity(unit_id("cm"))),
             &EnumMemberIndex::default(),
+            &request.bounds,
+            &request.workspace,
         )
         .expect("admitted metre converts to centimetre for equality");
-    let left = ExactValue::Quantity(Quantity::new(rational(1, 1), metre));
-    let equal = ExactValue::Quantity(Quantity::new(rational(100, 1), centimetre.clone()));
-    let unequal = ExactValue::Quantity(Quantity::new(rational(99, 1), centimetre));
+    let left = ExactValue::Quantity(Quantity::new(rational(1, 1), unit_id("m")));
+    let equal = ExactValue::Quantity(Quantity::new(rational(100, 1), unit_id("cm")));
+    let unequal = ExactValue::Quantity(Quantity::new(rational(99, 1), unit_id("cm")));
     for (right, expected) in [(&equal, true), (&unequal, false)] {
-        let mut charged = meter();
+        let charged = owner();
         assert_eq!(
-            checked.evaluate(&types, &left, right, &mut charged),
+            checked.evaluate(&types, &left, right, &charged.bounds, &charged.workspace),
             Outcome::Completed(expected)
         );
-        let points: Vec<_> = charged
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect();
-        assert_eq!(points.first(), Some(&ChargePoint::UnitIdentityRead));
-        assert_eq!(points.last(), Some(&ChargePoint::UnitResultRetain));
-        assert_eq!(
-            points
-                .iter()
-                .filter(|point| **point == ChargePoint::UnitResultRetain)
-                .count(),
-            2
-        );
-        let conversion_end = points
-            .iter()
-            .position(|point| *point == ChargePoint::UnitResultRetain)
-            .expect("left operand conversion retains its result");
-        let comparison_start = points
-            .iter()
-            .enumerate()
-            .find_map(|(index, point)| {
-                (index > 0 && *point == ChargePoint::UnitIdentityRead).then_some(index)
-            })
-            .expect("converted quantities are compared");
-        assert!(conversion_end < comparison_start, "{points:?}");
     }
     assert_eq!(
         types
             .check_equality(
                 EqualityOperator::Equal,
-                EqualityOperand::typed(ValueType::Quantity(UnitId::declared(named_key("m")))),
-                EqualityOperand::typed(ValueType::Quantity(UnitId::declared(named_key("cm")))),
+                EqualityOperand::typed(ValueType::Quantity(unit_id("m"))),
+                EqualityOperand::typed(ValueType::Quantity(unit_id("cm"))),
                 &EnumMemberIndex::default(),
+                &request.bounds,
+                &request.workspace,
             )
-            .unwrap_err()
-            .cause,
-        IllTypedCause::DistinctUnits
+            .unwrap_err(),
+        filament_semantic_value::declaration::EqualityCheckError::IllTyped(IllTyped {
+            cause: IllTypedCause::DistinctUnits
+        })
     );
     assert_eq!(
         types
             .check_equality(
                 EqualityOperator::Equal,
-                EqualityOperand::typed(ValueType::Quantity(UnitId::declared(named_key("m")))),
-                EqualityOperand::typed(ValueType::Quantity(UnitId::declared(named_key("s")))),
+                EqualityOperand::typed(ValueType::Quantity(unit_id("m"))),
+                EqualityOperand::typed(ValueType::Quantity(unit_id("s"))),
                 &EnumMemberIndex::default(),
+                &request.bounds,
+                &request.workspace,
             )
-            .unwrap_err()
-            .cause,
-        IllTypedCause::IncompatibleDimensions
+            .unwrap_err(),
+        filament_semantic_value::declaration::EqualityCheckError::IllTyped(IllTyped {
+            cause: IllTypedCause::IncompatibleDimensions
+        })
     );
 }
 
 #[test]
 #[trace("IT-016-SC-03", "TC-096", "TC-026", "FR-008-AC-5")]
 fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
-    let units = UnitTable::declared(&graph());
+    let units = unit_table(&graph());
     let scope = UnitScope::new(&units);
-    let types = TypeEnvironment::default().with_units(units.clone());
+    let types = TypeEnvironment::default().with_units(unit_table(&graph()));
     let failure = |operand: EqualityOperand, value: ExactValue, units: &UnitScope<'_>| {
-        let mut charged = meter();
-        let result = operand_value(&types, &operand, &value, units, &mut charged);
-        assert_eq!(charged.admission_count(), 0);
-        result
+        let owner = owner();
+        operand_value(
+            &types,
+            &operand,
+            &value,
+            units,
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .map(|_| ())
     };
     let refusal = |result, cause| {
         assert!(matches!(
             result,
-            Err(Stop::Refused(Refusal::CheckedInvariant { cause: actual })) if actual == cause
+            Err(Stop::Semantic(filament_exact::SemanticStop::Refused(
+                Refusal::CheckedInvariant { cause: actual },
+            ))) if actual == cause
         ));
     };
     refusal(
@@ -874,38 +950,32 @@ fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
     );
     refusal(
         failure(
-            EqualityOperand::converted(
-                ValueType::Integer,
-                ValueType::Int(IntegerInterval::spanning(integer(0), integer(0))),
-            ),
+            EqualityOperand::converted(ValueType::Integer, ValueType::Int(interval(0, 0))),
             ExactValue::Integer(integer(1)),
             &scope,
         ),
         CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
     );
-    let decimal_type = ValueType::Decimal(
-        DecimalType::new(integer(0), integer(10), 1, 1, RoundingMode::Exact)
-            .expect("admitted decimal bounds"),
-    );
+    let decimal_type = ValueType::Decimal(decimal_type(10, 1, 1));
     refusal(
         failure(
             EqualityOperand::converted(decimal_type, ValueType::Integer),
-            ExactValue::Decimal(Decimal::new(integer(5), 1)),
+            ExactValue::Decimal(decimal(5, 1)),
             &scope,
         ),
         CheckedInvariantCause::EqualityOperandNonIntegralDecimal,
     );
-    let metre = UnitId::declared(named_key("m"));
-    let second = UnitId::declared(named_key("s"));
-    let one_metre = ExactValue::Quantity(Quantity::new(rational(1, 1), metre.clone()));
+    let metre = unit_id("m");
+    let second = unit_id("s");
+    let one_metre = ExactValue::Quantity(Quantity::new(rational(1, 1), unit_id("m")));
     let missing = UnitTable::default();
     refusal(
         failure(
             EqualityOperand::converted(
-                ValueType::Quantity(metre.clone()),
-                ValueType::Quantity(second.clone()),
+                ValueType::Quantity(unit_id("m")),
+                ValueType::Quantity(unit_id("s")),
             ),
-            one_metre.clone(),
+            ExactValue::Quantity(Quantity::new(rational(1, 1), unit_id("m"))),
             &UnitScope::new(&missing),
         ),
         CheckedInvariantCause::EqualityUnitUnresolved,
@@ -925,27 +995,13 @@ fn admitted_equality_operand_failures_keep_distinct_typed_causes() {
 #[test]
 #[trace("IT-016-SC-03", "TC-096", "TC-026", "FR-008-AC-5")]
 fn admitted_scalar_equality_conversion_rows_preserve_exact_values() {
-    let units = UnitTable::declared(&graph());
+    let units = unit_table(&graph());
     let scope = UnitScope::new(&units);
     let types = TypeEnvironment::default();
-    let interval = |lower, upper| IntegerInterval::spanning(integer(lower), integer(upper));
-    let rational_domain = |upper, denominator_upper| {
-        RationalDomain::new(interval(0, upper), interval(1, denominator_upper))
-            .expect("positive denominator bounds")
-    };
-    let decimal_type = |upper, min_scale, max_scale| {
-        DecimalType::new(
-            integer(0),
-            integer(upper),
-            min_scale,
-            max_scale,
-            RoundingMode::Exact,
-        )
-        .expect("admitted decimal bounds")
-    };
+    let request = owner();
     let two = ExactValue::Integer(integer(2));
     let two_rational = ExactValue::Rational(rational(2, 1));
-    let two_decimal = ExactValue::Decimal(Decimal::new(integer(20), 1));
+    let two_decimal = ExactValue::Decimal(decimal(20, 1));
     let cases = [
         (
             ValueType::Boolean,
@@ -956,111 +1012,111 @@ fn admitted_scalar_equality_conversion_rows_preserve_exact_values() {
         (
             ValueType::Int(interval(0, 3)),
             ValueType::Integer,
-            two.clone(),
-            two.clone(),
+            copy_value(&two, &request),
+            copy_value(&two, &request),
         ),
         (
             ValueType::Int(interval(0, 3)),
             ValueType::Int(interval(0, 5)),
-            two.clone(),
-            two.clone(),
+            copy_value(&two, &request),
+            copy_value(&two, &request),
         ),
         (
             ValueType::Int(interval(0, 3)),
             ValueType::Rational(rational_domain(5, 2)),
-            two.clone(),
-            two_rational.clone(),
+            copy_value(&two, &request),
+            copy_value(&two_rational, &request),
         ),
         (
             ValueType::Int(interval(0, 3)),
             ValueType::Decimal(decimal_type(30, 1, 1)),
-            two.clone(),
-            two_decimal.clone(),
+            copy_value(&two, &request),
+            copy_value(&two_decimal, &request),
         ),
         (
             ValueType::Rational(rational_domain(3, 1)),
             ValueType::Rational(rational_domain(5, 2)),
-            two_rational.clone(),
-            two_rational.clone(),
+            copy_value(&two_rational, &request),
+            copy_value(&two_rational, &request),
         ),
         (
             ValueType::Rational(rational_domain(3, 1)),
             ValueType::Integer,
-            two_rational.clone(),
-            two.clone(),
+            copy_value(&two_rational, &request),
+            copy_value(&two, &request),
         ),
         (
             ValueType::Rational(rational_domain(3, 1)),
             ValueType::Int(interval(0, 5)),
-            two_rational.clone(),
-            two.clone(),
+            copy_value(&two_rational, &request),
+            copy_value(&two, &request),
         ),
         (
             ValueType::Rational(rational_domain(3, 1)),
             ValueType::Decimal(decimal_type(30, 1, 1)),
-            two_rational.clone(),
-            two_decimal.clone(),
+            copy_value(&two_rational, &request),
+            copy_value(&two_decimal, &request),
         ),
         (
             ValueType::Decimal(decimal_type(30, 1, 1)),
             ValueType::Rational(rational_domain(30, 10)),
-            two_decimal.clone(),
-            two_rational.clone(),
+            copy_value(&two_decimal, &request),
+            copy_value(&two_rational, &request),
         ),
         (
             ValueType::Decimal(decimal_type(30, 1, 1)),
             ValueType::Decimal(decimal_type(300, 1, 2)),
-            two_decimal.clone(),
-            ExactValue::Decimal(Decimal::new(integer(200), 2)),
+            copy_value(&two_decimal, &request),
+            ExactValue::Decimal(decimal(200, 2)),
         ),
         (
             ValueType::Decimal(decimal_type(3, 0, 0)),
             ValueType::Integer,
-            ExactValue::Decimal(Decimal::new(integer(2), 0)),
-            two.clone(),
+            ExactValue::Decimal(decimal(2, 0)),
+            copy_value(&two, &request),
         ),
         (
             ValueType::Decimal(decimal_type(3, 0, 0)),
             ValueType::Int(interval(0, 5)),
-            ExactValue::Decimal(Decimal::new(integer(2), 0)),
+            ExactValue::Decimal(decimal(2, 0)),
             two,
         ),
     ];
     for (source, target, input, expected) in cases {
-        assert!(
-            admits_equality_conversion(&source, &target, &scope),
-            "{source:?} -> {target:?}"
-        );
+        let label = format!("{source:?} -> {target:?}");
+        assert!(admits_conversion(&source, &target, &scope), "{label}");
+        let owner = owner();
         let converted = operand_value(
             &types,
-            &EqualityOperand::converted(source.clone(), target.clone()),
+            &EqualityOperand::converted(source, target),
             &input,
             &scope,
-            &mut meter(),
+            &owner.bounds,
+            &owner.workspace,
         )
-        .unwrap_or_else(|error| panic!("{source:?} -> {target:?}: {error:?}"));
-        match (converted, expected) {
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        match (converted.as_value(), expected) {
             (ExactValue::Boolean(actual), ExactValue::Boolean(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Integer(actual), ExactValue::Integer(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Rational(actual), ExactValue::Rational(expected)) => {
-                assert_eq!(actual, expected)
+                assert_eq!(*actual, expected)
             }
             (ExactValue::Decimal(actual), ExactValue::Decimal(expected)) => {
                 assert_eq!(actual.representation(), expected.representation())
             }
-            (actual, expected) => panic!("{source:?} -> {target:?}: {actual:?} != {expected:?}"),
+            (actual, expected) => panic!("{label}: {actual:?} != {expected:?}"),
         }
     }
-    assert!(!admits_equality_conversion(
+    assert!(!admits_conversion(
         &ValueType::Int(interval(0, 3)),
         &ValueType::Boolean,
         &scope,
     ));
-    assert!(!admits_equality_conversion(
+    assert!(!admits_conversion(
         &ValueType::Decimal(decimal_type(30, 1, 1)),
         &ValueType::Integer,
         &scope,

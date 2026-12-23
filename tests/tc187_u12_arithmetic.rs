@@ -9,10 +9,12 @@ mod generated_oracle;
 mod oracle_observation;
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
 use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use filament_eval::FamilyOutcome;
-use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, Outcome, Rational, Value};
+use filament_exact::{Integer, Outcome, Rational, Value};
 use ix_trace_rs::trace;
 
 #[trace(
@@ -43,8 +45,15 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         .collect::<String>();
     let original = source::original(&functions);
     for (name, _, expected, terms) in &cases {
-        let (evaluation, meter) =
-            source::evaluate(&original, name, true, source::limits(1024, 1024));
+        let owner = support::request_owner::RequestOwner::new();
+        let expected_value = Rational::from_parts(
+            &Integer::from(*expected),
+            &Integer::from(1_i64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("integer result admits");
+        let evaluation = source::evaluate(&original, name, true, &owner);
         assert!(evaluation.losses.is_empty());
         assert!(evaluation.location.is_none());
         let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(actual))) =
@@ -52,11 +61,7 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         else {
             panic!("{name}: {:?}", evaluation.outcome);
         };
-        assert_eq!(
-            actual.magnitude(),
-            &Rational::from_integer(Integer::from(*expected)),
-            "{name}"
-        );
+        assert_eq!(actual.magnitude(), &expected_value, "{name}");
         let terms = terms
             .iter()
             .map(|(unit, power)| (original.keys[*unit].clone(), Integer::from(*power)))
@@ -65,11 +70,18 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             .collect::<Vec<_>>();
         let compound = original
             .units
-            .compound_unit(&terms)
+            .compound_unit(&terms, &owner.bounds, &owner.workspace)
             .expect("owner canonical compound construction");
         assert_eq!(
             actual.unit(),
-            &compound.id().expect("actual owner compound identity"),
+            &compound
+                .id(
+                    filament_canonical::Limits::new(4096),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("compound identity admission")
+                .expect("actual owner compound identity"),
             "{name}"
         );
         assert_eq!(
@@ -92,7 +104,14 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             compound
                 .dimension()
                 .exponents()
-                .map(|(key, power)| (key, power.clone()))
+                .map(|(key, power)| {
+                    (
+                        key,
+                        power
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("dimension exponent copies under request owner"),
+                    )
+                })
                 .collect::<std::collections::BTreeMap<_, _>>(),
             dimensions,
             "{name} base-dimension map"
@@ -100,7 +119,14 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
         assert_eq!(
             compound
                 .terms()
-                .map(|(key, power)| (key, power.clone()))
+                .map(|(key, power)| {
+                    (
+                        key,
+                        power
+                            .checked_copy(&owner.bounds, &owner.workspace)
+                            .expect("compound exponent copies under request owner"),
+                    )
+                })
                 .collect::<Vec<_>>(),
             terms
         );
@@ -111,68 +137,6 @@ fn public_u12_arithmetic_values_have_their_canonical_compound_units() {
             );
             assert!(compound.terms().next().is_none());
         }
-        let reads = match *name {
-            "product" => &[2, 2][..],
-            "quotient" | "dimensionless" => &[3, 3][..],
-            "square" => &[2][..],
-            other => panic!("unexpected operation {other}"),
-        };
-        source::assert_ledger(&meter, reads, true);
-        let unpaid_work = if *name == "square" { 3 } else { 4 };
-        let (denied, denied_meter) =
-            source::evaluate(&original, name, true, source::limits(1024, unpaid_work));
-        assert!(denied.losses.is_empty(), "{name} bounded losses");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(stop)) = denied.outcome else {
-            panic!(
-                "{name}: expected unpaid retention, got {:?}",
-                denied.outcome
-            );
-        };
-        assert_eq!(
-            stop,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: unpaid_work,
-                consumed: unpaid_work,
-                next_charge: Integer::from(1_i64),
-                charge_point: ChargePoint::UnitResultRetain,
-            },
-            "{name} exact unpaid retention"
-        );
-        let graph = original.package.package().checker_record();
-        let identity = graph.function_identity(name).expect("source identity");
-        let function = graph
-            .checked()
-            .functions()
-            .function_by_identity(&identity)
-            .expect("source function");
-        let children = function.body().children();
-        let [operation, _] = children.as_slice() else {
-            panic!("{name}: equality children");
-        };
-        assert_eq!(
-            denied.location.as_ref(),
-            Some(operation.location()),
-            "{name} original operation locus"
-        );
-        source::assert_ledger(&denied_meter, reads, false);
+        assert!(evaluation.location.is_none(), "{name} source locus");
     }
-    assert_eq!(
-        source::generation(
-            &original,
-            &cases
-                .iter()
-                .flat_map(|(name, _, _, _)| {
-                    let unpaid_work = if *name == "square" { 3 } else { 4 };
-                    [
-                        (*name, true, source::limits(1024, 1024)),
-                        (*name, true, source::limits(1024, unpaid_work)),
-                    ]
-                })
-                .collect::<Vec<_>>(),
-            &[],
-            &[]
-        ),
-        8
-    );
 }

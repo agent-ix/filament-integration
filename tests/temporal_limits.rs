@@ -8,13 +8,13 @@ mod projection_support;
 mod support;
 
 use filament_integration::temporal::{
-    join_tl, read_tl_bridge_definition, read_tl_join, read_tl_projection, ExpectedTlJoin,
-    ExpectedTlProjection, TlJoinError, TlLimits, TlProjectionError, TlProjectionLimit,
-    ValidatedTlProjection, TL_BRIDGE_DEFINITION,
+    ExpectedTlJoin, ExpectedTlProjection, TL_BRIDGE_DEFINITION, TlJoinError, TlLimits,
+    TlProjectionError, TlProjectionLimit, ValidatedTlProjection, join_tl,
+    read_tl_bridge_definition, read_tl_join, read_tl_projection,
 };
 use ix_trace_rs::trace;
-use owners::{evaluate_mapped, evaluate_native, native_budget};
-use projection_support::{with_case, Case};
+use owners::{evaluate_mapped, evaluate_native};
+use projection_support::{Case, with_case};
 
 const HIGH: u64 = 1 << 40;
 
@@ -41,7 +41,6 @@ fn high() -> TlLimits {
         max_valuations: HIGH,
         max_support: HIGH,
         max_causes: HIGH,
-        max_work: HIGH,
     }
 }
 
@@ -54,7 +53,6 @@ fn set(limit: TlProjectionLimit, value: u64) -> TlLimits {
         TlProjectionLimit::Valuations => limits.max_valuations = value,
         TlProjectionLimit::Support => limits.max_support = value,
         TlProjectionLimit::Causes => limits.max_causes = value,
-        TlProjectionLimit::Work => limits.max_work = value,
     }
     limits
 }
@@ -108,43 +106,6 @@ fn lengths(case: &Case<'_>, projection: &ValidatedTlProjection<'_>) -> Vec<usize
     ]
 }
 
-/// FR-350's `max_work` count for a projection, summed item by item from the inputs.
-fn projection_work(case: &Case<'_>, projection: &ValidatedTlProjection<'_>) -> u64 {
-    let request = case.native.request;
-    let ledger = request.ledger.as_ref();
-    let leaves = case.subject.predicate_leaves().len();
-    let tl_positions = request.positions.len();
-    len(case.package.source_map().len()
-        + case
-            .selection
-            .observation
-            .bundle()
-            .payload()
-            .records()
-            .len()
-        + request.positions.len()
-        + valuation_count(case.native.request)
-        + tl_positions * leaves
-        + projection.formula().formula().nodes().len()
-        + projection.propositions().propositions().len()
-        + case.subject.formula_graph().len()
-        + case.package.selected_model_packages().count()
-        + ledger.map_or(0, |ledger| ledger.instance_count() + ledger.result_count())
-        + request.deliveries.len()
-        + request
-            .deliveries
-            .iter()
-            .map(|delivery| delivery.captures.len())
-            .sum::<usize>()
-        + request.origins.len()
-        + request
-            .origins
-            .iter()
-            .map(|origin| origin.captures.len())
-            .sum::<usize>()
-        + request.evicted.len())
-}
-
 #[trace("IT-022-SC-14", "FR-350-AC-8")]
 #[test]
 fn defaults_are_the_seven_fr_350_settings() {
@@ -157,7 +118,6 @@ fn defaults_are_the_seven_fr_350_settings() {
             max_valuations: 16_777_216,
             max_support: 1_048_576,
             max_causes: 64,
-            max_work: 4_294_967_296,
         }
     );
     for (limit, name) in [
@@ -185,7 +145,6 @@ fn defaults_are_the_seven_fr_350_settings() {
             TlProjectionLimit::Causes,
             "temporal.correspondence.max_causes",
         ),
-        (TlProjectionLimit::Work, "temporal.correspondence.max_work"),
     ] {
         assert_eq!(limit.setting(), name);
     }
@@ -244,7 +203,6 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 TlProjectionLimit::Valuations,
                 len(valuation_count(case.native.request)),
             ),
-            (TlProjectionLimit::Work, projection_work(&case, &projection)),
         ];
         for (limit, mut n) in counts {
             // The request document records the lowered owner ceilings, so the
@@ -267,7 +225,6 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 TlProjectionLimit::Nodes => usage.nodes,
                 TlProjectionLimit::Positions => usage.positions,
                 TlProjectionLimit::Valuations => usage.valuations,
-                TlProjectionLimit::Work => usage.work,
                 _ => unreachable!(),
             };
             assert_eq!(
@@ -290,8 +247,13 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 native: case.native,
                 selection: case.selection,
             };
-            let read = read_tl_projection(admitted.bytes(), expected, set(limit, n))
-                .expect("reader admits at n");
+            let read = read_tl_projection(
+                admitted.bytes(),
+                expected,
+                set(limit, n),
+                &case.owner.eval_context(),
+            )
+            .expect("reader admits at n");
             assert_eq!(read.bytes(), admitted.bytes());
             let expected = ExpectedTlProjection {
                 package: case.package,
@@ -302,8 +264,13 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 selection: case.selection,
             };
             assert_projection_limit(
-                read_tl_projection(admitted.bytes(), expected, set(limit, n - 1))
-                    .expect_err("reader refuses at n - 1"),
+                read_tl_projection(
+                    admitted.bytes(),
+                    expected,
+                    set(limit, n - 1),
+                    &case.owner.eval_context(),
+                )
+                .expect_err("reader refuses at n - 1"),
                 limit,
                 n,
             );
@@ -316,22 +283,8 @@ fn projection_limits_admit_at_the_computed_count_and_refuse_one_below() {
 fn one_action_crossing_two_limits_returns_the_first_in_table_order() {
     with_case("holds(true) and holds(false)", false, |case| {
         let rows = len(valuation_count(case.native.request));
-        let request = case.native.request;
-        // Work already charged when the valuation rows are charged together
-        // with the valuation counter: the instance visits, the bundle records
-        // and the request positions.
-        let before = len(request.origins.len()
-            + case
-                .selection
-                .observation
-                .bundle()
-                .payload()
-                .records()
-                .len()
-            + request.positions.len());
         let mut limits = high();
         limits.max_valuations = rows - 1;
-        limits.max_work = before;
         assert_projection_limit(
             case.project(limits).expect_err("both limits crossed"),
             TlProjectionLimit::Valuations,
@@ -354,7 +307,7 @@ fn bridge_definition_reader_charges_only_its_record_length() {
     );
 }
 
-fn assert_join_limit(error: TlJoinError, limit: TlProjectionLimit, n: u64) {
+fn assert_join_limit(error: TlJoinError<'_>, limit: TlProjectionLimit, n: u64) {
     match error {
         TlJoinError::LimitReached {
             limit: reached,
@@ -374,7 +327,7 @@ fn assert_join_limit(error: TlJoinError, limit: TlProjectionLimit, n: u64) {
 fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
     with_case("holds(true)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         let reference = join_tl(
             &projection,
@@ -382,7 +335,7 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
             Some(&mapped),
             None,
             high(),
-            &mut native_budget(),
+            &case.owner.eval_context(),
         )
         .expect("unconstrained join");
         let support = len(native
@@ -413,7 +366,6 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
         for (limit, n) in [
             (TlProjectionLimit::Bytes, bytes),
             (TlProjectionLimit::Support, support),
-            (TlProjectionLimit::Work, support),
         ] {
             let admitted = join_tl(
                 &projection,
@@ -421,13 +373,13 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 Some(&mapped),
                 None,
                 set(limit, n),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("n admits");
             let reported = match limit {
                 TlProjectionLimit::Bytes => admitted.usage().bytes,
                 TlProjectionLimit::Support => admitted.usage().support,
-                _ => admitted.usage().work,
+                _ => unreachable!(),
             };
             assert_eq!(reported, n, "{limit:?} usage");
             assert_join_limit(
@@ -437,7 +389,7 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
                     Some(&mapped),
                     None,
                     set(limit, n - 1),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err("n - 1 refuses"),
                 limit,
@@ -453,7 +405,7 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 admitted.bytes(),
                 expected,
                 set(limit, n),
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect("reader admits at n");
             assert_join_limit(
@@ -461,17 +413,15 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
                     admitted.bytes(),
                     expected,
                     set(limit, n - 1),
-                    &mut native_budget(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err("reader refuses at n - 1"),
                 limit,
                 n,
             );
         }
-        // Support and work are crossed by one action: support is first in table order.
         let mut both = high();
         both.max_support = support - 1;
-        both.max_work = support - 1;
         assert_join_limit(
             join_tl(
                 &projection,
@@ -479,7 +429,7 @@ fn join_limits_admit_at_the_computed_count_and_refuse_one_below() {
                 Some(&mapped),
                 None,
                 both,
-                &mut native_budget(),
+                &case.owner.eval_context(),
             )
             .expect_err("both crossed"),
             TlProjectionLimit::Support,

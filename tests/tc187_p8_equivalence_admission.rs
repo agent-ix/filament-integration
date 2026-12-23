@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{NodeKey, Rational};
-use filament_specification::{vectors_of, TestCase};
+use filament_exact::{Integer, NodeKey, Rational, StorageBox};
+use filament_specification::{TestCase, vectors_of};
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_model_intake::package_input;
 use fsl_package::wire_id::structural_id;
@@ -16,7 +16,10 @@ use fsl_semantics::{
     model::{accounting::ModelNormalizationLimits, intake::admit_unit},
 };
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
+
+#[path = "support/mod.rs"]
+mod support;
 
 const PACKAGE: &str = "agent-ix/tc111-equivalence";
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; model R = \"acme/rpc\"; model F = \"acme/flow\"; dimension Time; unit s : Time = rational(1, 1);";
@@ -27,7 +30,37 @@ const DUR_PAIR: &str = "dimension Dur ~ F::Time by 1 dsec = 1 F::s;";
 const BASES: &str = "dimension A; unit ua : A = rational(1, 1); dimension B; unit ub : B = rational(1, 1); dimension C; unit uc : C = rational(1, 1);";
 
 fn exact(value: i64) -> Rational {
-    Rational::from_integer(value.into())
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(
+        &Integer::from(value),
+        &Integer::from(1_i64),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("authored integer rational admits")
+}
+
+fn exact_ratio(numerator: &Integer, denominator: &Integer) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(numerator, denominator, &owner.bounds, &owner.workspace)
+        .expect("authored rational admits")
+}
+
+fn held_exact(value: i64) -> StorageBox<Rational> {
+    let owner = support::request_owner::RequestOwner::new();
+    let exact = exact_ratio(&Integer::from(value), &Integer::from(1_i64));
+    StorageBox::admitted(exact, &owner.bounds, &owner.workspace).expect("retained rational admits")
+}
+
+fn class(classes: &EquivalenceClasses, dimension: NodeKey) -> (NodeKey, StorageBox<Rational>) {
+    let owner = support::request_owner::RequestOwner::new();
+    classes
+        .class(dimension, &owner.bounds, &owner.workspace)
+        .expect("dimension class admits")
+}
+
+fn reciprocal(value: &Rational) -> Rational {
+    exact_ratio(value.denominator(), value.numerator())
 }
 
 // Original domain input: the anchor makes the document a real nonempty model.
@@ -86,11 +119,19 @@ fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("original forms");
     let documents = [document("acme/rpc", true), document("acme/flow", false)];
-    let input = package_input(documents.iter().map(Vec::as_slice)).expect("original package input");
+    let owner = support::request_owner::RequestOwner::new();
+    let input = package_input(
+        documents.iter().map(Vec::as_slice),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("original package input");
     let models = admit_unit(
         &unit.selections().models,
         &input,
         ModelNormalizationLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("genuine model intake must succeed before equivalence decision");
     let result = PackageDeclarations::assemble(
@@ -99,6 +140,8 @@ fn assemble(body: &str) -> (String, Result<PackageDeclarations, AssemblyRefusal>
         unit,
         models,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (source, result)
 }
@@ -239,13 +282,13 @@ fn admitted(body: &str, pairs: &[(&str, [&str; 2], Rational)], keys: &Keys) -> E
     for (row, (text, names, ratio)) in package.dimension_equivalences.iter().zip(expected) {
         let mut dimensions = names.map(|name| keys.admitted[name].clone());
         let scale = if dimensions[0] < dimensions[1] {
-            ratio.clone()
+            exact_ratio(ratio.numerator(), ratio.denominator())
         } else {
             dimensions.swap(0, 1);
-            exact(1).div(ratio).expect("positive reciprocal")
+            reciprocal(ratio)
         };
         assert_eq!(row.dimensions, dimensions, "{text}");
-        assert_eq!(row.root_scale, scale, "{text}");
+        assert_eq!(row.root_scale.as_ref(), &scale, "{text}");
         assert_eq!(row.span, span(&source, text));
         let id: Value =
             serde_json::to_value(structural_id(&row.key)).expect("native equivalence ID");
@@ -253,15 +296,36 @@ fn admitted(body: &str, pairs: &[(&str, [&str; 2], Rational)], keys: &Keys) -> E
         assert_eq!(id["path"][0], "scalar_type");
         assert_eq!(id["path"][1], "dimension_equivalence");
     }
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences);
+    let owner = support::request_owner::RequestOwner::new();
+    let classes = EquivalenceClasses::new(
+        &package.dimension_equivalences,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("equivalence classes admit");
     for (_, names, ratio) in pairs {
-        let (first_root, first_size) = classes.class(keys.admitted[names[0]].clone());
-        let (second_root, second_size) = classes.class(keys.admitted[names[1]].clone());
+        let (first_root, first_size) = class(&classes, keys.admitted[names[0]].clone());
+        let (second_root, second_size) = class(&classes, keys.admitted[names[1]].clone());
         assert_eq!(first_root, second_root);
+        let expected_first = if keys.admitted[names[0]] < keys.admitted[names[1]] {
+            exact(1)
+        } else {
+            exact_ratio(ratio.numerator(), ratio.denominator())
+        };
+        let expected_second = if keys.admitted[names[0]] < keys.admitted[names[1]] {
+            reciprocal(ratio)
+        } else {
+            exact(1)
+        };
         assert_eq!(
-            first_size.div(&second_size),
-            Some(ratio.clone()),
-            "exact class size relation {names:?}"
+            first_size.as_ref(),
+            &expected_first,
+            "first class size {names:?}"
+        );
+        assert_eq!(
+            second_size.as_ref(),
+            &expected_second,
+            "second class size {names:?}"
         );
     }
     classes
@@ -340,8 +404,8 @@ fn basic_pairs_names_and_self_pair_keep_native_identity_and_locus() {
             .expect("pair");
         for name in names {
             assert_eq!(
-                classes.class(keys.admitted[name].clone()),
-                (least.clone(), exact(1))
+                class(&classes, keys.admitted[name].clone()),
+                (least.clone(), held_exact(1))
             );
         }
         assert_ne!(keys.admitted[names[0]], keys.admitted[names[1]]);
@@ -457,7 +521,7 @@ fn wrong_units_values_affine_offset_and_area_keep_full_typed_payloads() {
                     EquivalenceFault::InvalidValue,
                     vec![
                         declaration(source, text, ["R::Time", "F::Time"]),
-                        EquivalenceRetained::Value(exact(value)),
+                        EquivalenceRetained::Value(held_exact(value)),
                     ],
                 )
             },
@@ -476,7 +540,7 @@ fn wrong_units_values_affine_offset_and_area_keep_full_typed_payloads() {
                         EquivalenceRetained::Unit {
                             name: unit.to_owned(),
                         },
-                        EquivalenceRetained::Value(exact(5)),
+                        EquivalenceRetained::Value(held_exact(5)),
                     ],
                 )
             },
@@ -528,8 +592,8 @@ fn dur_uses_base_authority_before_derived_phase_in_both_source_orders() {
             .expect("three nodes");
         for name in ["Dur", "R::Time", "F::Time"] {
             assert_eq!(
-                classes.class(keys.admitted[name].clone()),
-                (least.clone(), exact(1))
+                class(&classes, keys.admitted[name].clone()),
+                (least.clone(), held_exact(1))
             );
         }
     }
@@ -580,8 +644,8 @@ fn speeds_require_both_base_pairs_and_exact_ratio_in_all_phase_orders() {
                             .expect("pair");
                         for name in names {
                             assert_eq!(
-                                classes.class(keys.admitted[name].clone()),
-                                (least.clone(), exact(1))
+                                class(&classes, keys.admitted[name].clone()),
+                                (least.clone(), held_exact(1))
                             );
                         }
                     }
@@ -617,7 +681,7 @@ fn abc_cycles_preserve_sizes_and_actual_closing_locus_when_reversed() {
         (
             ca,
             ["C", "A"],
-            exact(1).div(&exact(1000)).expect("thousandth"),
+            exact_ratio(&Integer::from(1_i64), &Integer::from(1000_i64)),
         ),
     ];
     let mut original = None;
@@ -629,7 +693,7 @@ fn abc_cycles_preserve_sizes_and_actual_closing_locus_when_reversed() {
             .min()
             .expect("three nodes");
         for name in ["A", "B", "C"] {
-            assert_eq!(classes.class(keys.admitted[name].clone()).0, least);
+            assert_eq!(class(&classes, keys.admitted[name].clone()).0, least);
         }
         if let Some(previous) = &original {
             assert_eq!(&classes, previous, "source order preserves full classes");

@@ -312,7 +312,7 @@ fn malformed_noncanonical_and_trailing_bytes_keep_exact_native_errors() {
 
 #[trace("TC-114", "IT-021-SC-04")]
 #[test]
-fn exact_limits_admit_one_less_refuses_before_excess_action_and_counters_reset() {
+fn exact_byte_limit_admits_one_less_refuses_before_excess_action_and_resets() {
     let f = Fixture::new();
     let first = initial(&f);
     let observation = f.observation(f.observation_document(), 1, None);
@@ -329,9 +329,7 @@ fn exact_limits_admit_one_less_refuses_before_excess_action_and_counters_reset()
     let exact = ObservationAdmissionLimits {
         max_bytes: u64::try_from(first.document().bytes().len() + observation.bytes().len())
             .unwrap(),
-        max_work: admitted.work(),
     };
-    assert_eq!(admitted.work(), 16);
     for _ in 0..2 {
         let receipt = read_observation_revision(
             first.document().bytes(),
@@ -343,7 +341,7 @@ fn exact_limits_admit_one_less_refuses_before_excess_action_and_counters_reset()
             exact,
         )
         .unwrap();
-        assert_eq!(receipt.work(), 16);
+        assert_eq!(receipt.bundle().bytes(), admitted.bundle().bytes());
     }
     for (bounded, limit, value, setting) in [
         (
@@ -354,15 +352,6 @@ fn exact_limits_admit_one_less_refuses_before_excess_action_and_counters_reset()
             ObservationAdmissionLimit::Bytes,
             exact.max_bytes,
             exact.max_bytes - 1,
-        ),
-        (
-            ObservationAdmissionLimits {
-                max_work: exact.max_work - 1,
-                ..exact
-            },
-            ObservationAdmissionLimit::Work,
-            exact.max_work,
-            exact.max_work - 1,
         ),
     ] {
         let error = read_observation_revision(
@@ -388,7 +377,6 @@ fn exact_limits_admit_one_less_refuses_before_excess_action_and_counters_reset()
         owner_limits(),
         ObservationAdmissionLimits {
             max_bytes: 0,
-            max_work: 0,
         },
     )
     .unwrap_err();

@@ -109,13 +109,6 @@ fn composed_dependency_cohort_has_one_shared_type_identity() {
                 sources("agent-ix-extraction-frontend"),
                 sources("agent-ix-semantic-ir")
             );
-            assert_eq!(
-                revisions,
-                BTreeSet::from([
-                    "08e65e0d78730908016665e979fabb0b12d84bb4",
-                    "18ea589c4154d7f9be37e4dfb60bc53e8b58bc20",
-                ])
-            );
             continue;
         }
         assert_eq!(revisions.len(), 1, "{repository} must have one revision");

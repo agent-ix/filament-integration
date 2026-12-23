@@ -4,8 +4,8 @@
 use std::{fs, path::Path};
 
 use filament_contract_ir::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageV2, read_checked_package,
 };
 use serde_json::Value;
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 U30/U31 quantity type admission through FSL intake.
 
+mod support;
+
 use filament_exact::{UnitId, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_specification::{vectors_of, TestCase};
@@ -32,7 +34,10 @@ fn source(declarations: &str) -> String {
     )
 }
 
-fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
+fn assemble(
+    text: &str,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<PackageDeclarations, AssemblyRefusal> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc187-u30-u31"),
@@ -49,6 +54,8 @@ fn assemble(text: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
 }
 
@@ -77,7 +84,8 @@ enum MissingNamespace {
 
 fn assert_assembly_missing(declarations: &str, name: &str, namespace: MissingNamespace) {
     let text = source(declarations);
-    let refusal = assemble(&text).expect_err("the unit namespace miss refuses assembly");
+    let owner = support::request_owner::RequestOwner::new();
+    let refusal = assemble(&text, &owner).expect_err("the unit namespace miss refuses assembly");
     let [error] = refusal.errors() else {
         panic!("one typed missing-name refusal for {name}: {refusal:?}");
     };
@@ -112,13 +120,15 @@ fn assert_assembly_missing(declarations: &str, name: &str, namespace: MissingNam
 
 fn assert_check_mismatch(declarations: &str, selected: &str) {
     let text = source(declarations);
-    let package = assemble(&text).expect("the mismatched expression assembles");
+    let owner = support::request_owner::RequestOwner::new();
+    let package = assemble(&text, &owner).expect("the mismatched expression assembles");
     let regions = package.regions();
     let refusals = package
-        .check(
+        .check_with_cancel(
             filament_semantic_value::checking::CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            &owner.cancel,
         )
         .expect_err("a different unit type refuses checking");
     let [refusal] = refusals.as_slice() else {
@@ -154,13 +164,15 @@ fn public_u30_quantity_parameter_uses_ms_and_refuses_other_units_or_names() {
     let accepted = source(&format!(
         "{f}function good using v(): Boolean pure {{ f(3 ms) }}"
     ));
-    let package = assemble(&accepted).expect("f(3 ms) assembles");
+    let owner = support::request_owner::RequestOwner::new();
+    let package = assemble(&accepted, &owner).expect("f(3 ms) assembles");
     let ms = declared_ms(&package, &accepted);
     let checked = package
-        .check(
+        .check_with_cancel(
             filament_semantic_value::checking::CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            &owner.cancel,
         )
         .expect("f(3 ms) checks without evaluation or charge");
     let callable = checked
@@ -208,13 +220,15 @@ fn public_u31_result_names_ms_and_refuses_a_converted_s_result() {
     let returning =
         |body: &str| format!("function f using v(d: Quantity<ms>): Quantity<ms> pure {{ {body} }}");
     let accepted = source(&returning("d"));
-    let package = assemble(&accepted).expect("returning d assembles");
+    let owner = support::request_owner::RequestOwner::new();
+    let package = assemble(&accepted, &owner).expect("returning d assembles");
     let ms = declared_ms(&package, &accepted);
     let checked = package
-        .check(
+        .check_with_cancel(
             filament_semantic_value::checking::CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            &owner.cancel,
         )
         .expect("returning d checks");
     let callable = checked

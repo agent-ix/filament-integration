@@ -4,16 +4,17 @@
 mod support;
 
 use filament_contract_ir::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm, read_checked_package_bounded,
 };
-use filament_integration::temporal::{validate_mapping_binding, MappingBindingRefusal};
-use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Target};
+use filament_integration::temporal::{MappingBindingRefusal, validate_mapping_binding};
+use fsl_package::checked_views::{Closure, Support, Target, mapping_support, temporal_subject};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 /// Emit once and admit twice: the packages have equal contents and distinct owners.
 fn packages() -> (CheckedPackageV2, CheckedPackageV2, CheckedNodeId) {
+    let owner = support::request_owner::RequestOwner::new();
     let document =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("the selected FSL owner fixture exists");
@@ -25,7 +26,6 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     eventually[0,2] holds(true)
 }
 "#;
-    let cancel = fsl_replay::Cancel::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding"),
@@ -33,14 +33,16 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
             bytes: source.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("real temporal source stages");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([document.as_slice()]).expect("original model input"),
+        &fsl_model_intake::package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+            .expect("original model input"),
         ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("real selected model admission");
     let checked = fsl_replay::spine::check(
@@ -50,11 +52,17 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
             models.value(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("real semantic checking");
-    let graph = checked.value().package().checker_record().clone();
+    let graph = checked
+        .value()
+        .package()
+        .checker_record()
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("checker graph copies under request owner");
     let selections = fsl_replay::spine::request_package_selections(
         &fsl_replay::spine::RequestClocks::default(),
         checked.value(),
@@ -82,8 +90,13 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
     evidence
         .insert_domain_package_document("acme/orders", document.as_slice())
         .expect("the original model document is reader evidence");
-    let admit = || match read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence)
-    {
+    let admit = || match read_checked_package_bounded(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &owner.bounds,
+        &owner.workspace,
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         other => panic!("the strict reader admits the producer output: {other:?}"),
     };
@@ -108,8 +121,13 @@ temporal Due using t over (g: M::Gadget) clock "model-steps" on origin {
 #[test]
 fn equal_admissions_do_not_authorize_a_foreign_subject_instance() {
     let (first, second, clause) = packages();
-    let subject = temporal_subject(&first, &clause).expect("first subject reads");
-    let other = temporal_subject(&second, &clause).expect("second subject reads");
+    let owner = support::request_owner::RequestOwner::new();
+    let subject = temporal_subject(&first, &clause, &owner.bounds, &owner.workspace)
+        .expect("first subject bounded walk")
+        .expect("first subject reads");
+    let other = temporal_subject(&second, &clause, &owner.bounds, &owner.workspace)
+        .expect("second subject bounded walk")
+        .expect("second subject reads");
     let classification = mapping_support(&subject, Closure::Complete).expect("classification");
     let other_classification = mapping_support(&other, Closure::Complete).expect("classification");
     assert_eq!(classification.support, other_classification.support);
@@ -173,13 +191,17 @@ fn equal_admissions_do_not_authorize_a_foreign_subject_instance() {
         }
     ));
     let cloned = first.clone();
-    let clone_subject = temporal_subject(&cloned, &clause).expect("clone subject");
+    let clone_subject = temporal_subject(&cloned, &clause, &owner.bounds, &owner.workspace)
+        .expect("clone subject bounded walk")
+        .expect("clone subject");
     assert_eq!(
         validate_mapping_binding(&cloned, &clone_subject, &classification, Closure::Complete),
         Ok(())
     );
     let moved = cloned;
-    let moved_subject = temporal_subject(&moved, &clause).expect("moved subject");
+    let moved_subject = temporal_subject(&moved, &clause, &owner.bounds, &owner.workspace)
+        .expect("moved subject bounded walk")
+        .expect("moved subject");
     assert_eq!(
         validate_mapping_binding(&moved, &moved_subject, &classification, Closure::Complete),
         Ok(())

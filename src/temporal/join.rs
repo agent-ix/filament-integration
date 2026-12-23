@@ -15,9 +15,9 @@ use fsl_eval::temporal::evidence::{
     ExecutionDisposition, NonValueKind as NativeNonValueKind, Relation,
     TemporalEvidenceSettlement as Settlement, Truth,
 };
+use fsl_eval::context::EvalContext;
 use fsl_foundation::progress::ProgressClosure;
 use fsl_package::BarePackage;
-use fsl_package::NativeJoinBudget;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -157,7 +157,7 @@ impl TlJoinCode {
 
 /// A whole-operation refusal; no partial join is observable.
 #[derive(Debug, thiserror::Error)]
-pub enum TlJoinError {
+pub enum TlJoinError<'a> {
     /// The supplied join bytes differ from the rebuilt join.
     #[error("the supplied join is not the complete canonical expected join")]
     ExpectedMismatch,
@@ -174,6 +174,9 @@ pub enum TlJoinError {
     /// The original native subject or identity-binding refusal.
     #[error("native evidence owner refused: {0:?}")]
     NativeEvidence(CallFailure),
+    /// The original native typed failure, borrowed when the caller owns it.
+    #[error("native evidence owner refused: {0:?}")]
+    BorrowedNativeEvidence(&'a CallFailure),
     /// The original native package-row or capture-projection refusal.
     #[error("native evidence package refused: {0:?}")]
     NativePackage(PackageMismatch),
@@ -182,15 +185,13 @@ pub enum TlJoinError {
     Encoding(#[source] filament_canonical::Error),
 }
 
-impl TlJoinError {
+impl TlJoinError<'_> {
     /// Stable discriminator independent of the displayed message.
     pub const fn code(&self) -> TlJoinCode {
         match self {
             Self::ExpectedMismatch => TlJoinCode::ExpectedMismatch,
-            Self::LimitReached { .. } | Self::NativePackage(PackageMismatch::Exhausted(_)) => {
-                TlJoinCode::LimitReached
-            }
-            Self::NativeEvidence(_) | Self::NativePackage(_) => TlJoinCode::NativeEvidence,
+            Self::LimitReached { .. } => TlJoinCode::LimitReached,
+            Self::NativeEvidence(_) | Self::BorrowedNativeEvidence(_) | Self::NativePackage(_) => TlJoinCode::NativeEvidence,
             Self::Encoding(_) => TlJoinCode::Encoding,
         }
     }
@@ -333,8 +334,8 @@ impl Budget {
             usage: TlProjectionUsage::default(),
         }
     }
-    /// Charge `count` units to a counter and then to work, before they are visited.
-    fn charge(&mut self, counter: TlProjectionLimit, count: usize) -> Result<(), TlJoinError> {
+    /// Charge `count` units to a named route counter before they are visited.
+    fn charge(&mut self, counter: TlProjectionLimit, count: usize) -> Result<(), TlJoinError<'static>> {
         let count = u64::try_from(count).unwrap_or(u64::MAX);
         let (used, setting) = match counter {
             TlProjectionLimit::Support => (&mut self.usage.support, self.limits.max_support),
@@ -345,24 +346,9 @@ impl Budget {
             return Err(limit(counter, setting));
         }
         *used += count;
-        if counter == TlProjectionLimit::Support {
-            if self.usage.work.saturating_add(count) > self.limits.max_work {
-                return Err(limit(TlProjectionLimit::Work, self.limits.max_work));
-            }
-            self.usage.work += count;
-        }
         Ok(())
     }
-    /// Visit original native diagnostic members before copying them into the record.
-    fn diagnostic_work(&mut self, count: usize) -> Result<(), TlJoinError> {
-        let count = u64::try_from(count).unwrap_or(u64::MAX);
-        if self.usage.work.saturating_add(count) > self.limits.max_work {
-            return Err(limit(TlProjectionLimit::Work, self.limits.max_work));
-        }
-        self.usage.work += count;
-        Ok(())
-    }
-    fn bytes(&mut self, length: usize) -> Result<(), TlJoinError> {
+    fn bytes(&mut self, length: usize) -> Result<(), TlJoinError<'static>> {
         let value = u64::try_from(length).unwrap_or(u64::MAX);
         if value > self.limits.max_bytes {
             return Err(limit(TlProjectionLimit::Bytes, self.limits.max_bytes));
@@ -372,7 +358,7 @@ impl Budget {
     }
 }
 
-fn limit(counter: TlProjectionLimit, setting: u64) -> TlJoinError {
+fn limit(counter: TlProjectionLimit, setting: u64) -> TlJoinError<'static> {
     TlJoinError::LimitReached {
         limit: counter,
         value: setting.saturating_add(1),
@@ -388,15 +374,15 @@ pub fn join_tl<'a>(
     mapped: Option<&ValidatedMappedResult>,
     previous: Option<&'a ValidatedTlJoin<'a>>,
     limits: TlLimits,
-    native_budget: &mut NativeJoinBudget,
-) -> Result<ValidatedTlJoin<'a>, TlJoinError> {
+    context: &EvalContext<'_>,
+) -> Result<ValidatedTlJoin<'a>, TlJoinError<'a>> {
     build(
         projection,
         native,
         mapped,
         previous,
         Budget::new(limits),
-        native_budget,
+        context,
     )
 }
 
@@ -407,8 +393,8 @@ pub fn read_tl_join<'a>(
     bytes: &[u8],
     expected: ExpectedTlJoin<'a>,
     limits: TlLimits,
-    native_budget: &mut NativeJoinBudget,
-) -> Result<ValidatedTlJoin<'a>, TlJoinError> {
+    context: &EvalContext<'_>,
+) -> Result<ValidatedTlJoin<'a>, TlJoinError<'a>> {
     let mut budget = Budget::new(limits);
     budget.bytes(bytes.len())?;
     let result = build(
@@ -417,7 +403,7 @@ pub fn read_tl_join<'a>(
         expected.mapped,
         expected.previous,
         budget,
-        native_budget,
+        context,
     )?;
     if result.bytes != bytes {
         return Err(TlJoinError::ExpectedMismatch);
@@ -625,7 +611,7 @@ struct NativeFaultRecord<'a> {
 fn native_outcome_record<'a>(
     outcome: &'a Result<EvaluatedEvidence, CallFailure>,
     budget: &mut Budget,
-) -> Result<NativeOutcomeRecord<'a>, TlJoinError> {
+) -> Result<NativeOutcomeRecord<'a>, TlJoinError<'a>> {
     match outcome {
         Ok(issued) => {
             let identity = issued.result().result_identity.as_bytes();
@@ -642,19 +628,11 @@ fn native_outcome_record<'a>(
             // Temporal evidence admission names a request member and has no kernel
             // construction cause. Never erase a different family's extra provenance.
             let CallAdmissionLocus::Member { name, index } = &diagnostic.locus else {
-                return Err(TlJoinError::NativeEvidence(failure.clone()));
+                return Err(TlJoinError::BorrowedNativeEvidence(failure));
             };
             if diagnostic.record.kernel.is_some() {
-                return Err(TlJoinError::NativeEvidence(failure.clone()));
+                return Err(TlJoinError::BorrowedNativeEvidence(failure));
             }
-            budget.diagnostic_work(
-                diagnostic
-                    .record
-                    .fields
-                    .len()
-                    .saturating_add(diagnostic.record.path.len())
-                    .saturating_add(1),
-            )?;
             let size = diagnostic
                 .record
                 .fields
@@ -707,9 +685,8 @@ fn native_outcome_record<'a>(
         }
         Err(failure @ CallFailure::Fault(fault)) => {
             if fault.kernel_cause().is_some() {
-                return Err(TlJoinError::NativeEvidence(failure.clone()));
+                return Err(TlJoinError::BorrowedNativeEvidence(failure));
             }
-            budget.diagnostic_work(fault.named().len().saturating_add(1))?;
             let size = fault.named().iter().fold(
                 fault.stage().len().saturating_add(fault.invariant().len()),
                 |sum, (name, value)| sum.saturating_add(name.len()).saturating_add(value.len()),
@@ -732,7 +709,7 @@ fn native_outcome_record<'a>(
             | CallFailure::UnsupportedHelper(_)
             | CallFailure::Unsupported(_)
             | CallFailure::Limit(_)),
-        ) => Err(TlJoinError::NativeEvidence(failure.clone())),
+        ) => Err(TlJoinError::BorrowedNativeEvidence(failure)),
     }
 }
 
@@ -742,8 +719,8 @@ fn build<'a>(
     mapped: Option<&ValidatedMappedResult>,
     previous: Option<&'a ValidatedTlJoin<'a>>,
     mut budget: Budget,
-    native_budget: &mut NativeJoinBudget,
-) -> Result<ValidatedTlJoin<'a>, TlJoinError> {
+    context: &EvalContext<'_>,
+) -> Result<ValidatedTlJoin<'a>, TlJoinError<'a>> {
     let native_record = native
         .map(|outcome| native_outcome_record(outcome, &mut budget))
         .transpose()?;
@@ -791,7 +768,7 @@ fn build<'a>(
             | CallFailure::Supplied(_)
             | CallFailure::UnsupportedHelper(_)
             | CallFailure::Unsupported(_)
-            | CallFailure::Limit(_) => return Err(TlJoinError::NativeEvidence(failure.clone())),
+            | CallFailure::Limit(_) => return Err(TlJoinError::BorrowedNativeEvidence(failure)),
         };
     }
     if let Some(Ok(issued)) = native {
@@ -809,12 +786,17 @@ fn build<'a>(
             refusals.native = Some(TlNativeMismatch::Subject);
         } else {
             let bare = BarePackage::new(projection.package());
-            let package = EvidencePackage::from_package(&bare, native_budget)
+            let package = EvidencePackage::from_package(&bare, context.bounds(), context.builder())
                 .map_err(TlJoinError::NativePackage)?;
             let subject = package
-                .subject(&input.occurrence.node, input.request.occurrence.as_ref())
+                .subject(&input.occurrence.node, input.request.occurrence.as_ref(), context)
                 .map_err(TlJoinError::NativeEvidence)?;
-            if !matches_result_identity(&subject, input.request, result.result_identity.as_bytes())
+            if !matches_result_identity(
+                &subject,
+                input.request,
+                result.result_identity.as_bytes(),
+                context,
+            )
                 .map_err(TlJoinError::NativeEvidence)?
             {
                 native_side = NativeState::Refused;

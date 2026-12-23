@@ -5,14 +5,15 @@
 #![allow(dead_code)] // Each target uses a different part of the fixture.
 
 use filament_mltl::observation::authority::{
-    self as a, bundle, AuthoritySelection, Context, Document, History, Limits, OpenClosed,
-    SubjectSelection, TemporalBoundary,
+    self as a, AuthoritySelection, Context, Document, History, Limits, OpenClosed,
+    SubjectSelection, TemporalBoundary, bundle,
 };
 use filament_mltl::observation::{
-    admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
-    Identity, Member, ObservationBinding, PackageSelection, QualifiedObservation, QualifiedSubject,
-    ResourceLimits, ScopeKind, ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind,
-    ValueState, Visibility, NATIVE_LINKED_PACKAGE_FORMAT, PRODUCER_INTERFACE_VERSION,
+    AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest, Identity,
+    Member, NATIVE_LINKED_PACKAGE_FORMAT, ObservationBinding, PRODUCER_INTERFACE_VERSION,
+    PackageSelection, QualifiedObservation, QualifiedSubject, ResourceLimits, ScopeKind,
+    ScopeSelection, StaticProducerBundle, SubjectIdentity, SubjectKind, ValueState, Visibility,
+    admit,
 };
 use filament_mltl::observation::{ProducerConfiguration, Revision};
 

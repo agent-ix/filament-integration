@@ -4,11 +4,11 @@
 use std::sync::LazyLock;
 
 use filament_contract_ir::{
-    read_checked_package, CheckedOccurrenceRole, CheckedPackageDispatchResult, CheckedTerm,
+    CheckedOccurrenceRole, CheckedPackageDispatchResult, CheckedTerm, read_checked_package,
 };
 use filament_driver::monitor::{
-    admit_monitor_final_subject, MonitorPreparationError, MonitorPreparationErrorCode,
-    MonitorPreparationRequest, MonitorSelectionField,
+    MonitorPreparationError, MonitorPreparationErrorCode, MonitorPreparationRequest,
+    MonitorSelectionField, admit_monitor_final_subject,
 };
 use fsl_replay::{Cancel, CancelCause};
 use fsl_semantics::library::LibraryName;
@@ -17,7 +17,8 @@ use ix_trace_rs::trace;
 /// Native PlanRoot support shared by monitor integration suites.
 #[path = "support/monitor_fixture.rs"]
 pub mod monitor_fixture;
-use monitor_fixture::{fixture, read_limits, Fixture, DISTINCT_CLAUSE};
+use monitor_fixture::{DISTINCT_CLAUSE, Fixture, fixture, read_limits};
+mod support;
 
 static FIRST: LazyLock<Fixture> =
     LazyLock::new(|| fixture("SelectedMonitor", "counter", DISTINCT_CLAUSE));
@@ -80,16 +81,23 @@ fn original_subjects_select_their_own_final_claims_and_native_model_time() {
                 panic!("admitted model-time name")
             };
             assert_eq!(value.as_str(), Some("model-time"));
-            assert!(token.selection().work() > 0);
             assert_eq!(
-                fixture.emission().temporal_binding_rows().len(),
-                0,
-                "Timed clock row count is not declaration mapping count"
+                fixture
+                    .emission()
+                    .temporal_binding_rows()
+                    .get(fixture.subject().clause_node(), original.origin().ordinal()),
+                None,
+                "this Timed clause occurrence has no clock row"
             );
+            let request_owner = support::request_owner::RequestOwner::new();
             let clock = request
                 .package
-                .model_time_for_clause(owner, u64::MAX)
-                .unwrap()
+                .model_time_for_clause_bounded(
+                    owner,
+                    &request_owner.bounds,
+                    &request_owner.workspace,
+                )
+                .expect("native model-time read admits")
                 .expect("native model-time source");
             assert_eq!(clock.clause(), owner);
             assert_eq!(clock.unit(), request.tick_unit);
@@ -99,7 +107,6 @@ fn original_subjects_select_their_own_final_claims_and_native_model_time() {
                 admitted.clock().claim_name(),
                 fixture.subject().clause_name()
             );
-            assert!(admitted.selection().work() > token.selection().work());
             declarations.push(owner.clone());
         });
     }
@@ -111,11 +118,13 @@ fn original_subjects_select_their_own_final_claims_and_native_model_time() {
 fn another_subject_mapping_in_the_same_emission_cannot_replace_the_selected_clause() {
     with_request(&FIRST, |request| {
         let other = SECOND.subject();
-        assert!(FIRST
-            .emission()
-            .temporal_binding_rows()
-            .declaration(other.clause_node(), other.occurrence().origin().ordinal())
-            .is_some());
+        assert!(
+            FIRST
+                .emission()
+                .temporal_binding_rows()
+                .declaration(other.clause_node(), other.occurrence().origin().ordinal())
+                .is_some()
+        );
         let error = admit_monitor_final_subject(
             &request,
             other,
@@ -138,6 +147,7 @@ fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
     use fsl_replay::OccurrenceKey;
     for case in 0..5 {
         with_request(&FIRST, |request| {
+            let owner = support::request_owner::RequestOwner::new();
             let original = FIRST.subject();
             let ordinal = if case == 0 {
                 u64::MAX
@@ -165,7 +175,14 @@ fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
                 original.clause_node().clone(),
                 OccurrenceKey::new(
                     occurrence_node.clone(),
-                    Origin::new(Role::new(role), ordinal),
+                    Origin::construct(
+                        Role::construct(role.to_owned(), &owner.bounds, &owner.workspace)
+                            .expect("test role construction admits"),
+                        ordinal,
+                        &owner.bounds,
+                        &owner.workspace,
+                    )
+                    .expect("test origin construction admits"),
                 ),
                 name,
             );
@@ -329,45 +346,37 @@ fn native_acquisition_refusals_and_limits_keep_their_complete_original_payloads(
         };
         assert_eq!(*actual, expected);
     });
-    for bytes in [true, false] {
-        with_request(&FIRST, |request| {
-            let mut limits = read_limits();
-            if bytes {
-                limits.bytes = 0;
-            } else {
-                limits.work = 0;
-            }
-            let CheckedPackageDispatchResult::Incomplete(expected) =
-                read_checked_package(FIRST.emission().package().bytes(), limits, &FIRST.evidence)
-            else {
-                panic!("native acquisition limit")
-            };
-            let error = admit_monitor_final_subject(
-                &request,
-                FIRST.subject(),
-                FIRST.emission(),
-                &FIRST.evidence,
-                limits,
-                &Cancel::new(),
-            )
-            .err()
-            .unwrap();
-            assert_eq!(error.code(), MonitorPreparationErrorCode::Work);
-            let MonitorPreparationError::EmissionIncomplete(actual) = error else {
-                panic!("native incomplete acquisition")
-            };
-            assert_eq!(*actual, expected);
-        });
-    }
+    with_request(&FIRST, |request| {
+        let mut limits = read_limits();
+        limits.bytes = 0;
+        let CheckedPackageDispatchResult::Incomplete(expected) =
+            read_checked_package(FIRST.emission().package().bytes(), limits, &FIRST.evidence)
+        else {
+            panic!("native acquisition limit")
+        };
+        let error = admit_monitor_final_subject(
+            &request,
+            FIRST.subject(),
+            FIRST.emission(),
+            &FIRST.evidence,
+            limits,
+            &Cancel::new(),
+        )
+        .err()
+        .unwrap();
+        let MonitorPreparationError::EmissionIncomplete(actual) = error else {
+            panic!("native incomplete acquisition")
+        };
+        assert_eq!(*actual, expected);
+    });
 }
 
 #[trace("FR-015-AC-15")]
 #[test]
-fn final_subject_cancellation_work_and_clock_continuation_preserve_the_original_prefix() {
-    with_request(&FIRST, |mut request| {
+fn final_subject_cancellation_and_clock_continuation_preserve_the_original_request() {
+    with_request(&FIRST, |request| {
         let source = request.occurrence.clone();
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Deadline);
+        let owner = support::request_owner::RequestOwner::cancelled(CancelCause::Deadline);
         assert!(matches!(
             admit_monitor_final_subject(
                 &request,
@@ -375,169 +384,55 @@ fn final_subject_cancellation_work_and_clock_continuation_preserve_the_original_
                 FIRST.emission(),
                 &FIRST.evidence,
                 read_limits(),
-                &cancel
+                &owner.cancel
             ),
             Err(MonitorPreparationError::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(request.occurrence, &source);
-        let required = admit_monitor_final_subject(
-            &request,
-            FIRST.subject(),
-            FIRST.emission(),
-            &FIRST.evidence,
-            read_limits(),
-            &Cancel::new(),
-        )
-        .unwrap()
-        .selection()
-        .work();
-        request.limits.work = required;
+        let owner = support::request_owner::RequestOwner::new();
         let exact = admit_monitor_final_subject(
             &request,
             FIRST.subject(),
             FIRST.emission(),
             &FIRST.evidence,
             read_limits(),
-            &Cancel::new(),
+            &owner.cancel,
         )
         .unwrap();
-        assert_eq!(exact.selection().work(), required);
-        let error = exact.admit_clock(&Cancel::new()).err().unwrap();
-        assert!(
-            matches!(error, MonitorPreparationError::Work { consumed, next, .. } if consumed == required && next > 0)
-        );
-        for limit in [required - 1, 0] {
-            request.limits.work = limit;
-            let error = admit_monitor_final_subject(
-                &request,
-                FIRST.subject(),
-                FIRST.emission(),
-                &FIRST.evidence,
-                read_limits(),
-                &Cancel::new(),
-            )
-            .err()
-            .unwrap();
-            assert_eq!(error.code(), MonitorPreparationErrorCode::Work);
-        }
+        let admitted = exact.admit_clock(&owner.cancel).unwrap();
+        assert_eq!(admitted.clock().clock_name(), "model-time");
         assert_eq!(request.occurrence, &source);
     });
 }
 
 #[trace("FR-015-AC-15")]
 #[test]
-fn producer_material_is_charged_before_early_identity_mismatches() {
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
-    use fsl_replay::MonitorSubject;
-    use fsl_replay::OccurrenceKey;
-    for case in 0..4 {
-        with_request(&FIRST, |mut request| {
-            let original = FIRST.subject();
-            let package = if case == 0 {
-                LibraryName::new("agent-ix/foreign").unwrap()
-            } else {
-                original.package().clone()
-            };
-            let node = if case == 1 {
-                SECOND.subject().clause_node()
-            } else {
-                original.clause_node()
-            };
-            let role = if case == 2 { "declaration" } else { "claim" };
-            let ordinal = if case == 3 {
-                u64::MAX
-            } else {
-                original.occurrence().origin().ordinal()
-            };
-            let subject = MonitorSubject::new(
-                package,
-                original.clause_node().clone(),
-                OccurrenceKey::new(node.clone(), Origin::new(Role::new(role), ordinal)),
-                original.clause_name(),
-            );
-            request.limits.work = 0;
-            let error = admit_monitor_final_subject(
-                &request,
-                &subject,
-                FIRST.emission(),
-                &FIRST.evidence,
-                read_limits(),
-                &Cancel::new(),
-            )
-            .err()
-            .unwrap();
-            assert!(matches!(
-                error,
-                MonitorPreparationError::Work {
-                    limit: 0,
-                    consumed: 0,
-                    next: 1
-                }
-            ));
-        });
-    }
+fn final_subject_storage_denial_preserves_the_original_request() {
     with_request(&FIRST, |mut request| {
-        let original = FIRST.subject();
-        let subject = MonitorSubject::new(
-            LibraryName::new("agent-ix/foreign").unwrap(),
-            original.clause_node().clone(),
-            original.occurrence().clone(),
-            original.clause_name(),
+        let source = request.occurrence.clone();
+        let owner = support::request_owner::RequestOwner::with_cancel(
+            support::request_owner::test_value_limits(),
+            Cancel::new(),
+            0,
         );
-        let names = 2
-            + u64::try_from(subject.package().as_str().len()).unwrap()
-            + u64::try_from(FIRST.emission().package().name().len()).unwrap();
-        request.limits.work = names - 1;
+        request.limits.storage = owner.workspace.bound();
         let error = admit_monitor_final_subject(
             &request,
-            &subject,
+            FIRST.subject(),
             FIRST.emission(),
             &FIRST.evidence,
             read_limits(),
-            &Cancel::new(),
+            &owner.cancel,
         )
         .err()
         .unwrap();
-        assert_eq!(error.code(), MonitorPreparationErrorCode::Work);
-        request.limits.work = names;
-        let error = admit_monitor_final_subject(
-            &request,
-            &subject,
-            FIRST.emission(),
-            &FIRST.evidence,
-            read_limits(),
-            &Cancel::new(),
-        )
-        .err()
-        .unwrap();
-        assert_field(error, MonitorSelectionField::ProducerSubject);
-    });
-    with_request(&FIRST, |mut request| {
-        let original = FIRST.subject();
-        let node =
-            NodeKey::try_new("p".to_owned(), vec![PathSegment::Text("x".to_owned())], 0).unwrap();
-        let subject = MonitorSubject::new(
-            original.package().clone(),
-            original.clause_node().clone(),
-            OccurrenceKey::new(node, original.occurrence().origin().clone()),
-            original.clause_name(),
-        );
-        let names = 2 + 2 * u64::try_from(original.package().as_str().len()).unwrap();
-        // This simple native key costs 15 material units. The second key must
-        // be charged before comparing the unequal keys, so its push is denied.
-        request.limits.work = names + 15;
-        let error = admit_monitor_final_subject(
-            &request,
-            &subject,
-            FIRST.emission(),
-            &FIRST.evidence,
-            read_limits(),
-            &Cancel::new(),
-        )
-        .err()
-        .unwrap();
-        assert!(
-            matches!(error, MonitorPreparationError::Work { consumed, next: 1, .. } if consumed == names + 15)
-        );
+        assert_eq!(error.code(), MonitorPreparationErrorCode::Storage);
+        assert!(matches!(
+            error,
+            MonitorPreparationError::BoundedStop(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))
+        ));
+        assert_eq!(request.occurrence, &source);
     });
 }
