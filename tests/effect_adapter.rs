@@ -15,7 +15,7 @@ use filament_integration::effect::{
 };
 use filament_integration::i11::{I11Limit, I11Limits};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 mod support;
 
@@ -1107,9 +1107,7 @@ fn an_accepted_receipt_uses_the_manifest_spelling_and_carries_no_observation() {
     assert_eq!(document["decision"], recommendation());
     assert_eq!(
         members(&document["authority_grant"]),
-        [
-            "action", "actor", "approval", "expiry", "issued", "rights", "scope", "subject"
-        ]
+        ["action", "actor", "approval", "expiry", "issued", "rights", "scope", "subject"]
     );
     assert_eq!(
         members(&document["authority_grant"]["approval"]),
@@ -1157,12 +1155,13 @@ fn an_accepted_receipt_uses_the_manifest_spelling_and_carries_no_observation() {
 /// checkout into a private working directory.
 mod fsl {
 
+    use filament_exact::{Bounds, Stop, StorageBudget};
     use fsl_analyze::analyze::document::Negotiate;
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_replay::Cancel;
-    use fsl_route::CandidateOutcome;
     use fsl_route::routing::RouteDisposition;
-    use serde_json::{Value, json};
+    use fsl_route::CandidateOutcome;
+    use serde_json::{json, Value};
 
     use super::support::fsl_root;
 
@@ -1171,17 +1170,20 @@ mod fsl {
 
     impl Negotiate for SingleCandidate {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &ClaimItem,
             candidates: &CandidateOutcome,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-            match candidates {
+            _bounds: &Bounds,
+            _storage: &StorageBudget,
+            _cancel: &Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), Stop> {
+            Ok(match candidates {
                 CandidateOutcome::Candidates(set) => match set.candidates() {
                     [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                     _ => (RouteDisposition::Unsupported, None),
                 },
                 CandidateOutcome::UnknownBackend(_) => (RouteDisposition::InvalidRequest, None),
-            }
+            })
         }
     }
 
@@ -1255,7 +1257,7 @@ mod fsl {
         pub fn assessed_item(&self) -> Value {
             use fsl_analyze::provider::ProviderOptions;
             use fsl_command::command::{
-                AnalyzeReadLimits, CommandLimits, RunLimits, with_analyze_execution,
+                with_analyze_execution, AnalyzeReadLimits, CommandLimits, RunLimits,
             };
             use fsl_foundation::{Setting, SettingLimits};
 
@@ -1269,11 +1271,12 @@ mod fsl {
                     1_000_000_000
                 ));
             }
+            let mut negotiate = SingleCandidate;
             with_analyze_execution(
                 &path,
                 RunLimits::default(),
                 &caller,
-                &SingleCandidate,
+                &mut negotiate,
                 Vec::new(),
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -1298,7 +1301,8 @@ mod fsl {
         pub fn analyze(&self) -> Outcome {
             let path = self.directory.path().join("analyze.json");
             std::fs::write(&path, self.request.to_string()).expect("request file");
-            match fsl_command::command::analyze(&path, &SingleCandidate, &Cancel::new()) {
+            let mut negotiate = SingleCandidate;
+            match fsl_command::command::analyze(&path, &mut negotiate, &Cancel::new()) {
                 Ok(result) => Outcome {
                     exit: result.exit_code,
                     document: result.value.as_value().clone(),
@@ -1449,7 +1453,7 @@ fn an_i11_qualification_receipt_keeps_the_shared_v1_envelope() {
 #[trace("FSpec-FR-182-AC-12")]
 fn malformed_or_ambiguous_post_state_projection_is_refused() {
     use filament_integration::effect::observation::{
-        ObservationProjectionInvalid, receiver_fields,
+        receiver_fields, ObservationProjectionInvalid,
     };
 
     let outcome = fsl::Case::example().analyze();
@@ -1587,8 +1591,8 @@ fn review_recording_case(root: Value) -> fsl::Case {
 #[test]
 #[trace("FSpec-FR-182-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn assessed_root_is_admitted_before_lifecycle_matching() {
-    use filament_integration::effect::DocumentReference;
     use filament_integration::effect::observation::UnreadableReceiver;
+    use filament_integration::effect::DocumentReference;
 
     let record = fsl::recommendation(&fsl::Case::example().analyze());
     let observation = DocumentReference {
