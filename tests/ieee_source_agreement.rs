@@ -364,7 +364,7 @@ fn checked_float_source(function: &str) -> CheckedPackage {
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
-    let owner = support::request_owner::RequestOwner::new();
+    let owner = support::request_owner::RequestOwner::with_limits(LIMITS);
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
@@ -515,7 +515,7 @@ fn admitted_rational_domain(
 }
 
 fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
-    let owner = support::request_owner::RequestOwner::new();
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
     Rational::from_parts(&numerator, &denominator, &owner.bounds, &owner.workspace)
         .expect("the selected rational fixture is admitted")
 }

@@ -47,8 +47,8 @@ const fn refused(args: &'static [(i64, u32)]) -> Case {
         expected: Expected::Refused,
     }
 }
-const WIDE: &str = "Decimal[-1000,1000;0,2;exact]";
-// Endpoints bound the coefficient, so operands near 1000 at scale two need a wider one.
+const WIDE: &str = "Decimal[-100000,100000;0,2;exact]";
+// Endpoints bound the coefficient at the value's scale.
 const PAIR: &str = "left: Decimal[-100000,100000;0,2;exact], right: Decimal[-100000,100000;0,2;exact]";
 const ROUND: &str = "operand: Decimal[-25,25;1,1;exact]";
 const ROWS: &[Row] = &[
@@ -83,7 +83,7 @@ const ROWS: &[Row] = &[
         cases: &[
             v(&[(150, 2), (200, 2)], 300, 2),
             v(&[(1000, 0), (1, 0)], 100000, 2),
-            refused(&[(1000, 0), (2, 0)]),
+            refused(&[(1000, 0), (200, 0)]),
         ],
     },
     Row {

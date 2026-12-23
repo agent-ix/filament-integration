@@ -182,7 +182,7 @@ fn qsl_binary(
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
                 .expect("f is an identifier"),
             vec![Value::Decimal(left), Value::Decimal(right)],
             &ObjectEnvironment::default(),
@@ -247,7 +247,7 @@ fn qsl_convert(
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
                 .expect("f is an identifier"),
             vec![input],
             &ObjectEnvironment::default(),
@@ -306,7 +306,7 @@ fn qsl_decimal_literal(
     let mut context = owner.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
                 .expect("f is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
@@ -864,7 +864,7 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
     let package = CheckedPackage::link(graph);
     let mut context = owner.eval_context();
     match package.call(
-        &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+        &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
             .expect("f is an identifier"),
         vec![Value::Decimal(copy_decimal(&value))],
         &ObjectEnvironment::default(),
@@ -944,7 +944,7 @@ fn d13_rt_only() {
     let right = decimal(2, 0);
     for mode in [RoundingMode::TowardZero, RoundingMode::Exact] {
         let ty = target(-9, 9, 0, 0, mode);
-        let base = limits(10, 4, 0, 2, 4, 1);
+        let base = limits(10, 4, 2, 2, 4, 1);
         decimal_result(
             rt(DecimalOperation::Multiply(&left, &right), &ty, base),
             3,
@@ -1711,7 +1711,8 @@ fn d29() {
             let mut context = owner.eval_context();
             let evaluated = package
                 .call(
-                    &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace).unwrap(),
+                    &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
+                        .unwrap(),
                     vec![Value::Rational(input)],
                     &ObjectEnvironment::default(),
                     &mut context,

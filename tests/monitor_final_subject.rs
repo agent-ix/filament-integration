@@ -176,12 +176,8 @@ fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
                 OccurrenceKey::new(
                     occurrence_node.clone(),
                     Origin::construct(
-                        Role::construct(
-                            role.to_owned(),
-                            &owner.bounds,
-                            &owner.workspace,
-                        )
-                        .expect("test role construction admits"),
+                        Role::construct(role.to_owned(), &owner.bounds, &owner.workspace)
+                            .expect("test role construction admits"),
                         ordinal,
                         &owner.bounds,
                         &owner.workspace,
@@ -431,7 +427,12 @@ fn final_subject_storage_denial_preserves_the_original_request() {
         .err()
         .unwrap();
         assert_eq!(error.code(), MonitorPreparationErrorCode::Storage);
-        assert!(matches!(error, MonitorPreparationError::Storage { .. }));
+        assert!(matches!(
+            error,
+            MonitorPreparationError::BoundedStop(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))
+        ));
         assert_eq!(request.occurrence, &source);
     });
 }
