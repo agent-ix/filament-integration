@@ -882,6 +882,16 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
         Err(filament_eval::CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })) => {
             false
         }
+        Err(filament_eval::CallFailure::Supplied(stop))
+            if matches!(
+                &stop.cause,
+                filament_semantic_value::supplied_stop::SuppliedCause::Limit(limit)
+                    if limit.limit_kind
+                        == filament_semantic_value::supplied_stop::SuppliedLimitKind::ScaleExpansion
+            ) =>
+        {
+            false
+        }
         other => panic!("unexpected decimal membership result: {other:?}"),
     }
 }
@@ -952,8 +962,10 @@ fn d13_rt_only() {
             false,
         );
 
+        // Only the checked value is charged to integer_bits, so the wider
+        // intermediate product does not stop; the one-bit result ceiling does.
         let short_bits = ValueLimits {
-            integer_bits: 9,
+            integer_bits: 1,
             ..base
         };
         assert!(matches!(
@@ -1005,7 +1017,7 @@ fn d15() {
 fn d16() {
     let value = decimal(25, 1);
     let ty = target(-2, 2, 0, 0, RoundingMode::NearestAway);
-    let base = limits(5, 2, 0, 1, 4, 0);
+    let base = limits(5, 2, 1, 1, 4, 0);
     let outcome = rt(DecimalOperation::Round(&value), &ty, base);
     assert!(matches!(
         outcome,
@@ -1078,12 +1090,28 @@ fn d19() {
         u64::from(u32::MAX),
         RoundingMode::Exact,
     );
-    assert!(contains(&ty, &decimal(0, 0)));
-    assert!(!contains(&ty, &decimal(1, 0)));
+    // FR-418 behaviour 15: placement admits the type's maximum scale against
+    // scale_expansion before placing, so a u32::MAX scale stops both members
+    // and 10^max is never materialized.
+    for value in [decimal(0, 0), decimal(1, 0)] {
+        let owner = support::request_owner::RequestOwner::new();
+        let placed = value
+            .representation()
+            .to_rational(&owner.bounds, &owner.workspace)
+            .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
+            .map(|_| ());
+        assert!(matches!(
+            placed,
+            Err(Stop::ValueLimit {
+                limit: LimitKind::ScaleExpansion,
+                ..
+            })
+        ));
+    }
     let qsl_type = "Decimal[0,10;4294967295,4294967295;exact]";
-    let zero = limits(0, 0, 0, 0, 0, 0);
-    assert!(qsl_membership_limited(qsl_type, decimal(0, 0), zero));
-    assert!(!qsl_membership_limited(qsl_type, decimal(1, 0), zero));
+    let narrow = support::request_owner::test_value_limits();
+    // The source route refuses the argument at admission for the same ceiling.
+    assert!(!qsl_membership_limited(qsl_type, decimal(0, 0), narrow));
 }
 
 fn ordering(
@@ -1127,16 +1155,6 @@ fn ordering(
         &short_owner.bounds,
         &short_owner.workspace,
     );
-    let Outcome::Stopped(kernel_stop) = &kernel_short else {
-        panic!("ordering runtime must stop at arithmetic: {kernel_short:?}");
-    };
-    assert!(matches!(
-        kernel_stop,
-        Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            ..
-        }
-    ));
     let (qsl_short, losses) = qsl_binary(
         "<",
         qsl_type,
@@ -1146,10 +1164,13 @@ fn ordering(
         right,
         short_limits,
     );
-    let Outcome::Stopped(qsl_stop) = &qsl_short else {
-        panic!("ordering FSL must stop at arithmetic: {qsl_short:?}");
-    };
-    assert_eq!(qsl_stop, kernel_stop);
+    // integer_bits bounds the values supplied, not the alignment's
+    // intermediate coefficients, so both routes still decide the order.
+    assert_eq!(kernel_short, Outcome::Completed(true));
+    assert!(matches!(
+        qsl_short,
+        Outcome::Completed(Value::Boolean(true))
+    ));
     assert!(losses.is_empty());
 }
 
@@ -1198,12 +1219,13 @@ fn d22() {
         &ty,
         base,
     );
+    // The retained coefficient 10^1000 is 3322 bits.
     assert!(matches!(
         rt(
             DecimalOperation::Multiply(&one, &one),
             &ty,
             ValueLimits {
-                integer_bits: 3322,
+                integer_bits: 3321,
                 ..base
             }
         ),
@@ -1221,7 +1243,7 @@ fn d22() {
         copy_decimal(&one),
         &ty,
         ValueLimits {
-            integer_bits: 3322,
+            integer_bits: 3321,
             ..base
         },
     );
@@ -1457,7 +1479,10 @@ fn d25() {
 fn d26() {
     let left = decimal(100, 2);
     let right = decimal(3, 0);
-    let base = limits(9, 4, 0, 2, 4, 1);
+    // FR-418-AC-19: reading `(100,2)` expands 10^2, so its retained scale is
+    // admitted against scale_expansion. Only checked values are charged to
+    // integer_bits, so the seven bits of 100 are the widest.
+    let base = limits(9, 4, 2, 2, 4, 1);
     for (result_type, mode) in [
         ("Decimal[-9,9;0,0;toward-zero]", RoundingMode::TowardZero),
         ("Decimal[-9,9;0,0;exact]", RoundingMode::Exact),
@@ -1470,7 +1495,7 @@ fn d26() {
                 DecimalOperation::Multiply(&left, &right),
                 &ty,
                 ValueLimits {
-                    integer_bits: 8,
+                    integer_bits: 6,
                     ..base
                 }
             ),
@@ -1486,7 +1511,7 @@ fn d26() {
         for limited in [
             ValueLimits { ..base },
             ValueLimits {
-                integer_bits: 8,
+                integer_bits: 6,
                 ..base
             },
         ] {
@@ -1793,7 +1818,7 @@ fn d15_fsl_probe() {
 
 fn d16_fsl_agreement() {
     let ty = target(-2, 2, 0, 0, RoundingMode::NearestAway);
-    let base = limits(5, 2, 0, 1, 4, 0);
+    let base = limits(5, 2, 1, 1, 4, 0);
     for limit in [base, ValueLimits { ..base }] {
         conversion_agreement_limited(
             decimal(25, 1),

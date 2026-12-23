@@ -417,7 +417,8 @@ fn admitted_energy_converts_through_first_compound_target_and_back_to_joule() {
     terms.sort_by(|left, right| left.0.cmp(&right.0));
     let compound = QuantityUnit::Compound(compound_unit(&graph, &terms));
     let limits = ValueLimits {
-        integer_bits: 1,
+        // The compound target's exponent -2 is itself a two-bit value.
+        integer_bits: 2,
         decimal_digits: 0,
         scale_expansion: 0,
         text_input_bytes: 0,
@@ -720,7 +721,9 @@ fn admitted_inch_conversion_reports_integer_bit_stops() {
     let graph = graph();
     let table = unit_table(&graph);
     let source = quantity("inch", 1, 1);
-    for budget in [13, 14] {
+    // Only values are charged, not intermediate products: 127/50 cm needs
+    // seven bits.
+    for budget in [1, 6] {
         let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
             integer_bits: budget,
             ..LIMITS
@@ -823,9 +826,10 @@ fn admitted_conversion_denials_keep_typed_value_and_storage_stops() {
             Quantity::new(rational(4, 1), compound_id(&graph, &square_terms)),
             "cm2",
             LimitKind::IntegerBits,
-            16,
+            // 40000 cm2 needs sixteen bits.
+            15,
         ),
-        (quantity("inch", 1, 1), "cm", LimitKind::IntegerBits, 13),
+        (quantity("inch", 1, 1), "cm", LimitKind::IntegerBits, 6),
     ] {
         let mut limits = LIMITS;
         match kind {
@@ -1080,10 +1084,7 @@ fn admitted_scalar_equality_conversion_rows_preserve_exact_values() {
     ];
     for (source, target, input, expected) in cases {
         let label = format!("{source:?} -> {target:?}");
-        assert!(
-            admits_conversion(&source, &target, &scope),
-            "{label}"
-        );
+        assert!(admits_conversion(&source, &target, &scope), "{label}");
         let owner = owner();
         let converted = operand_value(
             &types,

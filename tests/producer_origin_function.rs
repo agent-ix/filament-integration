@@ -196,18 +196,15 @@ fn producer_function_calls_preserve_identity_nested_result_and_typed_refusals() 
     }
 
     let cancelled = support::request_owner::RequestOwner::cancelled(CancelCause::Deadline);
-    let stopped = call(
-        &package,
-        "parent",
-        vec![Value::Integer(Integer::from(3_u64))],
-        &cancelled,
-    )
-    .expect("cancellation is returned as a public outcome");
+    // A handle cancelled before the call is refused at `Begin`, before dispatch.
     assert!(matches!(
-        stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        }))
+        call(
+            &package,
+            "parent",
+            vec![Value::Integer(Integer::from(3_u64))],
+            &cancelled,
+        ),
+        Err(CallFailure::Cancelled(CancelCause::Deadline))
     ));
     let retry = call(
         &package,

@@ -550,7 +550,9 @@ fn bounded_native_read_preserves_source_identity_and_storage_stop() {
             .package
             .source_callable_bounded(plan.init().node_id(), &owner.bounds, &owner.workspace)
             .expect("the caller-owned read admits the selected callable");
-        assert!(native.callable().is_some());
+        // A monitor plan entry is lowered, not source-declared, so the source
+        // callable read admits it and selects nothing.
+        assert!(native.callable().is_none());
 
         let mut absent = plan.init().node_id().clone();
         absent.ordinal += 1;
