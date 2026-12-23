@@ -7,7 +7,7 @@ mod source;
 mod support;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, LimitKind, Outcome, Rational, SemanticStop, Stop, Undefined, Value};
+use filament_exact::{Integer, LimitKind, Outcome, Rational, Stop, Value};
 use ix_trace_rs::trace;
 
 #[trace("FSpec-TC-187", "FSpec-FR-142")]
@@ -62,14 +62,9 @@ fn public_u21_zero_power_is_one_and_negative_power_is_undefined() {
             .is_some_and(|terms| terms.is_empty())
     );
 
-    let negative =
-        source::original("function negative_power using v(): Boolean pure { 0 m ^ -1 = 0 m ^ -1 }");
-    let owner = support::request_owner::RequestOwner::new();
-    let evaluation = source::evaluate(&negative, "negative_power", true, &owner);
-    assert!(matches!(
-        evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
-            Undefined::DivisionByZero,
-        ))))
-    ));
+    // The checker proves the divisor nonzero statically (FR-093), so a negative
+    // power of zero never reaches evaluation.
+    let refusal =
+        source::refusal("function negative_power using v(): Boolean pure { 0 m ^ -1 = 0 m ^ -1 }");
+    assert!(refusal.contains("Unproved(Nonzero)"), "{refusal}");
 }

@@ -147,10 +147,12 @@ fn observe(original: &source::Original, name: &str, owner: &support::request_own
                 Refusal::IntegerOutOfDomain { .. }
             )))
         )),
+        // The scale expansion ceiling is its own limit and is reached before
+        // any digits are formed.
         "hugeScale" => assert!(matches!(
             outcome,
             Outcome::Stopped(Stop::ValueLimit {
-                limit: LimitKind::DecimalDigits,
+                limit: LimitKind::ScaleExpansion,
                 ..
             })
         )),

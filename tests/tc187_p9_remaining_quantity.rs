@@ -469,7 +469,7 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
     }
 
     let owner = support::request_owner::RequestOwner::new();
-    let table = UnitTable::declared(&original.units, &owner.bounds, &owner.workspace)
+    let mut table = UnitTable::declared(&original.units, &owner.bounds, &owner.workspace)
         .expect("declared units admit");
     let square_metre = original
         .units
@@ -487,6 +487,14 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
         )
         .expect("compound identity")
         .expect("compound identity admitted");
+    table
+        .insert(
+            QuantityUnit::Compound(square_metre),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("insert within bounds")
+        .expect("compound unit identified");
     let area_magnitude = Rational::from_parts(
         &Integer::from(4_i64),
         &Integer::from(1_i64),
@@ -597,17 +605,27 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
     let energy_unit = table
         .resolve(&energy_quantity)
         .expect("energy table unit")
-        .unit();
-    for target in [
-        bridge_unit,
-        energy_unit
-            .checked_copy(&owner.bounds, &owner.workspace)
-            .expect("energy unit copy"),
-    ] {
+        .unit()
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("energy unit copy");
+    table
+        .insert(
+            bridge_unit
+                .checked_copy(&owner.bounds, &owner.workspace)
+                .expect("bridge unit copy"),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("insert within bounds")
+        .expect("bridge unit identified");
+    // Torque reaches energy only through the explicit compound bridge, one
+    // conversion at a time.
+    let mut current = torque_quantity;
+    for target in [bridge_unit, energy_unit] {
         let result = filament_semantic_value::quantity::convert_quantity(
             table
-                .resolve(&torque_quantity)
-                .expect("original torque input"),
+                .resolve(&current)
+                .expect("prior explicit step identity retained"),
             &target,
             &QuantityTarget::Exact,
             &owner.bounds,
@@ -628,6 +646,15 @@ fn genuine_compound_values_keep_source_and_owner_conversion_evidence() {
         )
         .expect("unit conversion result admits");
         assert_eq!(value, &one);
+        current = result
+            .identified_quantity(
+                filament_canonical::Limits::new(4096),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("identify within bounds")
+            .expect("exact result identified")
+            .0;
     }
 
     refused_source(

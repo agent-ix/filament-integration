@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original source lifecycle helpers for the namespace and emission tests.
 
-use crate::support::request_owner::RequestOwner;
+use crate::support::request_owner::{self, RequestOwner};
 use filament_contract_ir::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
@@ -28,9 +28,21 @@ pub fn vector(id: &str, input: &str, expected: &str) {
     assert_eq!(row.expected, expected, "{id} complete expectation");
 }
 
+/// The one request the source lifecycle below runs under. Emission refuses a
+/// cancellation handle other than the one the source was checked with.
+fn request() -> RequestOwner {
+    static CANCEL: std::sync::LazyLock<filament_exact::Cancel> =
+        std::sync::LazyLock::new(filament_exact::Cancel::new);
+    RequestOwner::with_cancel(
+        request_owner::test_value_limits(),
+        CANCEL.clone(),
+        request_owner::TEST_WORKSPACE_BYTES,
+    )
+}
+
 /// Parse and form an original source document, retaining its source identity.
 pub fn parsed(name: &str, text: &str) -> ParsedUnitSource {
-    let owner = RequestOwner::new();
+    let owner = request();
     spine::parse(
         &spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", name),
@@ -50,7 +62,7 @@ pub fn checked(
     package_name: &str,
     input: &fsl_model_intake::ModelPackageInput,
 ) -> Result<CheckedUnit, FrontEndFailure> {
-    let owner = RequestOwner::new();
+    let owner = request();
     let models = spine::select(
         parsed,
         input,
@@ -74,7 +86,7 @@ pub fn checked(
 
 /// Link and emit the original checked graph, then strictly admit its bytes.
 pub fn emitted(checked: &CheckedUnit, model: Option<(&str, &[u8])>) -> CheckedPackageV2 {
-    let owner = RequestOwner::new();
+    let owner = request();
     let emission = spine::package(
         checked,
         spine::PackageEmissionLimits::default(),

@@ -136,6 +136,17 @@ fn conversion(
     );
     match &source_outcome {
         Outcome::Completed(_) => assert!(evaluated.location.is_none()),
+        // Value ceilings are per value: an over-wide literal stops where it is
+        // loaded, before the conversion node above it.
+        Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            ..
+        }) => {
+            assert_eq!(
+                evaluated.location,
+                Some(function.body().children()[0].location().clone())
+            )
+        }
         Outcome::Stopped(_) => {
             assert_eq!(evaluated.location, Some(function.body().location().clone()))
         }
@@ -456,43 +467,9 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 format!("{native:?}"),
                 "{expression} typed source/native outcome"
             );
-            if !bounded {
-                let identified = identified.expect("completed native unit");
-                let Outcome::Completed(Value::Quantity(quantity)) = actual else {
-                    panic!("healthy subtree completes");
-                };
-                assert!(evaluation.location.is_none());
-                assert_eq!(quantity.magnitude(), &rational(1, 1));
-                assert_eq!(
-                    quantity.unit(),
-                    original_unit,
-                    "genuine original static compound identity"
-                );
-                assert_eq!(quantity.unit(), &identified.id());
-                let terms = quantity
-                    .unit()
-                    .compound_terms()
-                    .expect("compound result identity");
-                if is_power {
-                    assert!(terms.is_empty());
-                    assert_eq!(identified.unit().dimension().exponents().count(), 0);
-                } else {
-                    let filament_semantic_value::quantity::QuantityUnit::Declared(m) =
-                        unit(&context, "m").quantity_unit()
-                    else {
-                        panic!("original declared m");
-                    };
-                    assert_eq!(terms, &[(m.root(), Integer::from(1_i64))]);
-                    assert_eq!(identified.unit().dimension(), m.dimension());
-                }
-                assert!(
-                    identified
-                        .unit()
-                        .dimension()
-                        .exponents()
-                        .all(|(_, exponent)| exponent != &Integer::from(0_i64))
-                );
-            } else {
+            // Forming the compound unit of a product walks a unit edge; a
+            // zero power forms none, so it completes under the same ceiling.
+            if bounded && !is_power {
                 assert!(
                     matches!(
                         actual,
@@ -503,7 +480,43 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     ),
                     "{actual:?}"
                 );
+                continue;
             }
+            let identified = identified.expect("completed native unit");
+            let Outcome::Completed(Value::Quantity(quantity)) = actual else {
+                panic!("healthy subtree completes");
+            };
+            assert!(evaluation.location.is_none());
+            assert_eq!(quantity.magnitude(), &rational(1, 1));
+            assert_eq!(
+                quantity.unit(),
+                original_unit,
+                "genuine original static compound identity"
+            );
+            assert_eq!(quantity.unit(), &identified.id());
+            let terms = quantity
+                .unit()
+                .compound_terms()
+                .expect("compound result identity");
+            if is_power {
+                assert!(terms.is_empty());
+                assert_eq!(identified.unit().dimension().exponents().count(), 0);
+            } else {
+                let filament_semantic_value::quantity::QuantityUnit::Declared(m) =
+                    unit(&context, "m").quantity_unit()
+                else {
+                    panic!("original declared m");
+                };
+                assert_eq!(terms, &[(m.root(), Integer::from(1_i64))]);
+                assert_eq!(identified.unit().dimension(), m.dimension());
+            }
+            assert!(
+                identified
+                    .unit()
+                    .dimension()
+                    .exponents()
+                    .all(|(_, exponent)| exponent != &Integer::from(0_i64))
+            );
         }
     }
 }
