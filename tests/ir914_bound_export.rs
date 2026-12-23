@@ -254,7 +254,6 @@ fn refused_binding_is_withheld_as_bound_siblings_flow_to_codegen() {
         },
     )
     .expect("a per-item export refusal does not refuse the run");
-    let envelope = export.envelope.borrow();
     assert_eq!(export.envelope_item_count(), 2);
     let positions = export.positions.borrow();
     let positions = positions.as_ref().expect("CG received request positions");
@@ -629,7 +628,11 @@ fn qsl_integer_addition_matches_the_direct_integer_result() {
         panic!("FSL must complete integer addition");
     };
     assert_eq!(qsl_value, Integer::from(5_i64));
-    let native_value = Integer::from(4_i64).add(&Integer::from(1_i64));
+    owner
+        .bounds
+        .check(filament_exact::LimitKind::IntegerBits, 3)
+        .expect("native integer result fits the request bound");
+    let native_value = Integer::from(4_i64 + 1_i64);
     assert_eq!(native_value, qsl_value);
 }
 
