@@ -255,8 +255,8 @@ fn original_affine_conversions_and_scale_one_alias_match_native_exactly() {
 fn original_u10_exact_tuple_and_named_final_denial_keep_full_prefix() {
     bind(
         "U10",
-        "Convert `100 cm` to `m` with a finite value bound",
-        "the exact tuple returns `1 m`; a tight integer bound stops without a partial quantity",
+        "Convert `100 cm` to `m` with `ScalarLimitsV1 { integer_bits: 8, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 1, value_occurrences: 1, work_units: 6, result_units: 1, projection_bytes: 1 }`; then deny `unit.result-retain`",
+        "the exact tuple returns `1 m`, with the largest amount `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event; the denied named final charge returns incomplete without a partial quantity",
     );
     let (healthy, context) = conversion(LENGTH, "cm", "m", 100, limits());
     completed(healthy, &context, "m", rational(1, 1));
@@ -468,10 +468,7 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                     original_unit,
                     "genuine original static compound identity"
                 );
-                assert_eq!(
-                    quantity.unit(),
-                    &identified.id()
-                );
+                assert_eq!(quantity.unit(), &identified.id());
                 let terms = quantity
                     .unit()
                     .compound_terms()

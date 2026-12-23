@@ -752,13 +752,17 @@ fn tc186_t11_nfc_normalization_and_bounded_comparison_agree() {
         &limited.workspace,
     )
     .expect("same profile");
-    assert!(matches!(
-        qsl_stop.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            ..
-        }))
-    ));
+    assert!(
+        matches!(
+            qsl_stop.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                ..
+            }))
+        ),
+        "{:?}",
+        qsl_stop.outcome
+    );
     assert!(
         qsl_stop.location.is_some(),
         "bounded FSL comparison retains its checked source site"
@@ -789,13 +793,17 @@ fn tc186_t14_non_normalizing_comparison_and_size_stop_agree() {
             ..limits()
         };
         let qsl_stop = checked_equal_with_limits(profile, &left, &right, bounded);
-        assert!(matches!(
-            qsl_stop.outcome,
-            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-                limit: LimitKind::ValueOccurrences,
-                ..
-            }))
-        ));
+        assert!(
+            matches!(
+                qsl_stop.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                    limit: LimitKind::ValueOccurrences,
+                    ..
+                }))
+            ),
+            "{:?}",
+            qsl_stop.outcome
+        );
     }
 }
 

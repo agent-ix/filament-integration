@@ -170,15 +170,11 @@ fn observe(original: &source::Original, name: &str, owner: &support::request_own
 #[test]
 fn original_conversion_values_refusals_losses_and_sites_are_preserved() {
     bind("U15", &["L(15,0,2,1,9,1)"], &["127/50"]);
-    bind(
-        "U16",
-        &["1 in", "scale two"],
-        &["nearest-even", "exact_denominator: 5000"],
-    );
-    bind("U17", &["3 m", "[-2,2]"], &["membership"]);
+    bind("U16", &["L(15,5,1,1,6,1)"], &["unit.target-domain"]);
+    bind("U17", &["L(2,1,0,1,2,0)"], &["membership"]);
     bind("U18", &["4294967295"], &["4294967296"]);
     bind("U26", &["1 u2"], &["-9 u1"]);
-    bind("U29", &["3 m", "[-2,2]"], &["integer-domain membership"]);
+    bind("U29", &["[-2,2]"], &["unit.target-domain"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
     for (name, bounds) in [
         ("inches", owner(256, 128, 8)),

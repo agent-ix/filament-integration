@@ -6,23 +6,23 @@ use filament_eval::{CallFailure, FamilyOutcome};
 mod support;
 
 use filament_exact::{
-    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, CancelCause,
-    Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
-    IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic, IntegerInterval,
-    Needed, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
-    Undefined, Value, ValueLimits,
+    CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
+    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic,
+    IntegerInterval, Needed, Outcome, Rational, RationalDomain, Refusal, RoundingMode,
+    SemanticStop, Stop, Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width,
+    evaluate_ieee, exact_to_ieee, ieee_to_exact,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind};
-use filament_specification::{vectors_of, QualificationVector, TestCase};
+use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{emit, CheckedPackage, EmitRequest};
+use fsl_package::{CheckedPackage, EmitRequest, emit};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_semantics::value::{DefinitionRole, admit_ieee_profile};
 use ix_trace_rs::trace;
 
 const LIMITS: ValueLimits = ValueLimits {
@@ -330,6 +330,9 @@ fn observed_float_source(
     );
     let evaluation = match called {
         Err(CallFailure::Supplied(stop)) => return (admission_stop(&stop.cause), Vec::new()),
+        Err(CallFailure::Cancelled(cause)) => {
+            return (Outcome::Stopped(Stop::Cancelled { cause }), Vec::new());
+        }
         called => called.expect("S6a calls the checked IEEE callable"),
     };
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -2138,12 +2141,13 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             limits,
             expected,
             |owner| {
+                let input_owner = support::request_owner::RequestOwner::new();
                 exact_to_ieee(
                     &Decimal::from_coefficient(
                         Integer::from(100_i64),
                         2,
-                        &owner.bounds,
-                        &owner.workspace,
+                        &input_owner.bounds,
+                        &input_owner.workspace,
                     )
                     .expect("decimal conversion input admits"),
                     IeeeWidth::Binary32,

@@ -247,7 +247,12 @@ fn original_decimal_operations_agree_with_checked_fsl_results() {
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                     &mut owner.eval_context(),
                 )
-                .expect("checked Decimal route");
+                .unwrap_or_else(|refusal| {
+                    panic!(
+                        "checked Decimal route {} {:?}: {refusal:?}",
+                        row.name, case.args
+                    )
+                });
             match (&evaluation.outcome, case.expected) {
                 (
                     FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(actual))),

@@ -454,14 +454,16 @@ fn rational_slash_never_becomes_integer_division() {
     assert_fspec_row("DIV-18");
     let owner = support::request_owner::RequestOwner::new();
     let integer_source = assembled_source("function op using v(): Integer pure { 7 / 3 }", &owner);
-    assert!(integer_source
-        .check_with_cancel(
-            filament_semantic_value::checking::CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-            &owner.cancel,
-        )
-        .is_err());
+    assert!(
+        integer_source
+            .check_with_cancel(
+                filament_semantic_value::checking::CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                &owner.cancel,
+            )
+            .is_err()
+    );
     let owner = support::request_owner::RequestOwner::new();
     let package = checked_package(
         "function op using v(): Rational[0,7;1,3] pure { 7 / 3 }",
