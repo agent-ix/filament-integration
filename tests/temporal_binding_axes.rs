@@ -351,7 +351,10 @@ fn predicate_and_declared_type_mutations_preserve_their_actual_owner_bindings() 
             assert_eq!(capture.value().as_bytes(), b"1");
             result = Some((
                 record,
-                format!("{:?}", capture.declared_type()),
+                capture
+                    .declared_type()
+                    .checked_copy(&case.owner.bounds, &case.owner.workspace)
+                    .expect("the declared capture type copies"),
                 projected.formula().bytes().to_vec(),
             ));
         });

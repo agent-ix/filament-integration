@@ -3,11 +3,13 @@
 
 mod support;
 
+use filament_contract_runtime::monitor::{Program, StepBudget};
 use filament_driver::monitor::{
     MonitorPreparationErrorCode, MonitorPreparationLimits, collect_monitor_closure_rows,
     prepare_monitor,
 };
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, Rational, ValueLimits, ValueType};
+use filament_semantic_value::unit::NominalUnitForm;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use ix_trace_rs::trace;
 
@@ -40,7 +42,10 @@ fn authority_rows(
     additional: &str,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-) -> Result<filament_driver::monitor::MonitorClosureRows, filament_driver::monitor::MonitorPreparationError> {
+) -> Result<
+    filament_driver::monitor::MonitorClosureRows,
+    filament_driver::monitor::MonitorPreparationError,
+> {
     let fixture = monitor_fixture::fixture(selected, "counter", additional);
     let root = fixture.into_root();
     let (progress, subject) = observation::admitted(Some(vec![observation::row(&root)]));
@@ -62,6 +67,44 @@ fn authority_rows(
         limits,
         cancel,
     )
+}
+
+/// Build the prepared program and hand its retained layout and types to `inspect`.
+fn with_prepared_program(inspect: impl FnOnce(&Program, &dyn Fn(u64) -> Rational)) {
+    let owner = support::request_owner::RequestOwner::new();
+    let cancel = Cancel::new();
+    let limit = 1_000_000;
+    let budget = StepBudget {
+        work: limit,
+        scalar: ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        stack_frames: 100_000,
+        scratch_elements: 1_000_000,
+        scratch_bytes: 1 << 30,
+        retained_bytes: 1 << 30,
+    };
+    let prepared = prepare("C", STEP_ONE, false, LIMITS, &cancel)
+        .expect("public monitor preparation succeeds")
+        .build(budget, &cancel)
+        .expect("the prepared program builds");
+    let whole = |value: u64| {
+        Rational::from_parts(
+            &Integer::from(value),
+            &Integer::from(1_u64),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("nonzero denominator")
+    };
+    inspect(prepared.monitor().program(), &whole);
 }
 
 fn prepare(
@@ -125,8 +168,8 @@ fn prepare(
 #[test]
 fn genuine_plan_root_admits_authority_and_reads_the_selected_closure() {
     let cancel = Cancel::new();
-    let mut rows = authority_rows("SelectedMonitor", "", LIMITS, &cancel)
-        .expect("genuine root admits");
+    let mut rows =
+        authority_rows("SelectedMonitor", "", LIMITS, &cancel).expect("genuine root admits");
     rows.read_closure(&cancel, |authority, closure, _facts| {
         assert_eq!(
             closure.authority().order_value(),
@@ -174,23 +217,20 @@ fn cancellation_before_admission_returns_cancelled() {
 #[test]
 fn the_step_one_monitor_declarations_are_retained_in_the_selected_closure() {
     let cancel = Cancel::new();
-    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel)
-        .expect("genuine root admits");
-    let (types, records) = rows
+    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel).expect("genuine root admits");
+    let expected = rows
         .read_closure(&cancel, |_, closure, facts| {
-            (
-                closure.exact_types().len(),
-                facts.source_records.len()
-                    + facts.source_tuples.len()
-                    + facts.source_unions.len(),
-            )
+            assert!(!closure.exact_types().is_empty());
+            facts.source_records.len() + facts.source_tuples.len() + facts.source_unions.len()
         })
         .expect("closure reads");
-    assert!(types > 0);
-    assert!(records > 0);
+    assert!(expected > 0);
+    with_prepared_program(|program, _| {
+        assert_eq!(program.types().composites().count(), expected);
+    });
 }
 
-#[trace("TC-033", "FR-019-AC-8")]
+#[trace("TC-033", "FR-019-AC-9")]
 #[test]
 fn a_tick_unit_of_another_dimension_is_a_target_mismatch() {
     let cancel = Cancel::new();
@@ -203,16 +243,66 @@ fn a_tick_unit_of_another_dimension_is_a_target_mismatch() {
 #[trace("TC-033", "FR-019-AC-1")]
 #[test]
 fn the_step_one_plan_builds_a_runtime_monitor_under_the_same_owner() {
-    let cancel = Cancel::new();
-    prepare("C", STEP_ONE, false, LIMITS, &cancel).expect("public monitor preparation succeeds");
+    with_prepared_program(|program, whole| {
+        let layout = program.layout();
+        assert!(!layout.package_lock.is_empty());
+        assert!(!layout.clock_binding.is_empty());
+        assert!(!layout.admitted_order.is_empty());
+        // The fixture's independently authored target premises.
+        assert_eq!(layout.counter, "counter");
+        assert_eq!(layout.counter_width_bits, 16);
+        assert_eq!(layout.max_reading_gap, 100);
+        assert_eq!(layout.activation_capacity, Integer::from(8_u64));
+        assert_eq!(layout.max_event_rate, whole(2));
+        assert_eq!(layout.uncertainty, whole(0));
+        assert_eq!(layout.buffers.len(), 1);
+        assert!(layout.buffers[0].capacity > Integer::zero());
+
+        let entry = |id| program.function(id).expect("a retained entry function");
+        let (init, event, watermark, gap) = (
+            entry(layout.entries.init),
+            entry(layout.entries.on_event),
+            entry(layout.entries.on_watermark),
+            entry(layout.entries.on_gap),
+        );
+        assert!(init.parameters.is_empty());
+        assert_eq!(init.result, layout.state.value_type);
+        assert_eq!(event.parameters.len(), 3);
+        assert_eq!(event.parameters[0], layout.state.value_type);
+        assert_eq!(event.parameters[1], ValueType::Integer);
+        assert_eq!(event.parameters[2], layout.inputs.value_type);
+        assert_eq!(watermark.parameters.len(), 3);
+        assert_eq!(watermark.parameters[0], layout.state.value_type);
+        assert_eq!(watermark.parameters[1], ValueType::Integer);
+        assert_eq!(watermark.parameters[2], layout.scope.value_type);
+        assert_eq!(gap.parameters.len(), 2);
+        assert_eq!(gap.parameters[0], layout.state.value_type);
+        assert_eq!(gap.parameters[1], ValueType::Integer);
+        for step in [event, watermark, gap] {
+            assert_eq!(step.result, layout.step_result.value_type);
+        }
+        let mut keys = vec![&init.key, &event.key, &watermark.key, &gap.key];
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), 4);
+
+        let node = program
+            .types()
+            .units()
+            .nominal_node(&layout.tick_unit)
+            .expect("the tick unit is declared in the unit table");
+        let NominalUnitForm::Unit { dimension, .. } = &node.form else {
+            panic!("the tick unit is a unit node");
+        };
+        assert_eq!(dimension, &layout.time_dimension);
+    });
 }
 
 #[trace("TC-033", "FR-019-AC-1")]
 #[test]
 fn the_producers_source_records_declare_every_member_required() {
     let cancel = Cancel::new();
-    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel)
-        .expect("genuine root admits");
+    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel).expect("genuine root admits");
     rows.read_closure(&cancel, |_, _, facts| {
         assert!(!facts.source_records.is_empty());
         for record in facts.source_records {

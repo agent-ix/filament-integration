@@ -90,6 +90,20 @@ fn lift<T>(outcome: Outcome<T>, completed: impl FnOnce(T) -> Value) -> Outcome<V
     }
 }
 
+/// Compare two outcomes by their quantities or stops. `Debug` for `Value` prints only the kind.
+fn assert_same_outcome(source: &Outcome<Value>, native: &Outcome<Value>, what: &str) {
+    match (source, native) {
+        (
+            Outcome::Completed(Value::Quantity(source)),
+            Outcome::Completed(Value::Quantity(native)),
+        ) => assert_eq!(source, native, "{what}"),
+        (Outcome::Stopped(source), Outcome::Stopped(native)) => {
+            assert_eq!(source, native, "{what}")
+        }
+        _ => panic!("{what}: {source:?} / {native:?}"),
+    }
+}
+
 fn conversion(
     declarations: &str,
     source_unit: &str,
@@ -181,10 +195,10 @@ fn conversion(
         assert_eq!(identified.id(), unit(&context, target).id());
         Value::Quantity(quantity)
     });
-    assert_eq!(
-        format!("{source_outcome:?}"),
-        format!("{native_outcome:?}"),
-        "complete typed source/native outcome"
+    assert_same_outcome(
+        &source_outcome,
+        &native_outcome,
+        "complete typed source/native outcome",
     );
     (source_outcome, context)
 }
@@ -462,10 +476,10 @@ fn original_quantity_subnodes_preserve_native_normalized_compound_identities() {
                 }
             };
             let native = lift(native, Value::Quantity);
-            assert_eq!(
-                format!("{actual:?}"),
-                format!("{native:?}"),
-                "{expression} typed source/native outcome"
+            assert_same_outcome(
+                &actual,
+                &native,
+                &format!("{expression} typed source/native outcome"),
             );
             // Forming the compound unit of a product walks a unit edge; a
             // zero power forms none, so it completes under the same ceiling.

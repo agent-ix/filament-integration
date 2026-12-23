@@ -5405,15 +5405,13 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("two equality operands cannot fit one scratch address");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    if let Some(stop) = failure.resource.as_deref() {
-        assert_eq!(stop.resource, StepResource::ScratchElements);
-    } else {
-        assert!(matches!(
-            failure.stop.as_deref(),
-            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
-                if *requested_bytes > 0
-        ));
-    }
+    assert!(failure.stop.is_none());
+    let stop = failure.resource.expect("exact equality address shortage");
+    assert_eq!(stop.resource, StepResource::ScratchElements);
+    assert_eq!(
+        (stop.limit, stop.spent, stop.requested),
+        (Some(1), 1, Integer::one())
+    );
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -7376,7 +7374,7 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     for (successful, source) in [(9, "init"), (10, "event"), (21, "init")] {
         let input = parts();
         let expected_node = key(source);
-        let (expected, _expected_bytes) = denied_owner_type_walk(&input);
+        let (expected, expected_bytes) = denied_owner_type_walk(&input);
         let owner = request_owner();
         arm(successful);
         let result = Program::try_new(input, &owner.bounds, &owner.workspace);
@@ -7384,22 +7382,17 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
         let Err(refusal) = result else {
             panic!("denied declared-type walk must not publish a Program");
         };
-        assert!(
-            denied.is_some_and(|bytes| bytes > 0),
-            "allocation index {successful} must produce a native allocation stop"
+        assert_eq!(
+            denied,
+            Some(expected_bytes),
+            "allocation index {successful}"
         );
-        assert!(matches!(
-            expected,
-            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) if requested_bytes > 0
-        ));
         assert_eq!(refusal.code, ProgramRefusalCode::Membership);
         assert_eq!(refusal.node, Some(expected_node));
-        assert!(matches!(
+        assert_eq!(
             refusal.membership_failure,
-            Some(EnvironmentError::Stopped(Stop::Physical(
-                PhysicalStop::Allocation { requested_bytes }
-            ))) if requested_bytes > 0
-        ));
+            Some(EnvironmentError::Stopped(expected))
+        );
         let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
         assert_eq!(program.layout().state.key, key("state"));
     }
