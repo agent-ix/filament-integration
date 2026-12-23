@@ -1228,9 +1228,28 @@ fn refused_with(prepared: &Prepared, change: impl FnOnce(&mut Components)) -> In
     failure.input.expect("typed input refusal")
 }
 
-/// `Value` has no equality; its debug rendering is a faithful witness of the whole state.
-fn fingerprint(value: &Value) -> String {
-    format!("{value:?}")
+/// A copy of one State value, compared by its canonical value key.
+#[derive(Debug)]
+struct Snapshot(Value);
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+        filament_exact::compare_keys(&self.0, &other.0, &owner.bounds, &owner.workspace)
+            .expect("State keys compare under the request owner")
+            .expect("a State value has an equality key")
+            .is_eq()
+    }
+}
+
+/// `Value` has no equality of its own, and its debug rendering names only the variant.
+fn fingerprint(value: &Value) -> Snapshot {
+    let owner = support::request_owner::RequestOwner::with_limits(budget().scalar);
+    Snapshot(
+        value
+            .checked_copy(&owner.bounds, &owner.workspace)
+            .expect("State copies under the request owner"),
+    )
 }
 
 struct Components {

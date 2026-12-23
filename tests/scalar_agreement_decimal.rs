@@ -7,9 +7,11 @@
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     Decimal, DecimalOperation, DecimalResult, DecimalType, IllTypedCause, Integer, LimitKind,
-    OrderedOperands, OrderingOperator, Outcome, Rational, Refusal, RoundingMode, SemanticStop,
-    Stop, Undefined, Value, ValueLimits, evaluate_decimal, order_numbers, planned_equality,
+    Needed, OrderedOperands, OrderingOperator, Outcome, Rational, Refusal, RoundingMode,
+    SemanticStop, Stop, Undefined, Value, ValueLimits, evaluate_decimal, order_numbers,
+    planned_equality,
 };
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimitKind};
 use filament_semantic_value::{call::InputRefusal, checking::CheckingLimits, loss::ValueLoss};
 use filament_specification::{TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -136,7 +138,7 @@ fn rt(
 
 /// A direct FSL function call. Parameters keep operand construction outside
 /// the measured operation; FSL charges one extra `function.call` work unit.
-fn qsl_binary(
+fn qsl_binary_call(
     operator: &str,
     left_type: &str,
     right_type: &str,
@@ -144,7 +146,7 @@ fn qsl_binary(
     left: Decimal,
     right: Decimal,
     limits: ValueLimits,
-) -> (Outcome<Value>, Vec<ValueLoss>) {
+) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -180,15 +182,34 @@ fn qsl_binary(
     .expect("S4 checks the decimal function");
     let package = CheckedPackage::link(graph);
     let mut context = owner.eval_context();
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
-                .expect("f is an identifier"),
-            vec![Value::Decimal(left), Value::Decimal(right)],
-            &ObjectEnvironment::default(),
-            &mut context,
-        )
-        .expect("S6a calls the decimal function");
+    package.call(
+        &QualifiedName::unqualified("f", &source_owner.bounds, &source_owner.workspace)
+            .expect("f is an identifier"),
+        vec![Value::Decimal(left), Value::Decimal(right)],
+        &ObjectEnvironment::default(),
+        &mut context,
+    )
+}
+
+fn qsl_binary(
+    operator: &str,
+    left_type: &str,
+    right_type: &str,
+    result_type: &str,
+    left: Decimal,
+    right: Decimal,
+    limits: ValueLimits,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
+    let evaluation = qsl_binary_call(
+        operator,
+        left_type,
+        right_type,
+        result_type,
+        left,
+        right,
+        limits,
+    )
+    .expect("S6a calls the decimal function");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("expected a kernel outcome, got {:?}", evaluation.outcome);
     };
@@ -882,16 +903,6 @@ fn qsl_membership_limited(type_spelling: &str, value: Decimal, limits: ValueLimi
         Err(filament_eval::CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })) => {
             false
         }
-        Err(filament_eval::CallFailure::Supplied(stop))
-            if matches!(
-                &stop.cause,
-                filament_semantic_value::supplied_stop::SuppliedCause::Limit(limit)
-                    if limit.limit_kind
-                        == filament_semantic_value::supplied_stop::SuppliedLimitKind::ScaleExpansion
-            ) =>
-        {
-            false
-        }
         other => panic!("unexpected decimal membership result: {other:?}"),
     }
 }
@@ -1090,28 +1101,36 @@ fn d19() {
         u64::from(u32::MAX),
         RoundingMode::Exact,
     );
-    // FR-418 behaviour 15: placement admits the type's maximum scale against
-    // scale_expansion before placing, so a u32::MAX scale stops both members
-    // and 10^max is never materialized.
-    for value in [decimal(0, 0), decimal(1, 0)] {
-        let owner = support::request_owner::RequestOwner::new();
-        let placed = value
-            .representation()
-            .to_rational(&owner.bounds, &owner.workspace)
-            .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
-            .map(|_| ());
-        assert!(matches!(
-            placed,
-            Err(Stop::ValueLimit {
-                limit: LimitKind::ScaleExpansion,
-                ..
-            })
-        ));
-    }
+    // Membership admits the alignment distance against scale_expansion but
+    // materializes no power of ten.
+    let wide = ValueLimits {
+        scale_expansion: u64::from(u32::MAX),
+        ..support::request_owner::test_value_limits()
+    };
     let qsl_type = "Decimal[0,10;4294967295,4294967295;exact]";
-    let narrow = support::request_owner::test_value_limits();
-    // The source route refuses the argument at admission for the same ceiling.
-    assert!(!qsl_membership_limited(qsl_type, decimal(0, 0), narrow));
+    for (value, member) in [(decimal(0, 0), true), (decimal(1, 0), false)] {
+        let owner = support::request_owner::RequestOwner::with_limits(wide);
+        assert_eq!(
+            ty.try_contains(&value, &owner.bounds, &owner.workspace)
+                .expect("membership decides under the wide ceiling"),
+            member
+        );
+        assert_eq!(qsl_membership_limited(qsl_type, value, wide), member);
+    }
+    // FR-418 behaviour 15: placement admits the type's maximum scale first.
+    let owner = support::request_owner::RequestOwner::new();
+    let placed = decimal(0, 0)
+        .representation()
+        .to_rational(&owner.bounds, &owner.workspace)
+        .and_then(|rational| ty.place(&rational, &owner.bounds, &owner.workspace))
+        .map(|_| ());
+    assert!(matches!(
+        placed,
+        Err(Stop::ValueLimit {
+            limit: LimitKind::ScaleExpansion,
+            ..
+        })
+    ));
 }
 
 fn ordering(
@@ -1155,7 +1174,27 @@ fn ordering(
         &short_owner.bounds,
         &short_owner.workspace,
     );
-    let (qsl_short, losses) = qsl_binary(
+    let Outcome::Stopped(kernel_stop) = &kernel_short else {
+        panic!("ordering runtime must stop at arithmetic: {kernel_short:?}");
+    };
+    assert!(matches!(
+        kernel_stop,
+        Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            ..
+        }
+    ));
+    // The source route takes the operands as arguments, so the same ceiling
+    // stops at their admission, naming the same limit and amount.
+    let Stop::ValueLimit {
+        bound,
+        needed: Needed::Exact(needed),
+        ..
+    } = kernel_stop
+    else {
+        panic!("ordering stop must state an exact amount: {kernel_stop:?}");
+    };
+    let Err(filament_eval::CallFailure::Supplied(supplied)) = qsl_binary_call(
         "<",
         qsl_type,
         qsl_type,
@@ -1163,15 +1202,20 @@ fn ordering(
         left,
         right,
         short_limits,
+    ) else {
+        panic!("ordering FSL must stop at arithmetic");
+    };
+    let SuppliedCause::Limit(limit) = &supplied.cause else {
+        panic!("ordering FSL must stop on a limit: {supplied:?}");
+    };
+    assert_eq!(
+        (limit.limit_kind, limit.limit, limit.next_charge),
+        (
+            SuppliedLimitKind::Value(LimitKind::IntegerBits),
+            *bound,
+            *needed
+        )
     );
-    // integer_bits bounds the values supplied, not the alignment's
-    // intermediate coefficients, so both routes still decide the order.
-    assert_eq!(kernel_short, Outcome::Completed(true));
-    assert!(matches!(
-        qsl_short,
-        Outcome::Completed(Value::Boolean(true))
-    ));
-    assert!(losses.is_empty());
 }
 
 fn d20() {
@@ -1180,7 +1224,7 @@ fn d20() {
         decimal(2, 0),
         "Decimal[0,100;0,1;exact]",
         limits(6, 2, 1, 2, 3, 1),
-        5,
+        3,
         6,
         4,
     );
@@ -1192,7 +1236,7 @@ fn d21() {
         decimal(2, 0),
         "Decimal[0,100;0,2;exact]",
         limits(9, 3, 2, 2, 3, 1),
-        8,
+        6,
         9,
         7,
     );
