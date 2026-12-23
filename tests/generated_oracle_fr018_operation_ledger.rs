@@ -103,8 +103,14 @@ const SHAPES: [(&str, &[&str]); 9] = [
     ("conv", &["makeSmallA", "makeSmallB"]),
 ];
 
+const FR018_WORKSPACE_BYTES: u64 = 2 << 20;
+
 fn acquire() -> (CheckedClosureCompilation, CheckedPackageV2) {
-    let owner = request_support::request_owner::RequestOwner::new();
+    let owner = request_support::request_owner::RequestOwner::with_cancel(
+        request_support::request_owner::test_value_limits(),
+        filament_exact::Cancel::new(),
+        FR018_WORKSPACE_BYTES,
+    );
     let exec = owner.fsl_exec();
     let acquisition = acquire_checked_closure(
         CompileUnit {
