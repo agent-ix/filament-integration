@@ -86,6 +86,7 @@
 //!   calling a function makes the producer fail with `MonitorPlanInvariant("the base package does
 //!   not read back")`, and a sequence literal has no expected type in a collection position.
 
+use filament_exact::{PhysicalStop, Stop, StorageClass, ValueLimits};
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
@@ -410,7 +411,18 @@ fn budget() -> StepBudget {
     let big = 1_000_000;
     StepBudget {
         work: big,
-        scalar: support::request_owner::test_value_limits(),
+        // Wide per-value ceilings: a live producer value holds more than the
+        // shared test default's 256 occurrences.
+        scalar: ValueLimits {
+            integer_bits: big,
+            decimal_digits: big,
+            scale_expansion: big,
+            text_input_bytes: big,
+            text_scalars: big,
+            normalized_scalars: big,
+            unit_edges: big,
+            value_occurrences: big,
+        },
         stack_frames: 100_000,
         scratch_elements: 1_000_000,
         scratch_bytes: 1 << 30,
@@ -1821,7 +1833,15 @@ fn a_live_producer_step_keeps_its_storage_owner_across_budget_changes_and_releas
         )
         .expect_err("live MonitorStep storage remains charged to the owner");
     assert_eq!(refusal.code, MonitorFailureCode::Resource);
-    assert_eq!(refusal.resource.unwrap().resource, StepResource::Storage);
+    assert!(refusal.resource.is_none());
+    assert!(matches!(
+        refusal.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 1,
+            ..
+        }))
+    ));
     assert_eq!(run.monitor.step_budget(), before, "refusal is atomic");
     assert_eq!(format!("{:?}", live.results()), retained_results);
 
