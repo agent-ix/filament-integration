@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-186 text comparison through checked FSL source and the exact runtime.
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     ComparisonOperator, IllTyped, IllTypedCause, LimitKind, Outcome, Refusal, SemanticStop, Stop,
     Text, TextProfile, TextProvenance, TextType, Value, ValueLimits, admit_text, compare_text,
     text_from_str,
 };
-use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::{
+    checking::CheckingLimits,
+    supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind},
+};
 use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -203,14 +206,14 @@ fn assert_checked_text_literal_refusal(
     assert_eq!(actual_retained_length, retained_length);
 }
 
-fn checked_compare_with_limits(
+fn call_text_comparison(
     operator: ComparisonOperator,
     profile: TextProfile,
     bounds: (u64, u64),
     left: &Text,
     right: &Text,
     limits: ValueLimits,
-) -> filament_eval::Evaluation {
+) -> Result<filament_eval::Evaluation, CallFailure> {
     let symbol = match operator {
         ComparisonOperator::Equal => "=",
         ComparisonOperator::Less => "<",
@@ -236,6 +239,7 @@ fn checked_compare_with_limits(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the text source");
     let request = owner(limits);
+    let argument_owner = support::request_owner::RequestOwner::new();
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
@@ -243,8 +247,8 @@ fn checked_compare_with_limits(
             unit,
             SelectedModels::default(),
             Vec::new(),
-            &request.bounds,
-            &request.workspace,
+            &argument_owner.bounds,
+            &argument_owner.workspace,
         )
         .expect("S3 assembles the text source")
         .check(
@@ -255,35 +259,45 @@ fn checked_compare_with_limits(
         .expect("S4 checks the text source"),
     );
     let mut context = request.eval_context();
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("equal", &request.bounds, &request.workspace)
-                .expect("equal is an identifier"),
-            vec![
-                Value::Text(
-                    admit_text(
-                        left.payload(),
-                        left.text_type(),
-                        &request.bounds,
-                        &request.workspace,
-                    )
-                    .completed()
-                    .expect("left Text fits owner"),
-                ),
-                Value::Text(
-                    admit_text(
-                        right.payload(),
-                        right.text_type(),
-                        &request.bounds,
-                        &request.workspace,
-                    )
-                    .completed()
-                    .expect("right Text fits owner"),
-                ),
-            ],
-            &ObjectEnvironment::default(),
-            &mut context,
-        )
+    package.call(
+        &QualifiedName::unqualified("equal", &request.bounds, &request.workspace)
+            .expect("equal is an identifier"),
+        vec![
+            Value::Text(
+                admit_text(
+                    left.payload(),
+                    left.text_type(),
+                    &argument_owner.bounds,
+                    &argument_owner.workspace,
+                )
+                .completed()
+                .expect("left Text fits owner"),
+            ),
+            Value::Text(
+                admit_text(
+                    right.payload(),
+                    right.text_type(),
+                    &argument_owner.bounds,
+                    &argument_owner.workspace,
+                )
+                .completed()
+                .expect("right Text fits owner"),
+            ),
+        ],
+        &ObjectEnvironment::default(),
+        &mut context,
+    )
+}
+
+fn checked_compare_with_limits(
+    operator: ComparisonOperator,
+    profile: TextProfile,
+    bounds: (u64, u64),
+    left: &Text,
+    right: &Text,
+    limits: ValueLimits,
+) -> filament_eval::Evaluation {
+    let evaluation = call_text_comparison(operator, profile, bounds, left, right, limits)
         .expect("S6a calls the checked text function");
     let FamilyOutcome::Evaluated(_) = &evaluation.outcome else {
         panic!(
@@ -293,6 +307,50 @@ fn checked_compare_with_limits(
     };
     assert!(evaluation.losses.is_empty(), "text equality has no loss");
     evaluation
+}
+
+/// Value ceilings are per value and FSL applies them to supplied arguments, so
+/// a zero occurrence ceiling refuses the call and stops the runtime comparison.
+fn assert_occurrence_stop_agrees(profile: TextProfile, left: &Text, right: &Text) {
+    let bounded = ValueLimits {
+        value_occurrences: 0,
+        ..limits()
+    };
+    let refused = call_text_comparison(
+        ComparisonOperator::Equal,
+        profile,
+        (0, 16),
+        left,
+        right,
+        bounded,
+    );
+    let Err(CallFailure::Supplied(stop)) = refused else {
+        panic!("argument admission refuses the call: {refused:?}")
+    };
+    assert!(matches!(
+        stop.cause,
+        SuppliedCause::Limit(SuppliedLimit {
+            limit_kind: SuppliedLimitKind::ValueOccurrences,
+            limit: 0,
+            ..
+        })
+    ));
+    let limited = owner(bounded);
+    let runtime_stop = compare_text(
+        ComparisonOperator::Equal,
+        left,
+        right,
+        &limited.bounds,
+        &limited.workspace,
+    )
+    .expect("same profile");
+    assert!(matches!(
+        runtime_stop,
+        Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            ..
+        })
+    ));
 }
 
 fn checked_equal_with_limits(
@@ -738,42 +796,7 @@ fn tc186_t11_nfc_normalization_and_bounded_comparison_agree() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert_eq!(runtime, Outcome::Completed(true));
-    let bounded = ValueLimits {
-        value_occurrences: 1,
-        ..limits()
-    };
-    let qsl_stop = checked_equal_with_limits(TextProfile::Nfc, &left, &right, bounded);
-    let limited = owner(bounded);
-    let runtime_stop = compare_text(
-        ComparisonOperator::Equal,
-        &left,
-        &right,
-        &limited.bounds,
-        &limited.workspace,
-    )
-    .expect("same profile");
-    assert!(
-        matches!(
-            qsl_stop.outcome,
-            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-                limit: LimitKind::ValueOccurrences,
-                ..
-            }))
-        ),
-        "{:?}",
-        qsl_stop.outcome
-    );
-    assert!(
-        qsl_stop.location.is_some(),
-        "bounded FSL comparison retains its checked source site"
-    );
-    assert!(matches!(
-        runtime_stop,
-        Outcome::Stopped(filament_exact::Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            ..
-        })
-    ));
+    assert_occurrence_stop_agrees(TextProfile::Nfc, &left, &right);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -788,22 +811,7 @@ fn tc186_t14_non_normalizing_comparison_and_size_stop_agree() {
             qsl.outcome,
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
         ));
-        let bounded = ValueLimits {
-            value_occurrences: 1,
-            ..limits()
-        };
-        let qsl_stop = checked_equal_with_limits(profile, &left, &right, bounded);
-        assert!(
-            matches!(
-                qsl_stop.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-                    limit: LimitKind::ValueOccurrences,
-                    ..
-                }))
-            ),
-            "{:?}",
-            qsl_stop.outcome
-        );
+        assert_occurrence_stop_agrees(profile, &left, &right);
     }
 }
 
@@ -931,10 +939,13 @@ fn tc186_t16_admission_limit_precedence_is_exact() {
 }
 
 mod enum_rows {
-    use filament_eval::FamilyOutcome;
+    use filament_eval::{CallFailure, FamilyOutcome};
     use filament_exact::{ComparisonOperator, IllTypedCause, Outcome, Value, ValueLimits};
-    use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::enumeration::{EnumValue, compare_enum};
+    use filament_semantic_value::{
+        checking::CheckingLimits,
+        supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind},
+    };
     use filament_specification::{TestCase, vectors_of};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
