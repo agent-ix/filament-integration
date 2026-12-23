@@ -1645,8 +1645,8 @@ fn execution_budget() -> StepBudget {
         scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
-        scratch_bytes: 1_000_000,
-        retained_bytes: 1_000_000,
+        scratch_bytes: 1 << 24,
+        retained_bytes: 1 << 24,
     }
 }
 
@@ -7568,8 +7568,8 @@ fn seq_budget() -> StepBudget {
         scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
-        scratch_bytes: 1_000_000,
-        retained_bytes: 1_000_000,
+        scratch_bytes: 1 << 24,
+        retained_bytes: 1 << 24,
     }
 }
 

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked scalar source exercises the shared Bounds/Stop request contract.
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     DivisionMember, DivisionProfile, Integer, LimitKind, Outcome, SemanticStop, Stop, Undefined,
     Value, ValueLimits,
 };
-use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::{
+    checking::CheckingLimits,
+    supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind, SuppliedPhase},
+};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -87,22 +90,39 @@ fn run(
     function: &str,
     arguments: &[i64],
     bounds: ValueLimits,
-) -> filament_eval::Evaluation {
+) -> Result<filament_eval::Evaluation, CallFailure> {
     let owner = support::request_owner::RequestOwner::with_limits(bounds);
     let package = checked_package(source, profile, &owner);
     let mut context = owner.eval_context();
-    package
-        .call(
-            &QualifiedName::unqualified(function, &owner.bounds, &owner.workspace)
-                .expect("authored function name"),
-            arguments
-                .iter()
-                .map(|value| Value::Integer(Integer::from(*value)))
-                .collect(),
-            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            &mut context,
-        )
-        .expect("checked scalar function call")
+    package.call(
+        &QualifiedName::unqualified(function, &owner.bounds, &owner.workspace)
+            .expect("authored function name"),
+        arguments
+            .iter()
+            .map(|value| Value::Integer(Integer::from(*value)))
+            .collect(),
+        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        &mut context,
+    )
+}
+
+/// A limit on a supplied argument refuses the call before any evaluation.
+fn assert_refused_at_admission(
+    result: Result<filament_eval::Evaluation, CallFailure>,
+    integer_bits: u64,
+) {
+    let Err(CallFailure::Supplied(stop)) = result else {
+        panic!("argument admission refuses the call: {result:?}")
+    };
+    assert_eq!(stop.context.phase, SuppliedPhase::Admission);
+    assert!(matches!(
+        stop.cause,
+        SuppliedCause::Limit(SuppliedLimit {
+            limit_kind: SuppliedLimitKind::Value(LimitKind::IntegerBits),
+            limit,
+            ..
+        }) if limit == integer_bits
+    ));
 }
 
 fn division(
@@ -122,6 +142,7 @@ fn division(
         &[a, b],
         limits(),
     )
+    .expect("checked scalar function call")
 }
 
 fn assert_fspec_row(id: &str) {
@@ -211,7 +232,8 @@ fn modulus_through_fsl_matches_runtime() {
         "modulo",
         &[-7, 3],
         limits(),
-    );
+    )
+    .expect("checked scalar function call");
     assert!(
         matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(2_i64))
     );
@@ -220,26 +242,20 @@ fn modulus_through_fsl_matches_runtime() {
 #[test]
 fn modulus_does_not_follow_selected_division_law() {
     assert_fspec_row("DIV-02");
-    let truncating = run(
-        "function op using v(a: Integer,b: Integer): Integer pure { a mod b }",
-        Some(DivisionProfile::Truncating),
-        "op",
-        &[-7, 3],
-        limits(),
-    );
-    let floor = run(
-        "function op using v(a: Integer,b: Integer): Integer pure { a mod b }",
-        Some(DivisionProfile::Floor),
-        "op",
-        &[-7, 3],
-        limits(),
-    );
-    assert!(
-        matches!(truncating.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if n == &Integer::from(-1_i64))
-    );
-    assert!(
-        matches!(floor.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if n == &Integer::from(2_i64))
-    );
+    for profile in DivisionProfile::ALL {
+        let result = run(
+            "function op using v(a: Integer,b: Integer): Integer pure { a mod b }",
+            Some(profile),
+            "op",
+            &[-7, 3],
+            limits(),
+        )
+        .expect("checked scalar function call");
+        assert!(
+            matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if n == &Integer::from(2_i64)),
+            "{profile:?}"
+        );
+    }
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -277,7 +293,7 @@ fn integer_division_profile_rows_match_runtime() {
 #[test]
 fn division_value_limit_stops_without_partial_result() {
     assert_fspec_row("DIV-08");
-    let stopped = run(
+    let refused = run(
         "function op using v(a: Integer,b: Integer): Integer pure { a div b }",
         Some(DivisionProfile::Truncating),
         "op",
@@ -287,21 +303,14 @@ fn division_value_limit_stops_without_partial_result() {
             ..limits()
         },
     );
-    assert!(matches!(
-        stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            ..
-        }))
-    ));
-    assert!(stopped.location.is_some());
+    assert_refused_at_admission(refused, 1);
 }
 
 #[trace("TC-097", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
 fn modulus_value_limit_stops_without_partial_result() {
     assert_fspec_row("DIV-10");
-    let stopped = run(
+    let refused = run(
         "function op using v(a: Integer,b: Integer): Integer pure { a mod b }",
         None,
         "op",
@@ -311,14 +320,7 @@ fn modulus_value_limit_stops_without_partial_result() {
             ..limits()
         },
     );
-    assert!(matches!(
-        stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            ..
-        }))
-    ));
-    assert!(stopped.location.is_some());
+    assert_refused_at_admission(refused, 1);
 }
 
 #[test]
@@ -337,7 +339,7 @@ fn zero_divisor_is_undefined() {
 #[test]
 fn operand_size_limit_precedes_evaluation() {
     assert_fspec_row("DIV-13");
-    let result = run(
+    let refused = run(
         "function op using v(a: Integer,b: Integer): Integer pure { a div b }",
         Some(DivisionProfile::Truncating),
         "op",
@@ -347,14 +349,7 @@ fn operand_size_limit_precedes_evaluation() {
             ..limits()
         },
     );
-    assert!(matches!(
-        result.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            ..
-        }))
-    ));
-    assert!(result.location.is_some());
+    assert_refused_at_admission(refused, 2);
 }
 
 #[test]
@@ -380,23 +375,18 @@ fn integer_division_definition_admission_precedes_evaluation() {
     );
     assert!(admit_integer_division(&[truncating], Some(&euclidean)).is_ok());
     let owner = support::request_owner::RequestOwner::new();
-    let package = checked_package(
+    let unselected = assembled_source(
         "function op using v(a: Integer,b: Integer): Integer pure { a div b }",
-        None,
         &owner,
-    );
-    let mut context = owner.eval_context();
-    let result = package.call(
-        &QualifiedName::unqualified("op", &owner.bounds, &owner.workspace).unwrap(),
-        vec![
-            Value::Integer(Integer::from(7_i64)),
-            Value::Integer(Integer::from(3_i64)),
-        ],
-        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-        &mut context,
+    )
+    .check_with_cancel(
+        filament_semantic_value::checking::CheckMode::Kernel,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+        &owner.cancel,
     );
     assert!(
-        result.is_err(),
+        unselected.is_err(),
         "integer division requires its selected definition"
     );
 }
@@ -451,7 +441,8 @@ fn integer_operator_source_spans_survive_form_building() {
         "op",
         &[7, 3],
         limits(),
-    );
+    )
+    .expect("checked scalar function call");
     assert!(result.location.is_none());
     assert!(
         matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if n == &Integer::from(2_i64))
@@ -463,16 +454,14 @@ fn rational_slash_never_becomes_integer_division() {
     assert_fspec_row("DIV-18");
     let owner = support::request_owner::RequestOwner::new();
     let integer_source = assembled_source("function op using v(): Integer pure { 7 / 3 }", &owner);
-    assert!(
-        integer_source
-            .check_with_cancel(
-                filament_semantic_value::checking::CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
-                &owner.cancel,
-            )
-            .is_err()
-    );
+    assert!(integer_source
+        .check_with_cancel(
+            filament_semantic_value::checking::CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+            &owner.cancel,
+        )
+        .is_err());
     let owner = support::request_owner::RequestOwner::new();
     let package = checked_package(
         "function op using v(): Rational[0,7;1,3] pure { 7 / 3 }",

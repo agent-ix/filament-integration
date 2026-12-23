@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-193 binary32 addition through checked FSL source and the exact runtime.
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 #[path = "support/mod.rs"]
 mod support;
 
 use filament_exact::{
-    CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
-    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic,
-    IntegerInterval, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
-    Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee,
-    ieee_to_exact,
+    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, CancelCause,
+    Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
+    IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic, IntegerInterval,
+    Needed, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
+    Undefined, Value, ValueLimits,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use filament_specification::{QualificationVector, TestCase, vectors_of};
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimit, SuppliedLimitKind};
+use filament_specification::{vectors_of, QualificationVector, TestCase};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{CheckedPackage, EmitRequest, emit};
+use fsl_package::{emit, CheckedPackage, EmitRequest};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{DefinitionRole, admit_ieee_profile};
+use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
 const LIMITS: ValueLimits = ValueLimits {
@@ -294,21 +295,43 @@ fn observed_sqrt(
     (outcome, losses)
 }
 
+/// A limit or cancellation that refuses a supplied argument is the same
+/// kernel stop the direct operation reports.
+fn admission_stop(cause: &SuppliedCause) -> Outcome<Value> {
+    match cause {
+        SuppliedCause::Limit(SuppliedLimit {
+            limit_kind: SuppliedLimitKind::Value(limit),
+            limit: bound,
+            next_charge,
+            ..
+        }) => Outcome::Stopped(Stop::ValueLimit {
+            limit: *limit,
+            bound: *bound,
+            needed: Needed::Exact(*next_charge),
+        }),
+        SuppliedCause::Cancelled(cause) => Outcome::Stopped(Stop::Cancelled { cause: *cause }),
+        other => panic!("argument admission failed: {other:?}"),
+    }
+}
+
 fn observed_float_source(
     function: &str,
     arguments: Vec<Value>,
     owner: &support::request_owner::RequestOwner,
 ) -> (Outcome<Value>, Vec<ValueLoss>) {
     let package = checked_float_source(function);
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
-                .expect("f is an identifier"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut owner.eval_context(),
-        )
-        .expect("S6a calls the checked IEEE callable");
+    let names = support::request_owner::RequestOwner::new();
+    let called = package.call(
+        &QualifiedName::unqualified("f", &names.bounds, &names.workspace)
+            .expect("f is an identifier"),
+        arguments,
+        &ObjectEnvironment::default(),
+        &mut owner.eval_context(),
+    );
+    let evaluation = match called {
+        Err(CallFailure::Supplied(stop)) => return (admission_stop(&stop.cause), Vec::new()),
+        called => called.expect("S6a calls the checked IEEE callable"),
+    };
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!(
             "FSL did not reach IEEE callable evaluation: {:?}",
