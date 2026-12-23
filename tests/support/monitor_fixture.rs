@@ -11,7 +11,7 @@ use filament_contract_ir::{
 use filament_driver::monitor::{
     MonitorPreparationLimits, MonitorPreparationRequest, MonitorSelection,
 };
-use filament_exact::{Cancel, Integer, Rational, ValueLimits};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::monitor_root::{PlanRoot, PlanRootRequest, emit_plan_root};
 use fsl_model_intake::package_input;
 use fsl_package::Emission;
@@ -350,7 +350,7 @@ pub fn with_request(
             equality_facts: equality.facts(),
         },
         limits: MonitorPreparationLimits {
-            work: 8 * 1024 * 1024,
+            value_occurrences: 100_000,
             storage: 8 * 1024 * 1024,
         },
     };

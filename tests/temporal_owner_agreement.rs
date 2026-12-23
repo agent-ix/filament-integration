@@ -48,6 +48,7 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
                     selection: case.selection,
                 },
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect("strict correspondence read");
             assert_eq!(read.bytes(), projection.bytes());

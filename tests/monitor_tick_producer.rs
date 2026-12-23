@@ -95,8 +95,9 @@ use filament_contract_runtime::monitor::{
     BuildPlan, Event, InputContext, InputRefusal, Monitor, MonitorFailureCode, MonitorStep,
     Program, Reading, StepBudget, StepResource, Watermark, build as runtime_build,
 };
-use filament_driver::monitor::{MonitorPreparationLimits, prepare_monitor};
+use filament_driver::monitor::{MonitorPreparationLimits, PreparedMonitor, prepare_monitor};
 use filament_exact::{FieldValue, Integer, Rational, StorageBox, Value, ValueArc};
+use fsl_analyze::monitor_root::PlanRoot;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_foundation::SourceIdentity;
@@ -128,7 +129,7 @@ const CLAUSE: &str = r#"temporal C using timed over (candidate: Selected::Config
 const GUARD_CAPTURE: &str = "guard";
 
 const LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
-    work: 100_000_000,
+    value_occurrences: 100_000,
     storage: 100_000_000,
 };
 
@@ -195,7 +196,6 @@ fn millisecond_target(max_reading_gap: u64) -> MonitorTarget {
 
 /// What the FSL reference evaluator needs, owned so it outlives the consumed plan root.
 struct Reference {
-    formula: CheckedFormula,
     activation: Activation,
     bounds: BTreeMap<usize, (Rational, bool, Option<Rational>, bool)>,
     uncertainty: Rational,
@@ -206,33 +206,42 @@ struct Reference {
 }
 
 impl Reference {
-    fn monitor(&self, owner: &support::request_owner::RequestOwner) -> TickMonitorReference<'_> {
-        TickMonitorReference::new(TickMonitorSpec {
-            formula: &self.formula,
-            activation: self.activation,
-            bounds: self
-                .bounds
-                .iter()
-                .map(|(id, (lower, lower_closed, upper, upper_closed))| {
-                    (
-                        *id,
-                        TickBound {
-                            lower: boxed_rational(lower, owner),
-                            lower_closed: *lower_closed,
-                            upper: upper.as_ref().map(|upper| boxed_rational(upper, owner)),
-                            upper_closed: *upper_closed,
-                        },
-                    )
-                })
-                .collect(),
-            uncertainty: boxed_rational(&self.uncertainty, owner),
-            width_bits: self.width_bits,
-            max_reading_gap: self.max_reading_gap,
-            capacities: self.capacities.clone(),
-            activation_capacity: self.activation_capacity,
-            unprojectable: Default::default(),
-            exact: false,
-        })
+    fn monitor<'f>(
+        &self,
+        formula: &'f CheckedFormula,
+        owner: &support::request_owner::RequestOwner,
+    ) -> TickMonitorReference<'f> {
+        TickMonitorReference::new(
+            TickMonitorSpec {
+                formula,
+                activation: self.activation,
+                bounds: self
+                    .bounds
+                    .iter()
+                    .map(|(id, (lower, lower_closed, upper, upper_closed))| {
+                        (
+                            *id,
+                            TickBound {
+                                lower: boxed_rational(lower, owner),
+                                lower_closed: *lower_closed,
+                                upper: upper.as_ref().map(|upper| boxed_rational(upper, owner)),
+                                upper_closed: *upper_closed,
+                            },
+                        )
+                    })
+                    .collect(),
+                uncertainty: boxed_rational(&self.uncertainty, owner),
+                width_bits: self.width_bits,
+                max_reading_gap: self.max_reading_gap,
+                capacities: self.capacities.clone(),
+                activation_capacity: self.activation_capacity,
+                unprojectable: Default::default(),
+                exact: false,
+            },
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("reference monitor builds under its request owner")
     }
 }
 
@@ -246,6 +255,8 @@ struct Subformulas {
 
 struct Prepared {
     program: ValueArc<Program>,
+    _retained: PreparedMonitor,
+    reference_root: PlanRoot,
     ids: Subformulas,
     reference: Reference,
     /// The producer's buffer capacity of each buffered operator.
@@ -269,11 +280,14 @@ fn try_prepare(
     selection: impl FnOnce(&mut SourceIdentity),
 ) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
     let fixture = monitor_fixture::fixture_for("C", "counter", clause, units, time_unit, target);
-    prepare_fixture(fixture, selection)
+    let reference_root =
+        monitor_fixture::fixture_for("C", "counter", clause, units, time_unit, target).into_root();
+    prepare_fixture(fixture, reference_root, selection)
 }
 
 fn prepare_fixture(
     fixture: monitor_fixture::Fixture,
+    reference_root: PlanRoot,
     selection: impl FnOnce(&mut SourceIdentity),
 ) -> Result<Prepared, filament_driver::monitor::MonitorPreparationError> {
     let owner = support::request_owner::RequestOwner::new();
@@ -293,7 +307,6 @@ fn prepare_fixture(
     let root = fixture.into_root();
     let plan = root.plan();
     let reference = Reference {
-        formula: plan.program().formula().clone(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()
@@ -380,8 +393,14 @@ fn prepare_fixture(
         LIMITS,
         &owner.cancel,
     )?;
+    let retained = program
+        .build(budget(), &owner.cancel)
+        .expect("the prepared program builds under the preparation owner");
+    let program = ValueArc::clone(retained.monitor().program());
     Ok(Prepared {
         program,
+        _retained: retained,
+        reference_root,
         ids,
         reference,
         capacities,
@@ -908,7 +927,10 @@ enum In {
 /// per-input rows of each.
 fn run_both(prepared: &Prepared, inputs: &[In]) -> (Vec<Vec<Row>>, Vec<Vec<Row>>) {
     let mut run = Run::new(prepared);
-    let mut reference = prepared.reference.monitor(&run.owner);
+    let mut reference = prepared.reference.monitor(
+        prepared.reference_root.plan().program().formula(),
+        &run.owner,
+    );
     let atoms: Vec<usize> = run
         .capture_fields()
         .iter()

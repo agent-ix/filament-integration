@@ -252,6 +252,8 @@ temporal Construction using timed over (candidate: Selected::ConfigVersion) cloc
             },
             fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
             fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("the producer rekeys the real checked entry and its retained witnesses");
         let package = read(&emission, &self.identity, &self.document);

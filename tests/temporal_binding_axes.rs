@@ -11,22 +11,30 @@ mod projection_support;
 mod support;
 
 use filament_integration::temporal::{
-    project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
-    TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
-    ValidatedTlProjection,
+    ExpectedTlProjection, NativeProjectionInput, TlLimits, TlMissingPremise, TlProjectionCode,
+    TlProjectionError, TlProjectionPremise, ValidatedTlProjection, project_tl, read_tl_projection,
 };
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
 use fsl_eval::temporal::{
-    evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
+    evidence::{EvaluatedEvidence, EvidencePackage},
 };
 use fsl_foundation::progress::ProgressClosure;
 use fsl_package::BarePackage;
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-fn evaluate(projection: &ValidatedTlProjection<'_>, package_bytes: &[u8], owner: &support::request_owner::RequestOwner) -> EvaluatedEvidence {
-    evaluate_input(projection.package(), package_bytes, projection.native(), owner)
+fn evaluate(
+    projection: &ValidatedTlProjection<'_>,
+    package_bytes: &[u8],
+    owner: &support::request_owner::RequestOwner,
+) -> EvaluatedEvidence {
+    evaluate_input(
+        projection.package(),
+        package_bytes,
+        projection.native(),
+        owner,
+    )
 }
 
 fn evaluate_input(
@@ -255,8 +263,7 @@ fn actual_declared_capture_missing_wrong_type_and_anchor_remain_distinct_refusal
 #[trace("IT-022-SC-08", "FR-350-AC-9")]
 #[test]
 fn later_shared_node_occurrence_retains_its_actual_name_role_ordinal_and_span() {
-    let declarations =
-        "temporal Alpha using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }\n\n\
+    let declarations = "temporal Alpha using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }\n\n\
         temporal Beta using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }";
     fixture::with_source(declarations, "Beta", &[], |case| {
         let occurrences = case.subject.occurrences();
@@ -344,7 +351,7 @@ fn predicate_and_declared_type_mutations_preserve_their_actual_owner_bindings() 
             assert_eq!(capture.value().as_bytes(), b"1");
             result = Some((
                 record,
-                capture.declared_type().clone(),
+                format!("{:?}", capture.declared_type()),
                 projected.formula().bytes().to_vec(),
             ));
         });
@@ -396,7 +403,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 request: &request,
                 ..case.native
             };
-            let prior = evaluate_input(case.package, case.package_bytes, prior_input);
+            let prior = evaluate_input(case.package, case.package_bytes, prior_input, &case.owner);
             let ledger = &prior.result().ledger;
             let key = ObligationKey::new(
                 case.native.occurrence.node.package.as_ref(),
@@ -482,6 +489,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
                         request: &faulty,
                         ..case.native
                     },
+                    &case.owner,
                 );
                 let ledger = &prior.result().ledger;
                 let mut current = case.native.request.clone();
@@ -559,6 +567,7 @@ fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
                     request: &request,
                     ..case.native
                 },
+                &case.owner,
             );
             let ledger = &prior.result().ledger;
             request.ledger = Some(ledger.clone());
@@ -634,6 +643,7 @@ fn with_request<'a>(
     request: &'a fsl_eval::temporal::evidence::EvidenceRequest,
 ) -> projection_support::Case<'a> {
     projection_support::Case {
+        owner: case.owner.clone(),
         native: NativeProjectionInput {
             request,
             ..case.native
@@ -1030,7 +1040,7 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
         &[b"true"],
         |case| {
             let owner = support::request_owner::RequestOwner::cancelled(
-                filament_exact::CancelCause::Caller,
+                filament_exact::CancelCause::Requested,
             );
             let result = project_tl(
                 case.package,

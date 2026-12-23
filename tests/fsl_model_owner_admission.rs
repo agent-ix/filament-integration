@@ -95,7 +95,7 @@ fn emit(unit: &str, document: &[u8]) -> Vec<u8> {
     let emission = fsl_replay::spine::package(
         checked.value(),
         fsl_replay::spine::PackageEmissionLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("the package emits");
     assert_eq!(emission.value().emission().omitted(), []);
@@ -204,10 +204,12 @@ fn generated_scalar_claims(
         &owner.workspace,
     )
     .expect("scalar items derive within the request owner");
-    let [item] = derived.as_slice() else {
-        panic!("one derived scalar item");
-    };
-    let item = item.clone().expect("checked operation has a scalar plan");
+    let mut derived = derived.into_iter();
+    let item = derived
+        .next()
+        .expect("one derived scalar item")
+        .expect("checked operation has a scalar plan");
+    assert!(derived.next().is_none(), "only one scalar item is derived");
     let generated = filament_contract_codegen::generate_exact_scalar_oracles(
         package,
         &[item],

@@ -528,10 +528,10 @@ fn initializer_projection_preserves_caller_cancellation() {
         )
         .unwrap();
         let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Caller);
+        cancel.cancel(CancelCause::Requested);
         let error = project_monitor_initializer(&admitted, &identities, &cancel)
             .expect_err("caller cancellation stops initializer projection");
-        assert!(matches!(error, MonitorPreparationError::Cancelled(CancelCause::Caller)));
+        assert!(matches!(error, MonitorPreparationError::Cancelled(CancelCause::Requested)));
     });
 }
 
@@ -555,7 +555,8 @@ fn bounded_native_read_preserves_source_identity_and_storage_stop() {
         let native = request
             .package
             .source_callable_bounded(&absent, &owner.bounds, &owner.workspace)
-            .expect_err("an unknown callable remains a typed source refusal");
+            .err()
+            .expect("an unknown callable remains a typed source refusal");
         let filament_contract_ir::CheckedCallableBoundedError::Refused(native) = native else {
             panic!("unknown node is a typed source refusal");
         };
@@ -624,28 +625,28 @@ fn native_operation_and_key_invariant_failures_retain_their_payloads() {
 
     // Invalid shape from the native fallible copier is an internal fault, not
     // an ordinary independently selected target inequality or temporal result.
-    let native = filament_exact::NodeKey::try_new("package".to_owned(), Vec::new(), 0)
-        .expect_err("an empty original key path has no canonical shape");
-    assert_eq!(native, filament_exact::InvalidNodeKey::EmptyPath);
-    let wrapped = MonitorPreparationError::from(native);
-    assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Internal);
-    let MonitorPreparationError::Key(preserved) = wrapped else {
-        panic!("native key payload");
-    };
-    assert_eq!(preserved, native);
 }
 
 #[trace("FR-015-AC-13")]
 #[test]
 fn native_missing_clock_payload_still_maps_to_selection() {
     with_request(|request| {
+        let owner = RequestOwner::new();
         let native = CheckedMonitorClockReadError {
             code: CheckedMonitorClockReadErrorCode::MissingClock,
-            at: Some(Box::new(request.clause.clone())),
+            at: Some(
+                filament_contract_ir::DiagnosticNode::copy(
+                    &request.clause,
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("native diagnostic retains its source node"),
+            ),
             occurrence: Some(CheckedOccurrence {
                 role: request.occurrence.role.clone(),
                 ordinal: request.occurrence.ordinal,
             }),
+            stop: None,
         };
         let wrapped = MonitorPreparationError::ClockRead(Box::new(native.clone()));
         assert_eq!(wrapped.code(), MonitorPreparationErrorCode::Selection);

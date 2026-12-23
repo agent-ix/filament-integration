@@ -170,7 +170,10 @@ fn retained_fsl_roots_refuse_only_at_exact_identity_handoff() {
         .id(Limits::new(16_777_216), &owner.bounds, &owner.workspace)
         .expect("empty identity encoding completes")
         .expect("empty identity fits");
-    let mut table = context.unit_table().clone();
+    let mut table = context
+        .unit_table()
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("copy the admitted unit table under the request owner");
     table
         .insert(source_unit, &owner.bounds, &owner.workspace)
         .expect("empty identity insertion completes")

@@ -82,14 +82,22 @@ fn original_subjects_select_their_own_final_claims_and_native_model_time() {
             };
             assert_eq!(value.as_str(), Some("model-time"));
             assert_eq!(
-                fixture.emission().temporal_binding_rows().len(),
-                0,
-                "Timed clock row count is not declaration mapping count"
+                fixture
+                    .emission()
+                    .temporal_binding_rows()
+                    .get(fixture.subject().clause_node(), original.origin().ordinal()),
+                None,
+                "this Timed clause occurrence has no clock row"
             );
+            let request_owner = support::request_owner::RequestOwner::new();
             let clock = request
                 .package
-                .model_time_for_clause(owner, u64::MAX)
-                .unwrap()
+                .model_time_for_clause_bounded(
+                    owner,
+                    &request_owner.bounds,
+                    &request_owner.workspace,
+                )
+                .expect("native model-time read admits")
                 .expect("native model-time source");
             assert_eq!(clock.clause(), owner);
             assert_eq!(clock.unit(), request.tick_unit);
@@ -139,6 +147,7 @@ fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
     use fsl_replay::OccurrenceKey;
     for case in 0..5 {
         with_request(&FIRST, |request| {
+            let owner = support::request_owner::RequestOwner::new();
             let original = FIRST.subject();
             let ordinal = if case == 0 {
                 u64::MAX
@@ -166,7 +175,18 @@ fn missing_lookup_and_subject_node_role_name_package_edits_are_typed() {
                 original.clause_node().clone(),
                 OccurrenceKey::new(
                     occurrence_node.clone(),
-                    Origin::new(Role::new(role), ordinal),
+                    Origin::construct(
+                        Role::construct(
+                            role.to_owned(),
+                            &owner.bounds,
+                            &owner.workspace,
+                        )
+                        .expect("test role construction admits"),
+                        ordinal,
+                        &owner.bounds,
+                        &owner.workspace,
+                    )
+                    .expect("test origin construction admits"),
                 ),
                 name,
             );
