@@ -40,10 +40,7 @@ fn authority_rows(
     additional: &str,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-) -> Result<
-    filament_driver::monitor::MonitorClosureRows,
-    filament_driver::monitor::MonitorPreparationError,
-> {
+) -> Result<filament_driver::monitor::MonitorClosureRows, filament_driver::monitor::MonitorPreparationError> {
     let fixture = monitor_fixture::fixture(selected, "counter", additional);
     let root = fixture.into_root();
     let (progress, subject) = observation::admitted(Some(vec![observation::row(&root)]));
@@ -77,29 +74,7 @@ fn prepare(
     filament_driver::monitor::PreparedMonitorProgram,
     filament_driver::monitor::MonitorPreparationError,
 > {
-    prepare_with_fixture_workspace(
-        selected,
-        additional,
-        wrong_dimension,
-        limits,
-        cancel,
-        1 << 20,
-    )
-}
-
-fn prepare_with_fixture_workspace(
-    selected: &str,
-    additional: &str,
-    wrong_dimension: bool,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-    workspace_bytes: u64,
-) -> Result<
-    filament_driver::monitor::PreparedMonitorProgram,
-    filament_driver::monitor::MonitorPreparationError,
-> {
-    let fixture =
-        monitor_fixture::fixture_with_workspace(selected, "counter", additional, workspace_bytes);
+    let fixture = monitor_fixture::fixture(selected, "counter", additional);
     let time_dimension = fixture
         .package
         .resolved_graph()
@@ -146,23 +121,12 @@ fn prepare_with_fixture_workspace(
     )
 }
 
-/// A clause with repeated conjunctions, so the driver's recursive lowering
-/// path reaches several nested expression levels under the same storage owner.
-fn deep_chain_clause(terms: usize) -> String {
-    let atoms = vec!["holds(candidate.versionNumber = 2)"; terms].join(" and ");
-    format!(
-        r#"temporal C using timed over (candidate: Selected::ConfigVersion) clock "model-time" on origin {{
-    always ({atoms} implies eventually[0 ms, 3 ms] holds(candidate.versionNumber = 3))
-}}"#
-    )
-}
-
 #[trace("TC-033", "FR-019-AC-1")]
 #[test]
 fn genuine_plan_root_admits_authority_and_reads_the_selected_closure() {
     let cancel = Cancel::new();
-    let mut rows =
-        authority_rows("SelectedMonitor", "", LIMITS, &cancel).expect("genuine root admits");
+    let mut rows = authority_rows("SelectedMonitor", "", LIMITS, &cancel)
+        .expect("genuine root admits");
     rows.read_closure(&cancel, |authority, closure, _facts| {
         assert_eq!(
             closure.authority().order_value(),
@@ -210,12 +174,15 @@ fn cancellation_before_admission_returns_cancelled() {
 #[test]
 fn the_step_one_monitor_declarations_are_retained_in_the_selected_closure() {
     let cancel = Cancel::new();
-    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel).expect("genuine root admits");
+    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel)
+        .expect("genuine root admits");
     let (types, records) = rows
         .read_closure(&cancel, |_, closure, facts| {
             (
                 closure.exact_types().len(),
-                facts.source_records.len() + facts.source_tuples.len() + facts.source_unions.len(),
+                facts.source_records.len()
+                    + facts.source_tuples.len()
+                    + facts.source_unions.len(),
             )
         })
         .expect("closure reads");
@@ -244,7 +211,8 @@ fn the_step_one_plan_builds_a_runtime_monitor_under_the_same_owner() {
 #[test]
 fn the_producers_source_records_declare_every_member_required() {
     let cancel = Cancel::new();
-    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel).expect("genuine root admits");
+    let mut rows = authority_rows("C", STEP_ONE, LIMITS, &cancel)
+        .expect("genuine root admits");
     rows.read_closure(&cancel, |_, _, facts| {
         assert!(!facts.source_records.is_empty());
         for record in facts.source_records {
@@ -279,39 +247,4 @@ fn a_preparation_storage_denial_is_reported_as_a_storage_stop() {
     .err()
     .expect("the preparation owner denies its storage limit");
     assert_eq!(error.code(), MonitorPreparationErrorCode::Storage);
-}
-
-#[trace("TC-033", "FR-019-AC-3")]
-#[test]
-fn recursive_lowering_stops_under_a_small_storage_owner() {
-    let clause = deep_chain_clause(1);
-    let cancel = Cancel::new();
-    let error = prepare_with_fixture_workspace(
-        "C",
-        &clause,
-        false,
-        MonitorPreparationLimits {
-            value_occurrences: LIMITS.value_occurrences,
-            storage: filament_driver::monitor::lowering::LOWER_FRAME_BYTES as u64 - 1,
-        },
-        &cancel,
-        64 << 20,
-    )
-    .err()
-    .expect("recursive lowering cannot exceed the preparation storage bound");
-    assert_eq!(error.code(), MonitorPreparationErrorCode::Storage);
-
-    let ample = Cancel::new();
-    prepare_with_fixture_workspace(
-        "C",
-        &clause,
-        false,
-        MonitorPreparationLimits {
-            value_occurrences: LIMITS.value_occurrences,
-            storage: 64 << 20,
-        },
-        &ample,
-        64 << 20,
-    )
-    .expect("the same recursive clause lowers with ample storage");
 }

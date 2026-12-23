@@ -62,17 +62,6 @@ impl Fixture {
 
 /// Produce and strictly admit a selected clause with the requested companion source.
 pub fn fixture(selected: &str, counter: &'static str, additional_clause: &str) -> Fixture {
-    fixture_with_workspace(selected, counter, additional_clause, 1 << 20)
-}
-
-/// Produce the same admitted source with a separately named finite workspace
-/// for fixtures whose source closure is intentionally deep.
-pub fn fixture_with_workspace(
-    selected: &str,
-    counter: &'static str,
-    additional_clause: &str,
-    workspace_bytes: u64,
-) -> Fixture {
     let owner = crate::support::request_owner::RequestOwner::new();
     let target = MonitorTarget {
         counter: counter.to_owned(),
@@ -97,15 +86,7 @@ pub fn fixture_with_workspace(
         max_reading_gap: 100,
         max_activations: 8,
     };
-    fixture_for_with_workspace(
-        selected,
-        counter,
-        additional_clause,
-        "",
-        "ms",
-        &target,
-        workspace_bytes,
-    )
+    fixture_for(selected, counter, additional_clause, "", "ms", &target)
 }
 
 /// As [`fixture`], with extra unit declarations, the declared time unit of
@@ -118,35 +99,13 @@ pub fn fixture_for(
     time_unit: &str,
     target: &MonitorTarget,
 ) -> Fixture {
-    fixture_for_with_workspace(
+    try_fixture_for(
         selected,
         counter,
         additional_clause,
         extra_units,
         time_unit,
         target,
-        1 << 20,
-    )
-}
-
-/// As [`fixture_for`], with an explicit workspace ceiling for source admission.
-pub fn fixture_for_with_workspace(
-    selected: &str,
-    counter: &'static str,
-    additional_clause: &str,
-    extra_units: &str,
-    time_unit: &str,
-    target: &MonitorTarget,
-    workspace_bytes: u64,
-) -> Fixture {
-    try_fixture_for_with_workspace(
-        selected,
-        counter,
-        additional_clause,
-        extra_units,
-        time_unit,
-        target,
-        workspace_bytes,
     )
     .expect("actual final PlanRoot producer")
 }
@@ -160,33 +119,7 @@ pub fn try_fixture_for(
     time_unit: &str,
     target: &MonitorTarget,
 ) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
-    try_fixture_for_with_workspace(
-        selected,
-        counter,
-        additional_clause,
-        extra_units,
-        time_unit,
-        target,
-        1 << 20,
-    )
-}
-
-/// As [`try_fixture_for`], with an explicit workspace ceiling for source
-/// admission.
-pub fn try_fixture_for_with_workspace(
-    selected: &str,
-    counter: &'static str,
-    additional_clause: &str,
-    extra_units: &str,
-    time_unit: &str,
-    target: &MonitorTarget,
-    workspace_bytes: u64,
-) -> Result<Fixture, fsl_analyze::monitor_root::PlanRootRefusal> {
-    let owner = crate::support::request_owner::RequestOwner::with_cancel(
-        crate::support::request_owner::test_value_limits(),
-        Cancel::new(),
-        workspace_bytes,
-    );
+    let owner = crate::support::request_owner::RequestOwner::new();
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--locked", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -427,7 +360,7 @@ pub fn with_request(
 /// Explicit native read allowances shared by fixture construction and controls.
 pub fn read_limits() -> CheckedPackageReadLimits {
     CheckedPackageReadLimits {
-        bytes: 16 * 1024 * 1024,
+        bytes: 8 * 1024 * 1024,
         nodes: 100_000,
         edges: 1_000_000,
         occurrences: 1_000_000,
