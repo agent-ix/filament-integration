@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use filament_exact::{Integer, Rational};
+mod support;
+
+use filament_exact::{Integer, Rational, StorageBox};
 use filament_specification::{vectors_of, QualificationVector, TestCase};
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
@@ -181,6 +183,7 @@ fn planned_remainder(id: &str) -> Option<RowDispatch> {
 }
 
 fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
+    let owner = support::request_owner::RequestOwner::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}"
@@ -201,6 +204,8 @@ fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     ) {
         Ok(_) => panic!("the selected TC-187 admission control must refuse"),
         Err(refusal) => refusal,
@@ -209,6 +214,18 @@ fn assemble_refusal(declarations: &str) -> (String, AssemblyRefusal) {
 }
 
 fn assert_admission(vector: &QualificationVector, case: AdmissionCase) {
+    let owner = support::request_owner::RequestOwner::new();
+    let zero_scale = || {
+        let value = Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("bounded zero scale");
+        StorageBox::admitted(value, &owner.bounds, &owner.workspace)
+            .expect("bounded retained topology scale")
+    };
     let (declarations, fault, retained, cause, expected_fragment, selected_name) = match case {
         AdmissionCase::ZeroScale => (
             "dimension L; unit m : L = rational(1, 1); \
@@ -219,7 +236,7 @@ fn assert_admission(vector: &QualificationVector, case: AdmissionCase) {
                     name: "zero".to_owned(),
                     key: None,
                 },
-                TopologyRetained::Scale(Rational::from_integer(Integer::zero())),
+                TopologyRetained::Scale(zero_scale()),
             ],
             "invalid_package/invalid-value",
             "invalid-value",

@@ -68,8 +68,6 @@ pub struct TlLimits {
     pub max_support: u64,
     /// Returned ordered join causes (the later join).
     pub max_causes: u64,
-    /// Bridge visits, excluding work internal to the original owners.
-    pub max_work: u64,
 }
 
 impl Default for TlLimits {
@@ -81,7 +79,6 @@ impl Default for TlLimits {
             max_valuations: 16_777_216,
             max_support: 1_048_576,
             max_causes: 64,
-            max_work: 4_294_967_296,
         }
     }
 }
@@ -101,8 +98,6 @@ pub enum TlProjectionLimit {
     Support,
     /// Ordered causes.
     Causes,
-    /// Bridge visits.
-    Work,
 }
 
 impl TlProjectionLimit {
@@ -115,7 +110,6 @@ impl TlProjectionLimit {
             Self::Valuations => "temporal.correspondence.max_valuations",
             Self::Support => "temporal.correspondence.max_support",
             Self::Causes => "temporal.correspondence.max_causes",
-            Self::Work => "temporal.correspondence.max_work",
         }
     }
 }
@@ -135,8 +129,6 @@ pub struct TlProjectionUsage {
     pub support: u64,
     /// Emitted ordered join causes; zero before result joining.
     pub causes: u64,
-    /// Component visits actually charged before their actions.
-    pub work: u64,
 }
 
 /// Stable projection discriminator; original owner errors remain typed.
@@ -528,8 +520,7 @@ impl Budget {
         Ok(())
     }
 
-    /// Charge `count` units to `counter` (when named) and to work, before the
-    /// units are visited. The counter precedes work in FR-350's table order.
+    /// Charge a named route count before its items are visited.
     fn charge(
         &mut self,
         count: usize,
@@ -552,10 +543,6 @@ impl Budget {
             }
             *used += count;
         }
-        if self.usage.work.saturating_add(count) > self.limits.max_work {
-            return Err(limit(TlProjectionLimit::Work, self.limits.max_work));
-        }
-        self.usage.work += count;
         Ok(())
     }
 }
@@ -570,13 +557,9 @@ fn limit(counter: TlProjectionLimit, setting: u64) -> TlProjectionError {
 }
 
 /// Reject any interval the TL formula domain cannot preserve.
-fn check_intervals(
-    subject: &TemporalSubjectView<'_>,
-    budget: &mut Budget,
-) -> Result<(), TlProjectionError> {
-    use fsl_package::checked_views::FormulaOperation as Op;
+fn check_intervals(subject: &TemporalSubjectView<'_>) -> Result<(), TlProjectionError> {
     use fsl_package::CheckedOperationInterval as Interval;
-    budget.charge(subject.formula_graph().len(), None)?;
+    use fsl_package::checked_views::FormulaOperation as Op;
     for node in subject.formula_graph() {
         if !matches!(
             node.kind(),
@@ -624,6 +607,7 @@ pub fn project_tl<'a>(
     native: NativeProjectionInput<'a>,
     selection: TlProjectionSelection<'a>,
     limits: TlLimits,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValidatedTlProjection<'a>, TlProjectionError> {
     project_with(
         package,
@@ -633,6 +617,7 @@ pub fn project_tl<'a>(
         native,
         selection,
         Budget::new(limits),
+        context,
     )
 }
 
@@ -644,6 +629,7 @@ fn project_with<'a>(
     native: NativeProjectionInput<'a>,
     selection: TlProjectionSelection<'a>,
     mut budget: Budget,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValidatedTlProjection<'a>, TlProjectionError> {
     let limits = budget.limits;
     let facts = native::check(
@@ -654,8 +640,8 @@ fn project_with<'a>(
         native,
         selection,
         &mut budget,
+        context,
     )?;
-    budget.charge(package.source_map().len(), None)?;
     let source = positions::exactly_one(
         package.source_map().iter().filter(|entry| {
             entry.node_id == native.occurrence.node
@@ -664,13 +650,14 @@ fn project_with<'a>(
         }),
         TlProjectionError::NativePremise(TlProjectionPremise::Source),
     )?;
-    check_intervals(subject, &mut budget)?;
+    check_intervals(subject)?;
     let built = owners::construct(
         package,
         subject,
         classification,
         surrounding,
         selection,
+        context,
         &facts,
         &mut budget,
     )?;
@@ -742,6 +729,7 @@ pub fn read_tl_projection<'a>(
     bytes: &[u8],
     expected: ExpectedTlProjection<'a, '_>,
     limits: TlLimits,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValidatedTlProjection<'a>, TlProjectionError> {
     let mut budget = Budget::new(limits);
     budget.bytes(bytes.len())?;
@@ -753,6 +741,7 @@ pub fn read_tl_projection<'a>(
         expected.native,
         expected.selection,
         budget,
+        context,
     )?;
     if bytes != projection.bytes() {
         return Err(TlProjectionError::Correspondence);

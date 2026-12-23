@@ -5,11 +5,12 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::{
     check::PackageDeclarations,
     model::intake::SelectedModels,
-    value::{admit_ieee_profile, DefinitionRole},
+    value::{DefinitionRole, admit_ieee_profile},
 };
 
 /// Check the authored IEEE source with the selected IEEE profile admitted.
 pub fn checked(source: &str) -> CheckedPackage {
+    let owner = crate::support::request_owner::RequestOwner::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "scalar-operations"),
@@ -27,6 +28,8 @@ pub fn checked(source: &str) -> CheckedPackage {
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("original source assembles");
     declarations.ieee_profile = Some(

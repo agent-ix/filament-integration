@@ -300,23 +300,21 @@ serialize_native_fields!(
 serialize_native_fields!(
     QueryLimits,
     "Limits",
-    6,
+    5,
     max_input_bytes,
     max_members,
     max_arithmetic_steps,
-    max_work,
     max_state_bytes,
     max_output_bytes
 );
 serialize_native_fields!(
     QueryUsage,
     "Usage",
-    7,
+    6,
     input_bytes,
     members,
     occurrences,
     arithmetic_steps,
-    work,
     state_bytes,
     output_bytes
 );

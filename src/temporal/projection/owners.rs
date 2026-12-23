@@ -3,24 +3,24 @@
 
 use filament_mltl::syntax::{PropositionEntry, PropositionMapDocument, SyntaxArtifactLimits};
 use filament_mltl::tl::{
+    ClockBinding, ClockSample, ExactNumber, PositionHistoryDocument, PositionObservation,
     fixed_sample_instant,
     past::history,
     wire::{
         self, OwnerLimits, OwnerReadError, OwnerReadErrorCode, TraceDocument, TraceSchemaVersion,
     },
-    ClockBinding, ClockSample, ExactNumber, PositionHistoryDocument, PositionObservation,
 };
 use fsl_package::checked_views::{Classification, Closure, Target, TemporalSubjectView};
 use fsl_package::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
 use ix_trace_rs::implements;
 
 use super::super::{
-    construct_tl_formula, formula::check_serialized_size, TlFormulaComponent, TlFormulaError,
-    TlFormulaLimit, TlFormulaLimits,
+    TlFormulaComponent, TlFormulaError, TlFormulaLimit, TlFormulaLimits, construct_tl_formula,
+    formula::check_serialized_size,
 };
 use super::{
-    native::Facts, Budget, TlInput, TlProjectionError as Error, TlProjectionLimit as Limit,
-    TlProjectionPremise as Premise, TlProjectionSelection,
+    Budget, TlInput, TlProjectionError as Error, TlProjectionLimit as Limit,
+    TlProjectionPremise as Premise, TlProjectionSelection, native::Facts,
 };
 
 pub(super) struct Built {
@@ -108,7 +108,6 @@ pub(super) fn formula_error(error: TlFormulaError) -> Error {
             limit: match counter {
                 TlFormulaLimit::Bytes => Limit::Bytes,
                 TlFormulaLimit::Nodes => Limit::Nodes,
-                TlFormulaLimit::Work => Limit::Work,
             },
             value,
             setting,
@@ -125,6 +124,7 @@ pub(super) fn construct(
     classification: &Classification,
     surrounding: Closure,
     selection: TlProjectionSelection<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
     facts: &Facts<'_, '_>,
     budget: &mut Budget,
 ) -> Result<Built, Error> {
@@ -136,14 +136,12 @@ pub(super) fn construct(
         TlFormulaLimits {
             max_bytes: budget.limits.max_bytes,
             max_nodes: budget.limits.max_nodes,
-            // The bridge counts formula nodes as work itself, below.
-            max_work: u64::MAX,
         },
+        context,
     )
     .map_err(formula_error)?;
     budget.charge(formula.formula().nodes().len(), Some(Limit::Nodes))?;
     budget.bytes(formula.bytes().len())?;
-    budget.charge(formula.leaves().len(), None)?;
     let mut entries = Vec::new();
     for leaf in formula.leaves() {
         entries.push(PropositionEntry {
@@ -215,7 +213,7 @@ pub(super) fn construct(
                     unit: unit.to_string(),
                 },
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
-                    return Err(Error::NativePremise(Premise::Clock))
+                    return Err(Error::NativePremise(Premise::Clock));
                 }
             };
             let mut observations = Vec::with_capacity(instants.len());
@@ -234,7 +232,7 @@ pub(super) fn construct(
                         unit: unit.clone(),
                     }),
                     ClockBinding::Unsupported { .. } => {
-                        return Err(Error::NativePremise(Premise::Clock))
+                        return Err(Error::NativePremise(Premise::Clock));
                     }
                 };
                 observations.push(PositionObservation::new(position, values, sample));

@@ -3,8 +3,9 @@
 
 #[path = "support/tc187_p8_source.rs"]
 mod source;
+mod support;
 
-use filament_exact::{Cancel, ValueType};
+use filament_exact::ValueType;
 use fsl_foundation::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyLimits, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
@@ -120,6 +121,7 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
         source::HEADER
     );
     let second = format!("{}dimension B; unit ms : B = rational(1, 1);\nfunction f using v(d: Quantity<ms>): Boolean pure {{ true }}", source::HEADER);
+    let owner = support::request_owner::RequestOwner::new();
     let refusal = PackageDeclarations::assemble_units(
         "agent-ix/tc187-p8-linked".to_owned(),
         vec![
@@ -135,7 +137,8 @@ fn linked_duplicate_ms_units_expose_the_quantity_type_location_blocker() {
         SelectedModels::default(),
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect_err("duplicate units refuse the linked package");
     let [error, unresolved] = refusal.errors() else {

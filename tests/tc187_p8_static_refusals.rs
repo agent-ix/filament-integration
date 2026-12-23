@@ -3,27 +3,25 @@
 
 mod support;
 
-use filament_exact::{
-    IllTyped, IllTypedCause, Integer, LimitKind, Meter, Quantity, Rational, ScalarLimits,
-};
+use filament_exact::{IllTyped, IllTypedCause, Integer, Quantity, Rational};
 use filament_semantic_value::{
     checking::CheckingLimits,
     location::{ExpressionLocation, ExpressionOwner},
-    quantity::{evaluate_quantity_unit, QuantityOperation, QuantityRefusal, UnitTable},
+    quantity::{QuantityOperation, QuantityRefusal, UnitTable, evaluate_quantity},
     unit::{NominalUnitForm, Unit},
 };
-use filament_specification::{vectors_of, TestCase};
+use filament_specification::{TestCase, vectors_of};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_semantics::{
     check::{CheckCause, PackageDeclarations},
     model::{
         accounting::ModelNormalizationLimits,
-        intake::{admit_unit, SelectedModels},
+        intake::{SelectedModels, admit_unit},
     },
 };
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const LT: &str =
     "dimension L; dimension T; unit m : L = rational(1, 1); unit s : T = rational(1, 1);";
@@ -53,12 +51,15 @@ fn model_document() -> Vec<u8> {
 }
 
 fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, PackageDeclarations) {
+    let owner = support::request_owner::RequestOwner::new();
     let selection = if imported {
         "model M = \"acme/orders\";"
     } else {
         ""
     };
-    let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}");
+    let text = format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{selection}\n{declarations}\nfunction bad using v(): Boolean pure {{ {expression} = 1 m }}"
+    );
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "tc187-p8-refusals"),
@@ -73,8 +74,11 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
         let document = model_document();
         admit_unit(
             &forms.selections().models,
-            &package_input([document.as_slice()]).expect("model identity"),
+            &package_input([document.as_slice()], &owner.bounds, &owner.workspace)
+                .expect("model identity"),
             ModelNormalizationLimits::default(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("selected model admission")
     } else {
@@ -86,6 +90,8 @@ fn assemble(declarations: &str, expression: &str, imported: bool) -> (String, Pa
         forms,
         models,
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("source assembly");
     (text, assembled)
@@ -157,22 +163,6 @@ fn check(text: &str, package: PackageDeclarations, expression: &str, cause: IllT
     );
 }
 
-fn limits(allowance: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: allowance,
-        decimal_digits: allowance,
-        scale_expansion: allowance,
-        text_input_bytes: allowance,
-        text_scalars: allowance,
-        normalized_scalars: allowance,
-        unit_edges: allowance,
-        value_occurrences: allowance,
-        work_units: allowance,
-        result_units: allowance,
-        projection_bytes: allowance,
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Operator {
     Add,
@@ -201,36 +191,40 @@ fn native(
     operator: Operator,
     cause: IllTypedCause,
 ) {
-    let table = UnitTable::declared(&package.units);
-    let one = Rational::from_integer(Integer::one());
-    let a = Quantity::new(one.clone(), left.id());
-    let b = Quantity::new(one, right.id());
+    let owner = support::request_owner::RequestOwner::new();
+    let table = UnitTable::declared(&package.units, &owner.bounds, &owner.workspace)
+        .expect("declaration unit table admits under the request owner");
+    let a_value = Rational::from_parts(
+        &Integer::one(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("unit value admits");
+    let b_value = Rational::from_parts(
+        &Integer::one(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("unit value admits");
+    let a = Quantity::new(a_value, left.id());
+    let b = Quantity::new(b_value, right.id());
     let exponent = Integer::from(2_u64);
-    for allowance in [u64::MAX, 0] {
-        let a = table.resolve(&a).expect("original left unit ID");
-        let b = table.resolve(&b).expect("original right unit ID");
-        let operation = match operator {
-            Operator::Add => QuantityOperation::Add(a, b),
-            Operator::Subtract => QuantityOperation::Subtract(a, b),
-            Operator::Multiply => QuantityOperation::Multiply(a, b),
-            Operator::Divide => QuantityOperation::Divide(a, b),
-            Operator::Power => QuantityOperation::Power(a, &exponent),
-        };
-        let mut meter = Meter::new(limits(allowance));
-        assert_eq!(
-            evaluate_quantity_unit(operation, &mut meter),
-            Err(QuantityRefusal::IllTyped(IllTyped { cause })),
-            "{operator:?}, allowance {allowance}"
-        );
-        assert!(
-            meter.admitted_charges().is_empty(),
-            "{operator:?}: ordered charges"
-        );
-        assert_eq!(LimitKind::ALL.len(), 11);
-        for kind in LimitKind::ALL {
-            assert_eq!(meter.consumed(kind), 0, "{operator:?}: {kind:?}");
-        }
-    }
+    let a = table.resolve(&a).expect("original left unit ID");
+    let b = table.resolve(&b).expect("original right unit ID");
+    let operation = match operator {
+        Operator::Add => QuantityOperation::Add(a, b),
+        Operator::Subtract => QuantityOperation::Subtract(a, b),
+        Operator::Multiply => QuantityOperation::Multiply(a, b),
+        Operator::Divide => QuantityOperation::Divide(a, b),
+        Operator::Power => QuantityOperation::Power(a, &exponent),
+    };
+    assert_eq!(
+        evaluate_quantity(operation, &owner.bounds, &owner.workspace),
+        Err(QuantityRefusal::IllTyped(IllTyped { cause })),
+        "{operator:?}"
+    );
 }
 
 #[trace("FSpec-TC-187", "TC-108")]
@@ -256,7 +250,11 @@ fn incompatible_length_and_time_refuse_at_original_addition() {
 #[trace("FSpec-TC-187", "TC-108")]
 #[test]
 fn all_ten_affine_arithmetic_cases_refuse_before_value_charges() {
-    vector("U05", "Add, subtract, multiply, divide or raise a `degC`/`degF` value to a power", "`refused { code: ill_typed }` because nonzero-offset points have no implicit difference-unit arithmetic");
+    vector(
+        "U05",
+        "Add, subtract, multiply, divide or raise a `degC`/`degF` value to a power",
+        "`refused { code: ill_typed }` because nonzero-offset points have no implicit difference-unit arithmetic",
+    );
     for name in ["degC", "degF"] {
         for operator in [
             Operator::Add,
@@ -277,15 +275,26 @@ fn all_ten_affine_arithmetic_cases_refuse_before_value_charges() {
             } else {
                 (5, 9, 45967, 180)
             };
+            let owner = support::request_owner::RequestOwner::new();
             assert_eq!(
                 point.canonical().scale(),
-                &Rational::new(Integer::from(scale_n), Integer::from(scale_d))
-                    .expect("nonzero scale denominator")
+                &Rational::from_parts(
+                    &Integer::from(scale_n),
+                    &Integer::from(scale_d),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("nonzero scale denominator")
             );
             assert_eq!(
                 point.canonical().offset(),
-                &Rational::new(Integer::from(offset_n), Integer::from(offset_d))
-                    .expect("nonzero offset denominator")
+                &Rational::from_parts(
+                    &Integer::from(offset_n),
+                    &Integer::from(offset_d),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("nonzero offset denominator")
             );
             native(
                 &package,
@@ -329,7 +338,9 @@ fn same_named_base_dimensions_keep_distinct_actual_owners() {
     };
     assert_ne!(local.id(), imported.id());
     assert_ne!(local.dimension_node(), imported.dimension_node());
-    let table = UnitTable::declared(&package.units);
+    let owner = support::request_owner::RequestOwner::new();
+    let table = UnitTable::declared(&package.units, &owner.bounds, &owner.workspace)
+        .expect("declaration unit table admits under the request owner");
     for unit in [local, *imported] {
         let node = table
             .nominal_node(&unit.dimension_node())
@@ -354,11 +365,23 @@ fn same_named_base_dimensions_keep_distinct_actual_owners() {
         );
         assert_eq!(
             unit.canonical().scale(),
-            &Rational::from_integer(Integer::one())
+            &Rational::from_parts(
+                &Integer::one(),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("unit scale admits")
         );
         assert_eq!(
             unit.canonical().offset(),
-            &Rational::from_integer(Integer::zero())
+            &Rational::from_parts(
+                &Integer::zero(),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("unit offset admits")
         );
         assert_eq!(unit.root(), unit.key());
     }

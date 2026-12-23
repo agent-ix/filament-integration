@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public TC-187 document-order and transitive-dimension first refusals.
 
-use filament_exact::{Cancel, Integer, Rational};
-use filament_specification::{vectors_of, TestCase};
+use filament_exact::{Integer, Rational, StorageBox};
+use filament_specification::{TestCase, vectors_of};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyLimits, AssemblyRefusal, PackageDeclarations, TopologyFault,
@@ -10,6 +10,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
+
+#[path = "support/mod.rs"]
+mod support;
 
 const U11Q_INPUTS: &str = "Document 1 declares `dimension T;` and `unit z : T = 0;`; document 2 declares `dimension L;` and `unit u_self : L = 1 * u_self;`; the request lists document 1 before document 2; then the request lists document 2 before document 1";
 const U11Q_EXPECTED: &str = "the first run: `invalid_package`/`invalid-value` at `z` (`T` is processed first); the second run: `invalid_package`/`definition-cycle` retaining `u_self -> u_self` (`L` is processed first) (FR-142-AC-17)";
@@ -56,12 +59,15 @@ fn parsed_unit(identity: &str, source: &str) -> (RawSourceRef, fsl_forms::Parsed
 fn refusal(declarations: &str) -> (String, AssemblyRefusal) {
     let source = source(declarations);
     let (reference, unit) = parsed_unit("tc187-u11-transitive", &source);
+    let owner = support::request_owner::RequestOwner::new();
     let result = PackageDeclarations::assemble(
         reference,
         "agent-ix/tc187-u11-transitive".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     );
     (source, result.expect_err("first U11 defect must refuse"))
 }
@@ -94,7 +100,18 @@ fn zero_scale(name: &str) -> AssemblyCause {
                 name: name.to_owned(),
                 key: None,
             },
-            TopologyRetained::Scale(Rational::from_integer(Integer::zero())),
+            TopologyRetained::Scale({
+                let owner = support::request_owner::RequestOwner::new();
+                let value = Rational::from_parts(
+                    &Integer::zero(),
+                    &Integer::from(1_i64),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("zero scale admits");
+                StorageBox::admitted(value, &owner.bounds, &owner.workspace)
+                    .expect("zero scale retention admits")
+            }),
         ],
     }
 }
@@ -137,6 +154,7 @@ fn public_u11q_document_order_selects_the_first_documents_defect() {
             "invalid_package/definition-cycle",
         ),
     ] {
+        let owner = support::request_owner::RequestOwner::new();
         let assembled = PackageDeclarations::assemble_units(
             "agent-ix/tc187-u11-multidoc".to_owned(),
             vec![
@@ -146,7 +164,8 @@ fn public_u11q_document_order_selects_the_first_documents_defect() {
             SelectedModels::default(),
             Vec::new(),
             AssemblyLimits::default(),
-            &Cancel::new(),
+            &owner.bounds,
+            &owner.workspace,
         );
         let refusal = assembled.expect_err("the first listed document must refuse");
         assert_first("U11q", first.1, &refusal, cause, code, selected);

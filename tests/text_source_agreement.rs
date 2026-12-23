@@ -3,12 +3,12 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    admit_text, compare_text, ChargePoint, ComparisonOperator, IllTyped, IllTypedCause, Incomplete,
-    InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Text, TextPayload,
-    TextProfile, TextProvenance, TextType, Value,
+    ComparisonOperator, IllTyped, IllTypedCause, LimitKind, Outcome, Refusal, SemanticStop, Stop,
+    Text, TextProfile, TextProvenance, TextType, Value, ValueLimits, admit_text, compare_text,
+    text_from_str,
 };
 use filament_semantic_value::checking::CheckingLimits;
-use filament_specification::{vectors_of, QualificationVector, TestCase};
+use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -16,21 +16,23 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
-use std::num::NonZeroU64;
+#[path = "support/mod.rs"]
+mod support;
 
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+fn owner(limits: ValueLimits) -> support::request_owner::RequestOwner {
+    support::request_owner::RequestOwner::with_limits(limits)
+}
+
+fn limits() -> ValueLimits {
+    support::request_owner::test_value_limits()
+}
+
+fn text_length(text: &Text, owner: &support::request_owner::RequestOwner) -> u64 {
+    text.text_type()
+        .profile()
+        .length(text.retained(), &owner.bounds, &owner.workspace)
+        .expect("retained text length fits owner")
+}
 
 fn selected_vector(id: &str) -> &'static QualificationVector {
     // Branch-gating string comparison: only these explicit FSpec IDs own this slice.
@@ -67,10 +69,12 @@ fn codepoint_sequence(text: &str) -> String {
 }
 
 fn text(payload: &str, profile: TextProfile) -> Text {
-    admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+    let owner = support::request_owner::RequestOwner::new();
+    text_from_str(
+        payload,
         &TextType::new(0, 16, profile).expect("valid text bounds"),
-        &mut Meter::new(LIMITS),
+        &owner.bounds,
+        &owner.workspace,
     )
     .completed()
     .expect("both operands admit into the selected text type")
@@ -80,12 +84,13 @@ fn admit(
     payload: &str,
     bounds: (u64, u64),
     profile: TextProfile,
-    meter: &mut Meter,
+    owner: &support::request_owner::RequestOwner,
 ) -> Outcome<Text> {
-    admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+    text_from_str(
+        payload,
         &TextType::new(bounds.0, bounds.1, profile).expect("valid text bounds"),
-        meter,
+        &owner.bounds,
+        &owner.workspace,
     )
 }
 
@@ -125,12 +130,15 @@ fn checked_text_literal(
     .expect("S1 parses bounded Text");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds bounded Text");
+    let request = support::request_owner::RequestOwner::new();
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &request.bounds,
+        &request.workspace,
     )
     .expect("S3 assembles bounded Text");
     let checked = declarations
@@ -144,15 +152,20 @@ fn checked_text_literal(
             *refusals.remove(0).cause
         })?;
     let package = CheckedPackage::link(checked);
-    let mut meter = Meter::new(LIMITS);
+    let mut context = request.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("literal").expect("literal is an identifier"),
+            &QualifiedName::unqualified("literal", &request.bounds, &request.workspace)
+                .expect("literal is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut context,
         )
         .expect("S6a calls checked Text literal function");
+    assert!(
+        evaluation.location.is_none(),
+        "completed Text literal has no stop site"
+    );
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Text(value))) = evaluation.outcome
     else {
         panic!(
@@ -161,7 +174,6 @@ fn checked_text_literal(
         );
     };
     assert!(evaluation.losses.is_empty(), "Text literal has no loss");
-    assert_eq!(meter.admitted_charges()[0].point, ChargePoint::FunctionCall);
     Ok(value)
 }
 
@@ -197,9 +209,8 @@ fn checked_compare_with_limits(
     bounds: (u64, u64),
     left: &Text,
     right: &Text,
-    limits: ScalarLimits,
-    denial: Option<InjectedDenial>,
-) -> (Outcome<Value>, Meter) {
+    limits: ValueLimits,
+) -> filament_eval::Evaluation {
     let symbol = match operator {
         ComparisonOperator::Equal => "=",
         ComparisonOperator::Less => "<",
@@ -224,6 +235,7 @@ fn checked_compare_with_limits(
     .expect("S1 parses the text source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the text source");
+    let request = owner(limits);
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
@@ -231,6 +243,8 @@ fn checked_compare_with_limits(
             unit,
             SelectedModels::default(),
             Vec::new(),
+            &request.bounds,
+            &request.workspace,
         )
         .expect("S3 assembles the text source")
         .check(
@@ -240,35 +254,53 @@ fn checked_compare_with_limits(
         )
         .expect("S4 checks the text source"),
     );
-    let mut meter = Meter::new(limits);
-    if let Some(denial) = denial {
-        meter = meter.with_injected_denial(denial);
-    }
+    let mut context = request.eval_context();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("equal").expect("equal is an identifier"),
-            vec![Value::Text(left.clone()), Value::Text(right.clone())],
+            &QualifiedName::unqualified("equal", &request.bounds, &request.workspace)
+                .expect("equal is an identifier"),
+            vec![
+                Value::Text(
+                    admit_text(
+                        left.payload(),
+                        left.text_type(),
+                        &request.bounds,
+                        &request.workspace,
+                    )
+                    .completed()
+                    .expect("left Text fits owner"),
+                ),
+                Value::Text(
+                    admit_text(
+                        right.payload(),
+                        right.text_type(),
+                        &request.bounds,
+                        &request.workspace,
+                    )
+                    .completed()
+                    .expect("right Text fits owner"),
+                ),
+            ],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut context,
         )
         .expect("S6a calls the checked text function");
-    let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
+    let FamilyOutcome::Evaluated(_) = &evaluation.outcome else {
         panic!(
             "FSL did not reach text evaluation: {:?}",
             evaluation.outcome
         );
     };
     assert!(evaluation.losses.is_empty(), "text equality has no loss");
-    (outcome, meter)
+    evaluation
 }
 
 fn checked_equal_with_limits(
     profile: TextProfile,
     left: &Text,
     right: &Text,
-    limits: ScalarLimits,
-    denial: Option<InjectedDenial>,
-) -> (Outcome<Value>, Meter) {
+    limits: ValueLimits,
+) -> filament_eval::Evaluation {
     checked_compare_with_limits(
         ComparisonOperator::Equal,
         profile,
@@ -276,25 +308,34 @@ fn checked_equal_with_limits(
         left,
         right,
         limits,
-        denial,
     )
 }
 
-fn checked_equal(profile: TextProfile, left: &Text, right: &Text) -> (bool, Meter) {
-    let (outcome, meter) = checked_equal_with_limits(profile, left, right, LIMITS, None);
-    let Outcome::Completed(Value::Boolean(equal)) = outcome else {
-        panic!("FSL did not complete text equality: {outcome:?}");
+fn checked_equal(profile: TextProfile, left: &Text, right: &Text) -> bool {
+    let evaluation = checked_equal_with_limits(profile, left, right, limits());
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(equal))) = evaluation.outcome
+    else {
+        panic!(
+            "FSL did not complete text equality: {:?}",
+            evaluation.outcome
+        );
     };
-    (equal, meter)
+    equal
 }
 
 fn assert_agreement(profile: TextProfile, left: &str, right: &str, expected: bool) {
     let left = text(left, profile);
     let right = text(right, profile);
-    let (qsl_equal, qsl_meter) = checked_equal(profile, &left, &right);
-    let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = compare_text(ComparisonOperator::Equal, &left, &right, &mut runtime_meter)
-        .expect("same-profile text operands type-check");
+    let qsl_equal = checked_equal(profile, &left, &right);
+    let request = support::request_owner::RequestOwner::new();
+    let runtime = compare_text(
+        ComparisonOperator::Equal,
+        &left,
+        &right,
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("same-profile text operands type-check");
     let Outcome::Completed(runtime_equal) = runtime else {
         panic!("runtime did not complete text equality: {runtime:?}");
     };
@@ -304,23 +345,6 @@ fn assert_agreement(profile: TextProfile, left: &str, right: &str, expected: boo
     );
     assert_eq!(format!("{qsl_equal:?}"), format!("{runtime_equal:?}"));
     assert_eq!(qsl_equal, expected, "{profile:?} FSpec equality");
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges(),
-        "{profile:?} charge sequence"
-    );
-    for counter in LimitKind::ALL {
-        let call_work = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + call_work,
-            "{profile:?} {counter:?}"
-        );
-    }
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -421,9 +445,9 @@ fn tc186_t06_invalid_utf8_refuses_at_both_reader_boundaries() {
     )
     .expect_err("S1 rejects invalid UTF-8 before source parsing");
     assert_eq!(source_refusal.code, fsl_foundation::Code::InvalidUtf8);
-    let runtime_refusal = TextPayload::from_utf8(&bytes)
+    let runtime_refusal = std::str::from_utf8(&bytes)
         .expect_err("runtime payload reader rejects invalid UTF-8 before text admission");
-    assert_eq!(runtime_refusal.valid_up_to, 0);
+    assert_eq!(runtime_refusal.valid_up_to(), 0);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
@@ -440,12 +464,15 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
     let qsl_nfc = checked_text_literal((1, 1), TextProfile::Nfc, &composed_literal)
         .expect("S4 and S6a admit one normalized scalar");
     assert_eq!(qsl_nfc.retained(), composed);
-    assert_eq!(qsl_nfc.length(), 1);
+    let qsl_owner = support::request_owner::RequestOwner::new();
+    assert_eq!(text_length(&qsl_nfc, &qsl_owner), 1);
     assert_checked_text_literal_refusal((1, 1), TextProfile::BinaryUtf8, &composed, 2);
     assert_eq!(
         checked_text_literal((0, 0), TextProfile::Nfc, "\"\"")
             .expect("S4 and S6a admit empty Text")
-            .length(),
+            .retained()
+            .chars()
+            .count(),
         0
     );
     assert_checked_text_literal_refusal((0, 0), TextProfile::Nfc, "a", 1);
@@ -455,35 +482,59 @@ fn tc186_t04_t05_text_bounds_admit_and_refuse() {
             .retained(),
         "a"
     );
-    let admitted = admit(&composed, (1, 1), TextProfile::Nfc, &mut Meter::new(LIMITS))
+    let request = support::request_owner::RequestOwner::new();
+    let admitted = admit(&composed, (1, 1), TextProfile::Nfc, &request)
         .completed()
         .expect("one normalized scalar admits");
-    assert_eq!(admitted.length(), 1);
+    assert_eq!(text_length(&admitted, &request), 1);
     assert!(matches!(
         admit(
             &composed,
             (1, 1),
             TextProfile::BinaryUtf8,
-            &mut Meter::new(LIMITS)
+            &support::request_owner::RequestOwner::new()
         ),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
-        admit("", (0, 0), TextProfile::Nfc, &mut Meter::new(LIMITS))
-            .completed()
-            .expect("empty text admits")
-            .length(),
+        admit(
+            "",
+            (0, 0),
+            TextProfile::Nfc,
+            &support::request_owner::RequestOwner::new()
+        )
+        .completed()
+        .expect("empty text admits")
+        .retained()
+        .chars()
+        .count(),
         0
     );
     assert!(matches!(
-        admit("a", (0, 0), TextProfile::Nfc, &mut Meter::new(LIMITS)),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        admit(
+            "a",
+            (0, 0),
+            TextProfile::Nfc,
+            &support::request_owner::RequestOwner::new()
+        ),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
-        admit("a", (1, 1), TextProfile::Nfc, &mut Meter::new(LIMITS))
-            .completed()
-            .expect("exact bound admits")
-            .length(),
+        admit(
+            "a",
+            (1, 1),
+            TextProfile::Nfc,
+            &support::request_owner::RequestOwner::new()
+        )
+        .completed()
+        .expect("exact bound admits")
+        .retained()
+        .chars()
+        .count(),
         1
     );
 }
@@ -507,11 +558,15 @@ fn tc186_t06b_checked_text_values_agree_with_runtime_bytes() {
         .expect("S4 and S6a admit raw source Text");
     let escaped = checked_text_literal((2, 2), TextProfile::BinaryUtf8, escaped_spelling)
         .expect("S4 and S6a admit escaped source Text");
-    let runtime_payload = TextPayload::from_utf8(&[0xc3, 0xa9]).expect("valid runtime bytes");
-    let ty = TextType::new(2, 2, TextProfile::BinaryUtf8).expect("valid bounds");
-    let runtime = admit_text(&runtime_payload, &ty, &mut Meter::new(LIMITS))
-        .completed()
-        .expect("runtime bytes admit");
+    let request = support::request_owner::RequestOwner::new();
+    let runtime = text_from_str(
+        "é",
+        &TextType::new(2, 2, TextProfile::BinaryUtf8).expect("valid bounds"),
+        &request.bounds,
+        &request.workspace,
+    )
+    .completed()
+    .expect("runtime bytes admit");
     assert_eq!(
         raw.payload().provenance(),
         &TextProvenance::SourceLiteral(raw_spelling.into())
@@ -530,21 +585,28 @@ fn tc186_t06b_checked_text_values_agree_with_runtime_bytes() {
         ("raw/runtime", &raw, &runtime),
         ("escaped/runtime", &escaped, &runtime),
     ] {
-        let (qsl, qsl_meter) = checked_compare_with_limits(
+        let qsl = checked_compare_with_limits(
             ComparisonOperator::Equal,
             TextProfile::BinaryUtf8,
             (2, 2),
             left,
             right,
-            LIMITS,
-            None,
+            limits(),
         );
-        let mut runtime_meter = Meter::new(LIMITS);
-        let runtime_equal =
-            compare_text(ComparisonOperator::Equal, left, right, &mut runtime_meter)
-                .expect("same binary Text profile");
+        let request = support::request_owner::RequestOwner::new();
+        let runtime_equal = compare_text(
+            ComparisonOperator::Equal,
+            left,
+            right,
+            &request.bounds,
+            &request.workspace,
+        )
+        .expect("same binary Text profile");
         assert!(
-            matches!(&qsl, Outcome::Completed(Value::Boolean(true))),
+            matches!(
+                &qsl.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+            ),
             "{pair} checked FSL equality: {qsl:?}"
         );
         assert_eq!(
@@ -552,13 +614,12 @@ fn tc186_t06b_checked_text_values_agree_with_runtime_bytes() {
             Outcome::Completed(true),
             "{pair} RT equality"
         );
-        assert_meter_agreement(&qsl_meter, &runtime_meter);
     }
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
 #[test]
-fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
+fn tc186_t10_distinct_text_profiles_refuse() {
     let row = selected_vector("T10");
     // Branch-gating FSpec profile spelling: this row selects binary UTF-8.
     assert!(row.inputs.contains("binary-utf8"));
@@ -576,12 +637,15 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
     .expect("S1 parses mixed profiles");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds mixed profiles");
+    let request = support::request_owner::RequestOwner::new();
     let refusals = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &request.bounds,
+        &request.workspace,
     )
     .expect("S3 assembles mixed profiles")
     .check(
@@ -590,74 +654,56 @@ fn tc186_t10_distinct_text_profiles_refuse_before_charge() {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .expect_err("S4 refuses distinct text profiles");
-    assert!(refusals
-        .iter()
-        .any(|refusal| refusal.cause.code() == fsl_foundation::Code::IllTyped));
+    assert!(
+        refusals
+            .iter()
+            .any(|refusal| refusal.cause.code() == fsl_foundation::Code::IllTyped)
+    );
     let left = text("é", TextProfile::Nfc);
     let right = text("é", TextProfile::BinaryUtf8);
-    let mut meter = Meter::new(LIMITS);
+    let request = support::request_owner::RequestOwner::new();
     assert_eq!(
-        compare_text(ComparisonOperator::Equal, &left, &right, &mut meter),
+        compare_text(
+            ComparisonOperator::Equal,
+            &left,
+            &right,
+            &request.bounds,
+            &request.workspace
+        ),
         Err(IllTyped {
             cause: IllTypedCause::DistinctTextProfiles
         })
     );
-    assert!(meter.admitted_charges().is_empty());
-}
-
-const T11_LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 5,
-    text_scalars: 3,
-    normalized_scalars: 2,
-    unit_edges: 0,
-    value_occurrences: 2,
-    work_units: 6,
-    result_units: 1,
-    projection_bytes: 5,
-};
-
-const T14_LIMITS: ScalarLimits = ScalarLimits {
-    normalized_scalars: 0,
-    work_units: 3,
-    ..T11_LIMITS
-};
-
-fn assert_meter_agreement(qsl: &Meter, runtime: &Meter) {
-    assert_eq!(qsl.admitted_charges()[0].point, ChargePoint::FunctionCall);
-    assert_eq!(&qsl.admitted_charges()[1..], runtime.admitted_charges());
-    for kind in LimitKind::ALL {
-        assert_eq!(
-            qsl.consumed(kind),
-            runtime.consumed(kind) + u64::from(kind == LimitKind::WorkUnits),
-            "{kind:?}"
-        );
-    }
 }
 
 fn assert_order_agreement(id: &str, profile: TextProfile, left: &str, right: &str) {
     let left = text(left, profile);
     let right = text(right, profile);
-    let (qsl, qsl_meter) = checked_compare_with_limits(
+    let qsl = checked_compare_with_limits(
         ComparisonOperator::Less,
         profile,
         (0, 16),
         &left,
         &right,
-        LIMITS,
-        None,
+        limits(),
     );
-    let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = compare_text(ComparisonOperator::Less, &left, &right, &mut runtime_meter)
-        .expect("same-profile T12 operands type-check");
+    let request = support::request_owner::RequestOwner::new();
+    let runtime = compare_text(
+        ComparisonOperator::Less,
+        &left,
+        &right,
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("same-profile T12 operands type-check");
     assert!(
-        matches!(&qsl, Outcome::Completed(Value::Boolean(true))),
+        matches!(
+            &qsl.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+        ),
         "{id} FSL order: {qsl:?}"
     );
     assert_eq!(runtime, Outcome::Completed(true), "{id} runtime order");
-    assert_meter_agreement(&qsl_meter, &runtime_meter);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -670,176 +716,86 @@ fn tc186_t12_scalar_and_unsigned_utf8_order_agree() {
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc186_t11_nfc_exact_limits_and_named_denials_agree() {
-    let row = selected_vector("T11");
-    // Branch-gating FSpec charge-point spelling: this denial is authored.
-    assert!(row.inputs.contains("text.normalize-output"));
+fn tc186_t11_nfc_normalization_and_bounded_comparison_agree() {
+    selected_vector("T11");
     let (composed, decomposed) = t01_operands();
     let (left, right) = (
         text(&composed, TextProfile::Nfc),
         text(&decomposed, TextProfile::Nfc),
     );
-    let qsl_limits = ScalarLimits {
-        work_units: 7,
-        ..T11_LIMITS
-    };
-    let (qsl, qsl_meter) =
-        checked_equal_with_limits(TextProfile::Nfc, &left, &right, qsl_limits, None);
-    let mut runtime_meter = Meter::new(T11_LIMITS);
-    let runtime = compare_text(ComparisonOperator::Equal, &left, &right, &mut runtime_meter)
-        .expect("same profile");
-    assert!(matches!(qsl, Outcome::Completed(Value::Boolean(true))));
+    let qsl = checked_equal_with_limits(TextProfile::Nfc, &left, &right, limits());
+    let request = support::request_owner::RequestOwner::new();
+    let runtime = compare_text(
+        ComparisonOperator::Equal,
+        &left,
+        &right,
+        &request.bounds,
+        &request.workspace,
+    )
+    .expect("same profile");
+    assert!(matches!(
+        qsl.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+    ));
     assert_eq!(runtime, Outcome::Completed(true));
-    assert_meter_agreement(&qsl_meter, &runtime_meter);
-    let points: Vec<_> = runtime_meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .collect();
-    assert_eq!(
-        points,
-        [
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars,
-            ChargePoint::TextNormalizeInput,
-            ChargePoint::TextNormalizeOutput,
-            ChargePoint::TextNormalizeOutput,
-            ChargePoint::TextResultRetain,
-        ]
+    let bounded = ValueLimits {
+        value_occurrences: 1,
+        ..limits()
+    };
+    let qsl_stop = checked_equal_with_limits(TextProfile::Nfc, &left, &right, bounded);
+    let limited = owner(bounded);
+    let runtime_stop = compare_text(
+        ComparisonOperator::Equal,
+        &left,
+        &right,
+        &limited.bounds,
+        &limited.workspace,
+    )
+    .expect("same profile");
+    assert!(matches!(
+        qsl_stop.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            ..
+        }))
+    ));
+    assert!(
+        qsl_stop.location.is_some(),
+        "bounded FSL comparison retains its checked source site"
     );
-    for (kind, count) in [
-        (LimitKind::TextInputBytes, 5),
-        (LimitKind::TextScalars, 3),
-        (LimitKind::NormalizedScalars, 2),
-        (LimitKind::ValueOccurrences, 2),
-        (LimitKind::WorkUnits, 6),
-        (LimitKind::ResultUnits, 1),
-    ] {
-        assert_eq!(runtime_meter.consumed(kind), count, "{kind:?}");
-    }
-    let complete_charges = runtime_meter.admitted_charges().to_vec();
-    for (point, occurrence, prefix_len, normalized) in [
-        (ChargePoint::TextNormalizeOutput, 2, 4, 1),
-        (ChargePoint::TextResultRetain, 1, 5, 2),
-    ] {
-        let denial = InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero"),
-        };
-        let (qsl, qsl_meter) =
-            checked_equal_with_limits(TextProfile::Nfc, &left, &right, qsl_limits, Some(denial));
-        let mut runtime_meter = Meter::new(T11_LIMITS).with_injected_denial(denial);
-        let runtime = compare_text(ComparisonOperator::Equal, &left, &right, &mut runtime_meter)
-            .expect("same profile");
-        let Outcome::Incomplete(qsl_shortage) = qsl else {
-            panic!("FSL must stop at {point:?}: {qsl:?}");
-        };
-        let Outcome::Incomplete(runtime_shortage) = runtime else {
-            panic!("runtime must stop at {point:?}: {runtime:?}");
-        };
-        let runtime_work = u64::try_from(prefix_len).expect("T11 prefix fits u64");
-        assert_eq!(
-            runtime_shortage,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: runtime_work,
-                consumed: runtime_work,
-                next_charge: Integer::from(1_u64),
-                charge_point: point,
-            }
-        );
-        assert_eq!(
-            qsl_shortage,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: runtime_work + 1,
-                consumed: runtime_work + 1,
-                next_charge: Integer::from(1_u64),
-                charge_point: point,
-            }
-        );
-        assert_meter_agreement(&qsl_meter, &runtime_meter);
-        assert_eq!(
-            runtime_meter.admitted_charges(),
-            &complete_charges[..prefix_len],
-            "T11 stops at the authored prefix"
-        );
-        for kind in LimitKind::ALL {
-            let expected = match kind {
-                LimitKind::TextInputBytes => 5,
-                LimitKind::TextScalars => 3,
-                LimitKind::NormalizedScalars => normalized,
-                LimitKind::ValueOccurrences => 2,
-                LimitKind::WorkUnits => runtime_work,
-                _ => 0,
-            };
-            assert_eq!(
-                runtime_meter.consumed(kind),
-                expected,
-                "T11 {point:?} {kind:?}"
-            );
-        }
-    }
+    assert!(matches!(
+        runtime_stop,
+        Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            ..
+        })
+    ));
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc186_t14_non_normalizing_comparison_and_one_under_agree() {
-    let row = selected_vector("T14");
-    // Branch-gating FSpec limit spelling: this row authors the one-under case.
-    assert!(row.inputs.contains("work_units: 2"));
+fn tc186_t14_non_normalizing_comparison_and_size_stop_agree() {
+    selected_vector("T14");
     let (composed, decomposed) = t01_operands();
     for profile in [TextProfile::UnicodeScalars, TextProfile::BinaryUtf8] {
         let (left, right) = (text(&composed, profile), text(&decomposed, profile));
-        for work in [3, 2] {
-            let runtime_limits = ScalarLimits {
-                work_units: work,
-                ..T14_LIMITS
-            };
-            let qsl_limits = ScalarLimits {
-                work_units: work + 1,
-                ..T14_LIMITS
-            };
-            let (qsl, qsl_meter) =
-                checked_equal_with_limits(profile, &left, &right, qsl_limits, None);
-            let mut runtime_meter = Meter::new(runtime_limits);
-            let runtime =
-                compare_text(ComparisonOperator::Equal, &left, &right, &mut runtime_meter)
-                    .expect("same profile");
-            if work == 3 {
-                assert!(matches!(qsl, Outcome::Completed(Value::Boolean(false))));
-                assert_eq!(runtime, Outcome::Completed(false));
-            } else {
-                assert!(matches!(qsl, Outcome::Incomplete(Incomplete {
-                    limit_kind: LimitKind::WorkUnits, limit: 3, consumed: 3,
-                    next_charge, charge_point: ChargePoint::TextResultRetain,
-                }) if next_charge == Integer::from(1_u64)));
-                assert_eq!(
-                    runtime,
-                    Outcome::Incomplete(Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 2,
-                        consumed: 2,
-                        next_charge: Integer::from(1_u64),
-                        charge_point: ChargePoint::TextResultRetain,
-                    })
-                );
-            }
-            assert_meter_agreement(&qsl_meter, &runtime_meter);
-            assert_eq!(runtime_meter.consumed(LimitKind::NormalizedScalars), 0);
-            let points: Vec<_> = runtime_meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect();
-            assert_eq!(
-                points,
-                [ChargePoint::TextInputBytes, ChargePoint::TextDecodeScalars]
-                    .into_iter()
-                    .chain((work == 3).then_some(ChargePoint::TextResultRetain))
-                    .collect::<Vec<_>>()
-            );
-        }
+        let qsl = checked_equal_with_limits(profile, &left, &right, limits());
+        assert!(matches!(
+            qsl.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
+        ));
+        let bounded = ValueLimits {
+            value_occurrences: 1,
+            ..limits()
+        };
+        let qsl_stop = checked_equal_with_limits(profile, &left, &right, bounded);
+        assert!(matches!(
+            qsl_stop.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                ..
+            }))
+        ));
     }
 }
 
@@ -865,23 +821,38 @@ fn tc186_t13_normalized_length_controls_admission() {
             &decomposed,
             (1, 1),
             TextProfile::Nfc,
-            &mut Meter::new(LIMITS)
+            &support::request_owner::RequestOwner::new()
         )
         .completed()
         .expect("NFC normalizes to one scalar")
-        .length(),
+        .retained()
+        .chars()
+        .count(),
         1
     );
     for profile in [TextProfile::Nfd, TextProfile::UnicodeScalars] {
         assert!(matches!(
-            admit(&decomposed, (1, 1), profile, &mut Meter::new(LIMITS)),
-            Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+            admit(
+                &decomposed,
+                (1, 1),
+                profile,
+                &support::request_owner::RequestOwner::new()
+            ),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::TextLengthOutOfDomain { .. }
+            )))
         ));
     }
-    let nfd = admit(&composed, (2, 2), TextProfile::Nfd, &mut Meter::new(LIMITS))
-        .completed()
-        .expect("NFD normalizes to two scalars");
-    assert_eq!(nfd.length(), 2);
+    let nfd = admit(
+        &composed,
+        (2, 2),
+        TextProfile::Nfd,
+        &support::request_owner::RequestOwner::new(),
+    )
+    .completed()
+    .expect("NFD normalizes to two scalars");
+    let length_owner = support::request_owner::RequestOwner::new();
+    assert_eq!(text_length(&nfd, &length_owner), 2);
     assert_eq!(nfd.retained(), decomposed);
 }
 
@@ -895,166 +866,68 @@ fn tc186_t16_admission_limit_precedence_is_exact() {
     assert_checked_text_literal_refusal((1, 1), TextProfile::Nfd, &decomposed, 2);
     assert_checked_text_literal_refusal((1, 1), TextProfile::UnicodeScalars, &decomposed, 2);
     assert_checked_text_literal_refusal((1, 1), TextProfile::BinaryUtf8, &composed, 2);
-    let base = ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 3,
-        text_scalars: 2,
-        normalized_scalars: 2,
-        unit_edges: 0,
-        value_occurrences: 1,
-        work_units: 5,
-        result_units: 1,
-        projection_bytes: 3,
-    };
-    let scalar = ScalarLimits {
-        normalized_scalars: 0,
-        work_units: 2,
-        ..base
-    };
-    let binary = ScalarLimits {
-        text_input_bytes: 2,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        work_units: 1,
-        ..base
-    };
-    for (
-        payload,
-        profile,
-        limits,
-        expected_points,
-        denied,
-        expected,
-        denied_points,
-        denied_nonzero,
-    ) in [
+    let cases = [
         (
             &decomposed,
             TextProfile::Nfd,
-            base,
-            &[
-                ChargePoint::TextInputBytes,
-                ChargePoint::TextDecodeScalars,
-                ChargePoint::TextNormalizeInput,
-                ChargePoint::TextNormalizeOutput,
-                ChargePoint::TextNormalizeOutput,
-            ][..],
-            ScalarLimits {
+            ValueLimits {
                 normalized_scalars: 1,
-                ..base
+                ..limits()
             },
-            Incomplete {
-                limit_kind: LimitKind::NormalizedScalars,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(2_u64),
-                charge_point: ChargePoint::TextNormalizeOutput,
-            },
-            &[
-                ChargePoint::TextInputBytes,
-                ChargePoint::TextDecodeScalars,
-                ChargePoint::TextNormalizeInput,
-                ChargePoint::TextNormalizeOutput,
-            ][..],
-            &[
-                (LimitKind::TextInputBytes, 3),
-                (LimitKind::TextScalars, 2),
-                (LimitKind::NormalizedScalars, 1),
-                (LimitKind::ValueOccurrences, 1),
-                (LimitKind::WorkUnits, 4),
-            ][..],
+            LimitKind::NormalizedScalars,
         ),
         (
             &decomposed,
             TextProfile::UnicodeScalars,
-            scalar,
-            &[ChargePoint::TextInputBytes, ChargePoint::TextDecodeScalars][..],
-            ScalarLimits {
+            ValueLimits {
                 text_scalars: 1,
-                ..scalar
+                ..limits()
             },
-            Incomplete {
-                limit_kind: LimitKind::TextScalars,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: ChargePoint::TextDecodeScalars,
-            },
-            &[ChargePoint::TextInputBytes][..],
-            &[
-                (LimitKind::TextInputBytes, 3),
-                (LimitKind::ValueOccurrences, 1),
-                (LimitKind::WorkUnits, 1),
-            ][..],
+            LimitKind::TextScalars,
         ),
         (
             &composed,
             TextProfile::BinaryUtf8,
-            binary,
-            &[ChargePoint::TextInputBytes][..],
-            ScalarLimits {
+            ValueLimits {
                 text_input_bytes: 1,
-                ..binary
+                ..limits()
             },
-            Incomplete {
-                limit_kind: LimitKind::TextInputBytes,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: ChargePoint::TextInputBytes,
-            },
-            &[][..],
-            &[][..],
+            LimitKind::TextInputBytes,
         ),
-    ] {
-        let mut meter = Meter::new(limits);
-        assert!(matches!(
-            admit(payload, (1, 1), profile, &mut meter),
-            Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
-        ));
-        let points: Vec<_> = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect();
-        assert_eq!(points.as_slice(), expected_points);
-        let mut denied_meter = Meter::new(denied);
-        let denied_outcome = admit(payload, (1, 1), profile, &mut denied_meter);
-        let Outcome::Incomplete(record) = denied_outcome else {
-            panic!("T16 one-under admission must stop: {denied_outcome:?}");
-        };
-        assert_eq!(record, expected);
-        let actual_points: Vec<_> = denied_meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect();
-        assert_eq!(actual_points.as_slice(), denied_points);
-        for kind in LimitKind::ALL {
-            let expected = denied_nonzero
-                .iter()
-                .find_map(|(candidate, amount)| (*candidate == kind).then_some(*amount))
-                .unwrap_or(0);
-            assert_eq!(
-                denied_meter.consumed(kind),
-                expected,
-                "T16 {profile:?} {kind:?}"
-            );
-        }
+    ];
+    for (payload, profile, bound, expected) in cases {
+        let request = owner(bound);
+        assert!(
+            matches!(
+                admit(payload, (1, 1), profile, &request),
+                Outcome::Stopped(filament_exact::Stop::ValueLimit { limit, .. }) if limit == expected
+            ),
+            "T16 {profile:?} should stop on {expected:?}"
+        );
     }
+    let precedence = owner(ValueLimits {
+        text_input_bytes: 1,
+        normalized_scalars: 0,
+        ..limits()
+    });
+    assert!(
+        matches!(
+            admit(&composed, (1, 1), TextProfile::BinaryUtf8, &precedence),
+            Outcome::Stopped(filament_exact::Stop::ValueLimit {
+                limit: LimitKind::TextInputBytes,
+                ..
+            })
+        ),
+        "the earliest input-size bound owns the typed stop"
+    );
 }
 
 mod enum_rows {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{
-        ChargePoint, ComparisonOperator, IllTypedCause, LimitKind, Meter, Outcome, ScalarLimits,
-        Value,
-    };
+    use filament_exact::{ComparisonOperator, IllTypedCause, Outcome, Value, ValueLimits};
     use filament_semantic_value::checking::CheckingLimits;
-    use filament_semantic_value::enumeration::{compare_enum, EnumValue};
-    use filament_specification::{vectors_of, TestCase};
+    use filament_semantic_value::enumeration::{EnumValue, compare_enum};
+    use filament_specification::{TestCase, vectors_of};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use fsl_package::CheckedPackage;
@@ -1063,33 +936,9 @@ mod enum_rows {
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use ix_trace_rs::trace;
 
-    const UNBOUNDED: ScalarLimits = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-
-    const ZERO: ScalarLimits = ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 0,
-        work_units: 0,
-        result_units: 0,
-        projection_bytes: 0,
-    };
+    fn request() -> super::support::request_owner::RequestOwner {
+        super::support::request_owner::RequestOwner::new()
+    }
 
     fn selected_vector(id: &str) {
         // Branch-gating FSpec ID comparison: each enum row must be published exactly once.
@@ -1121,12 +970,15 @@ mod enum_rows {
         .expect("S1 parses enum source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds enum source");
+        let owner = request();
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             package_name.to_owned(),
             unit,
             SelectedModels::default(),
             Vec::new(),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("S3 assembles enum source")
     }
@@ -1143,7 +995,7 @@ mod enum_rows {
             .unwrap_or_else(|| panic!("admitted {} lacks {case}", binding.name))
     }
 
-    fn checked_true(body: &str) -> Meter {
+    fn checked_true(body: &str) {
         let package = CheckedPackage::link(
             assemble(body)
                 .check(
@@ -1153,13 +1005,15 @@ mod enum_rows {
                 )
                 .expect("S4 checks enum comparison"),
         );
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
+        let mut context = owner.eval_context();
         let evaluation = package
             .call(
-                &QualifiedName::unqualified("compare").expect("compare is an identifier"),
+                &QualifiedName::unqualified("compare", &owner.bounds, &owner.workspace)
+                    .expect("compare is an identifier"),
                 Vec::new(),
                 &ObjectEnvironment::default(),
-                &mut meter,
+                &mut context,
             )
             .expect("S6a calls checked enum function");
         let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) = evaluation.outcome
@@ -1170,7 +1024,6 @@ mod enum_rows {
             );
         };
         assert!(evaluation.losses.is_empty(), "enum comparison has no loss");
-        meter
     }
 
     fn checked_ill_typed(body: &str) {
@@ -1200,16 +1053,16 @@ mod enum_rows {
             panic!("T07 admits exactly two enum declarations");
         };
         assert_ne!(left.declaration.key(), right.declaration.key());
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
         let error = compare_enum(
             ComparisonOperator::Equal,
             member(left, "READY"),
             member(right, "READY"),
-            &mut meter,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect_err("distinct admitted declarations cannot compare");
         assert_eq!(error.cause, IllTypedCause::DistinctEnumDeclarations);
-        assert!(meter.admitted_charges().is_empty());
         checked_ill_typed(body);
     }
 
@@ -1229,28 +1082,17 @@ mod enum_rows {
         let [binding] = declarations.enums.as_slice() else {
             panic!("T08 admits one enum declaration");
         };
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
         let result = compare_enum(
             ComparisonOperator::Less,
             member(binding, "READY"),
             member(binding, "DONE"),
-            &mut meter,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("same ordered declaration compares");
         assert_eq!(result, Outcome::Completed(true));
-        let qsl_meter = checked_true(ordered);
-        assert_eq!(
-            qsl_meter.admitted_charges()[0].point,
-            ChargePoint::FunctionCall
-        );
-        assert_eq!(&qsl_meter.admitted_charges()[1..], meter.admitted_charges());
-        for counter in LimitKind::ALL {
-            let call_work = u64::from(counter == LimitKind::WorkUnits);
-            assert_eq!(
-                qsl_meter.consumed(counter),
-                meter.consumed(counter) + call_work
-            );
-        }
+        checked_true(ordered);
 
         let unordered = "enum A { READY, DONE }\n\
                          function compare using v(): Boolean pure { A::READY < A::DONE }";
@@ -1258,16 +1100,16 @@ mod enum_rows {
         let [binding] = declarations.enums.as_slice() else {
             panic!("T08 admits one unordered declaration");
         };
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
         let error = compare_enum(
             ComparisonOperator::Less,
             member(binding, "READY"),
             member(binding, "DONE"),
-            &mut meter,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect_err("unordered enum cannot be ordered");
         assert_eq!(error.cause, IllTypedCause::UnorderedEnumOrdering);
-        assert!(meter.admitted_charges().is_empty());
         checked_ill_typed(unordered);
     }
 
@@ -1281,16 +1123,16 @@ mod enum_rows {
         let old = &old.enums[0];
         let changed = &changed_owner.enums[0];
         assert_ne!(old.declaration.key(), changed.declaration.key());
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
         let error = compare_enum(
             ComparisonOperator::Equal,
             member(old, "READY"),
             member(changed, "READY"),
-            &mut meter,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect_err("a changed admitted declaration has a new identity");
         assert_eq!(error.cause, IllTypedCause::DistinctEnumDeclarations);
-        assert!(meter.admitted_charges().is_empty());
 
         for (difference, source) in [
             ("case set", "ordered enum A { READY, DONE, FAILED }"),
@@ -1303,12 +1145,13 @@ mod enum_rows {
                 changed.declaration.key(),
                 "{difference}: owner and qualified name still key the declaration"
             );
-            let mut meter = Meter::new(UNBOUNDED);
+            let owner = request();
             let error = compare_enum(
                 ComparisonOperator::Equal,
                 member(old, "READY"),
                 member(changed, "READY"),
-                &mut meter,
+                &owner.bounds,
+                &owner.workspace,
             )
             .expect_err("changed admitted enum content is a distinct declaration");
             assert_eq!(
@@ -1316,21 +1159,20 @@ mod enum_rows {
                 IllTypedCause::DistinctEnumDeclarations,
                 "{difference}"
             );
-            assert!(meter.admitted_charges().is_empty(), "{difference}");
         }
 
         let same = assemble("ordered enum A { READY, DONE }");
-        let mut meter = Meter::new(UNBOUNDED);
+        let owner = request();
         assert_eq!(
             compare_enum(
                 ComparisonOperator::Equal,
                 member(old, "READY"),
                 member(&same.enums[0], "READY"),
-                &mut meter,
+                &owner.bounds,
+                &owner.workspace,
             ),
             Ok(Outcome::Completed(true))
         );
-        assert!(!meter.admitted_charges().is_empty());
         checked_ill_typed(
             "ordered enum A { READY, DONE }\nordered enum B { READY, CLOSED }\n\
              function compare using v(): Boolean pure { A::READY = B::READY }",
@@ -1339,7 +1181,7 @@ mod enum_rows {
 
     #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
     #[test]
-    pub(super) fn tc186_t15_precedence_is_ill_typed_with_zero_limits_and_no_charge() {
+    pub(super) fn tc186_t15_precedence_is_ill_typed_before_value_bounds() {
         selected_vector("T15");
         let declarations = assemble("enum A { DONE, READY }\nenum B { READY }");
         let [a, b] = declarations.enums.as_slice() else {
@@ -1359,11 +1201,13 @@ mod enum_rows {
                 IllTypedCause::DistinctEnumDeclarations,
             ),
         ] {
-            let mut meter = Meter::new(ZERO);
-            let error = compare_enum(operator, left, right, &mut meter)
-                .expect_err("type refusal precedes every zero limit");
+            let owner = super::support::request_owner::RequestOwner::with_limits(ValueLimits {
+                value_occurrences: 0,
+                ..super::support::request_owner::test_value_limits()
+            });
+            let error = compare_enum(operator, left, right, &owner.bounds, &owner.workspace)
+                .expect_err("type refusal precedes the value bound");
             assert_eq!(error.cause, cause);
-            assert!(meter.admitted_charges().is_empty());
         }
         checked_ill_typed(
             "enum A { DONE, READY }\nfunction compare using v(): Boolean pure { A::READY < A::DONE }",
@@ -1388,12 +1232,12 @@ fn t_route(id: &str) -> fn() {
         "T07" => enum_rows::tc186_t07_cross_declaration_is_ill_typed_at_source_and_runtime,
         "T08" => enum_rows::tc186_t08_ordered_members_agree_and_unordered_order_refuses,
         "T09" => enum_rows::tc186_t09_changed_declaration_has_distinct_identity,
-        "T10" => tc186_t10_distinct_text_profiles_refuse_before_charge,
-        "T11" => tc186_t11_nfc_exact_limits_and_named_denials_agree,
+        "T10" => tc186_t10_distinct_text_profiles_refuse,
+        "T11" => tc186_t11_nfc_normalization_and_bounded_comparison_agree,
         "T12" => tc186_t12_scalar_and_unsigned_utf8_order_agree,
         "T13" => tc186_t13_normalized_length_controls_admission,
-        "T14" => tc186_t14_non_normalizing_comparison_and_one_under_agree,
-        "T15" => enum_rows::tc186_t15_precedence_is_ill_typed_with_zero_limits_and_no_charge,
+        "T14" => tc186_t14_non_normalizing_comparison_and_size_stop_agree,
+        "T15" => enum_rows::tc186_t15_precedence_is_ill_typed_before_value_bounds,
         "T16" => tc186_t16_admission_limit_precedence_is_exact,
         other => panic!("unrouted FSpec TC-186 T vector {other}"),
     }

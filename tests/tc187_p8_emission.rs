@@ -3,13 +3,15 @@
 
 #[path = "support/tc187_p8_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
 use filament_contract_ir::{CheckedNodeOwner, CheckedTerm, LiteralKind};
 use filament_exact::ValueType;
 use fsl_model_intake::package_input;
 use fsl_semantics::model::{accounting::ModelNormalizationLimits, intake::admit_unit};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn u33() {
     source::vector(
@@ -113,11 +115,19 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         source::UNITS,
     );
     let parsed = source::parsed("model-operation", &text);
-    let input = package_input([document.as_slice()]).expect("native model identity");
+    let request_owner = support::request_owner::RequestOwner::new();
+    let input = package_input(
+        [document.as_slice()],
+        &request_owner.bounds,
+        &request_owner.workspace,
+    )
+    .expect("native model identity");
     let models = admit_unit(
         &parsed.unit().selections().models,
         &input,
         ModelNormalizationLimits::default(),
+        &request_owner.bounds,
+        &request_owner.workspace,
     )
     .expect("native domain intake");
     let owner = models[0]
@@ -151,7 +161,12 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
     };
     assert_eq!(
         operation.parameters(),
-        &[("elapsed".to_owned(), expected.clone())]
+        &[(
+            "elapsed".to_owned(),
+            expected
+                .checked_copy(&request_owner.bounds, &request_owner.workspace)
+                .expect("parameter type copy admits"),
+        )]
     );
     let admitted = source::emitted(&checked, Some((MODEL, &document)));
     let nodes = &admitted.resolved_graph().nodes;
@@ -182,10 +197,14 @@ fn admitted_operation_parameter_names_the_original_ms_unit() {
         panic!("state clause application");
     };
     assert_eq!(operation.identity(), Some("filament.op.state.clause"));
-    let [CheckedTerm::Aggregate {
-        members: parameters,
-        ..
-    }, CheckedTerm::Reference { target: anchor }, _] = arguments.as_slice()
+    let [
+        CheckedTerm::Aggregate {
+            members: parameters,
+            ..
+        },
+        CheckedTerm::Reference { target: anchor },
+        _,
+    ] = arguments.as_slice()
     else {
         panic!("clause signature and original anchor: {arguments:?}");
     };

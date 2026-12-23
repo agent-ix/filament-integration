@@ -281,7 +281,6 @@ fn nested_expected_mutations_fail_whole_comparison_with_the_same_real_native_res
             "/business_evidence/observation/observation_id",
             json!("observation:foreign"),
         ),
-        ("usage", "/business_evidence/query_usage/work", json!(29)),
         (
             "transport",
             "/steps/0/reconciled/history/usage/transport_calls",

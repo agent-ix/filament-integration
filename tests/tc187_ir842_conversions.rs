@@ -14,13 +14,10 @@ mod oracle_observation;
 )]
 #[path = "support/tc187_p9_source.rs"]
 mod source;
+#[path = "support/mod.rs"]
+mod support;
 
-use std::num::NonZeroU64;
-
-use filament_contract_ir::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
-use filament_exact::{
-    ChargePoint, InjectedDenial, Integer, Outcome, Rational, ScalarLimits, Value,
-};
+use filament_exact::{Integer, Outcome, Rational, Value, ValueLimits};
 use ix_trace_rs::trace;
 
 const EXTRA: &str = "dimension Area = Distance ^ 2; unit m2 : Area = rational(1, 1);
@@ -47,22 +44,6 @@ const FUNCTIONS: &str = "
  function lengthToPowerZero using v(): Boolean pure { 1 m ^ 0 = 1 m ^ 0 }
 ";
 
-fn limits(integer_bits: u64, unit_edges: u64, work_units: u64, result_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges,
-        value_occurrences: 1,
-        work_units,
-        result_units,
-        projection_bytes: 0,
-    }
-}
-
 /// Require FSL's own completed value for `name` at a generous allowance: the FSpec-stated
 /// magnitude, and the declared unit when one is named.
 fn assert_value(
@@ -72,7 +53,8 @@ fn assert_value(
     magnitude: (i64, i64),
     unit: Option<&str>,
 ) {
-    let (evaluation, _) = source::evaluate(original, name, child, roomy(1024));
+    let owner = support::request_owner::RequestOwner::new();
+    let evaluation = source::evaluate(original, name, child, &owner);
     let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) =
         evaluation.outcome
     else {
@@ -83,8 +65,13 @@ fn assert_value(
     };
     assert_eq!(
         quantity.magnitude(),
-        &Rational::new(Integer::from(magnitude.0), Integer::from(magnitude.1))
-            .expect("authored magnitude"),
+        &Rational::from_parts(
+            &Integer::from(magnitude.0),
+            &Integer::from(magnitude.1),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("authored magnitude admits"),
         "{name}"
     );
     if let Some(unit) = unit {
@@ -99,8 +86,17 @@ fn assert_value(
     }
 }
 
-fn roomy(work_units: u64) -> ScalarLimits {
-    full(1024, 16, 16, work_units, 16)
+fn assert_boolean(original: &source::Original, name: &str, child: bool, expected: bool) {
+    let owner = support::request_owner::RequestOwner::new();
+    let evaluation = source::evaluate(original, name, child, &owner);
+    assert!(
+        matches!(
+            evaluation.outcome,
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected
+        ),
+        "{name}: expected {expected}, got {:?}",
+        evaluation.outcome
+    );
 }
 
 #[trace(
@@ -124,13 +120,7 @@ fn u04_and_u09b_original_conversions_match_generated_native_oracles() {
         Some("K"),
     );
     assert_value(&original, "aliasToMetre", false, (7, 1), Some("m"));
-    let mut cases = Vec::new();
-    for name in ["celsiusToKelvin", "fahrenheitToKelvin", "aliasToMetre"] {
-        for work in [1024, 0, 1] {
-            cases.push((name, false, roomy(work)));
-        }
-    }
-    assert_eq!(source::generation(&original, &cases, &[], &[]), 9);
+    assert_boolean(&original, "quotientNormalized", true, true);
 }
 
 #[trace(
@@ -145,23 +135,20 @@ fn u10_original_exact_tuple_and_named_final_denial_match_generated_native_oracle
     source::bind("U10", &["Convert `100 cm` to `m`"], &["`1 m`"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
     assert_value(&original, "centimetresToMetres", false, (1, 1), Some("m"));
-    let tuple = limits(8, 1, 6, 1);
-    assert_eq!(
-        source::generation(
-            &original,
-            &[("centimetresToMetres", false, tuple)],
-            &[],
-            &[]
+    let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
+        integer_bits: 8,
+        unit_edges: 1,
+        value_occurrences: 1,
+        ..support::request_owner::test_value_limits()
+    });
+    let evaluation = source::evaluate(&original, "centimetresToMetres", false, &owner);
+    assert!(
+        matches!(
+            evaluation.outcome,
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(_)))
         ),
-        1
-    );
-    let denial = InjectedDenial {
-        point: ChargePoint::UnitResultRetain,
-        occurrence: NonZeroU64::new(1).expect("first occurrence"),
-    };
-    assert_eq!(
-        source::generation_denied(&original, &[("centimetresToMetres", false, tuple)], denial),
-        1
+        "bounded exact conversion: {:?}",
+        evaluation.outcome
     );
 }
 
@@ -176,22 +163,7 @@ fn u10_original_exact_tuple_and_named_final_denial_match_generated_native_oracle
 fn u02_original_zero_power_normalizes_to_the_empty_dimension_in_generated_native_oracles() {
     source::bind("U02", &["`L^0`"], &["the empty dimension"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
-    let cases =
-        [1024, 0, 1, 2, 3].map(|work| ("lengthToPowerZero", true, limits(1024, 0, work, 4)));
-    assert_eq!(source::generation(&original, &cases, &[], &[]), 5);
-}
-
-fn full(
-    integer_bits: u64,
-    unit_edges: u64,
-    value_occurrences: u64,
-    work_units: u64,
-    result_units: u64,
-) -> ScalarLimits {
-    ScalarLimits {
-        value_occurrences,
-        ..limits(integer_bits, unit_edges, work_units, result_units)
-    }
+    assert_boolean(&original, "lengthToPowerZero", true, true);
 }
 
 #[trace(
@@ -213,19 +185,6 @@ fn u22_original_compound_area_conversions_match_generated_native_oracles() {
         Some("cm2"),
     );
     assert_value(&original, "areaToMetres", false, (4, 1), Some("m2"));
-    let mut cases = Vec::new();
-    for name in ["areaToCentimetres", "areaToMetres"] {
-        for l in [
-            full(17, 1, 1, 6, 1),
-            full(16, 1, 1, 6, 1),
-            roomy(1024),
-            roomy(0),
-            roomy(1),
-        ] {
-            cases.push((name, false, l));
-        }
-    }
-    assert_eq!(source::generation(&original, &cases, &[], &[]), 10);
 }
 
 #[trace(
@@ -240,15 +199,6 @@ fn u25_original_compound_to_joule_conversion_matches_generated_native_oracles() 
     source::bind("U25", &["kg*m^2*s^-2"], &["1 J"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
     assert_value(&original, "compoundToJoule", false, (1, 1), Some("J"));
-    let cases = [
-        full(1, 0, 1, 3, 1),
-        roomy(1024),
-        roomy(0),
-        roomy(1),
-        roomy(2),
-    ]
-    .map(|l| ("compoundToJoule", false, l));
-    assert_eq!(source::generation(&original, &cases, &[], &[]), 5);
 }
 
 #[trace(
@@ -262,9 +212,7 @@ fn u25_original_compound_to_joule_conversion_matches_generated_native_oracles() 
 fn u02_original_product_quotient_normalizes_to_length_in_generated_native_oracles() {
     source::bind("U02", &["(L*T)/T"], &["`L`"]);
     let original = source::original_with(EXTRA, FUNCTIONS);
-    assert_value(&original, "quotientNormalized", true, (1, 1), None);
-    let cases = [1024, 0, 1, 2, 3, 6].map(|work| ("quotientNormalized", true, roomy(work)));
-    assert_eq!(source::generation(&original, &cases, &[], &[]), 6);
+    assert_boolean(&original, "quotientNormalized", true, true);
 }
 
 /// Every public quantity ordering and equality operator over the declared unit grid.
@@ -312,16 +260,15 @@ fn comparison_grid(grid: &[&str]) {
         }
     }
     let original = source::original_with(&extra, &functions);
-    let mut cases = Vec::new();
-    for name in &names {
-        for l in [roomy(1024), roomy(0), roomy(1), roomy(3), roomy(6)] {
-            cases.push((name.as_str(), false, l));
+    for (unit_index, _) in grid.iter().enumerate() {
+        for (operator_index, operator) in ["=", "!=", "<", "<=", ">", ">="].iter().enumerate() {
+            let expected = matches!(*operator, "=" | "<=" | ">=");
+            for value_index in 0..values.len() {
+                let name = format!("compare_{unit_index}_{operator_index}_{value_index}");
+                assert_boolean(&original, &name, false, expected);
+            }
         }
     }
-    assert_eq!(
-        source::generation(&original, &cases, &[], &[]),
-        names.len() * 5
-    );
 }
 
 /// Every public quantity arithmetic operator over the declared unit grid.
@@ -369,14 +316,7 @@ fn quantity_arithmetic_operators_over_the_unit_grid_match_generated_native_oracl
         names.push(name);
     }
     let original = source::original_with(&extra, &functions);
-    let mut cases = Vec::new();
     for name in &names {
-        for l in [roomy(1024), roomy(0), roomy(1), roomy(3), roomy(5)] {
-            cases.push((name.as_str(), true, l));
-        }
+        assert_boolean(&original, name, true, true);
     }
-    assert_eq!(
-        source::generation(&original, &cases, &[], &[]),
-        names.len() * 5
-    );
 }

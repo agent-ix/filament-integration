@@ -4,18 +4,18 @@
 use std::collections::BTreeMap;
 
 use filament_contract_ir::{
-    read_checked_package, CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration,
-    TemporalForm,
+    CheckedNodeKind, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, ClockConfiguration, TemporalForm,
+    read_checked_package,
 };
 use filament_integration::temporal::NativeProjectionInput;
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, TraceBinding};
 use fsl_eval::temporal::{
-    evidence::{bound_atom_indices, native_atom_operands},
     Valuation,
+    evidence::{bound_atom_indices, native_atom_operands},
 };
 use fsl_package::checked_views::instance_bound_atoms;
-use fsl_package::checked_views::{mapping_support, temporal_subject, ClauseOccurrence, Closure};
+use fsl_package::checked_views::{ClauseOccurrence, Closure, mapping_support, temporal_subject};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 use crate::{
@@ -27,7 +27,10 @@ pub(super) fn declarations(body: &str) -> String {
     format!("temporal Due using t over (g: M::Gadget) clock \"model-steps\" on origin {{ {body} }}")
 }
 
-pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
+pub(super) fn package(
+    declarations: &str,
+    owner: &support::request_owner::RequestOwner,
+) -> (CheckedPackageV2, Vec<u8>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -37,7 +40,6 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
     let model =
         std::fs::read(support::fsl_root().join("tests/fixtures/spine-model.semantic-ir.json"))
             .expect("original model evidence");
-    let cancel = fsl_replay::Cancel::new();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &fsl_foundation::SourceIdentity::new("agent-ix", "test:temporal-binding-axes"),
@@ -45,14 +47,16 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
             bytes: source.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        &owner.cancel,
     )
     .expect("real temporal source stages");
     let models = fsl_replay::spine::select(
         parsed.value(),
-        &fsl_model_intake::package_input([model.as_slice()]).expect("original model input"),
+        &fsl_model_intake::package_input([model.as_slice()], &owner.bounds, &owner.workspace)
+            .expect("original model input"),
         ModelNormalizationLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("real selected model admission");
     let checked = fsl_replay::spine::check(
@@ -62,11 +66,17 @@ pub(super) fn package(declarations: &str) -> (CheckedPackageV2, Vec<u8>) {
             models.value(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            &owner.bounds,
+            &owner.workspace,
         ),
     )
     .expect("real semantic checking");
-    let graph = checked.value().package().checker_record().clone();
+    let graph = checked
+        .value()
+        .package()
+        .checker_record()
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("checker graph copies under request owner");
     let clocks = fsl_replay::spine::request_package_selections(
         &fsl_replay::spine::RequestClocks::new(BTreeMap::from([(
             "model-steps".to_owned(),
@@ -113,7 +123,7 @@ pub(super) fn with_source(
     test: impl FnOnce(Case<'_>),
 ) {
     projection_support::with_case("holds(true)", false, |base| {
-        let (package, package_bytes) = package(declarations);
+        let (package, package_bytes) = package(declarations, &base.owner);
         let mut selected: Option<ClauseOccurrence> = None;
         for (node, kind) in package
             .resolved_graph()
@@ -124,7 +134,14 @@ pub(super) fn with_source(
             if *kind != CheckedNodeKind::Temporal(TemporalForm::TemporalClause) {
                 continue;
             }
-            let subject = temporal_subject(&package, &node.node_id).expect("actual temporal view");
+            let subject = temporal_subject(
+                &package,
+                &node.node_id,
+                &base.owner.bounds,
+                &base.owner.workspace,
+            )
+            .expect("actual temporal view")
+            .expect("checked temporal view");
             for occurrence in subject.occurrences() {
                 if subject.name_of(occurrence) == Some(selected_name) {
                     assert!(
@@ -135,7 +152,14 @@ pub(super) fn with_source(
             }
         }
         let occurrence = selected.expect("authored occurrence exists");
-        let subject = temporal_subject(&package, &occurrence.node).expect("selected view");
+        let subject = temporal_subject(
+            &package,
+            &occurrence.node,
+            &base.owner.bounds,
+            &base.owner.workspace,
+        )
+        .expect("selected view")
+        .expect("checked temporal view");
         let classification = mapping_support(&subject, Closure::Complete).expect("classification");
         let mut request = base.native.request.clone();
         request.occurrence = Some(CheckedOccurrence {
@@ -158,11 +182,10 @@ pub(super) fn with_source(
             })
             .collect();
         let atoms = native_atom_operands(&subject);
-        let bound = bound_atom_indices(
-            subject.formula_graph(),
-            &instance_bound_atoms(&subject).unwrap(),
-        )
-        .unwrap();
+        let bound_atoms = instance_bound_atoms(&subject, &base.owner.bounds, &base.owner.workspace)
+            .expect("instance-bound atom extraction stops only under owner limits")
+            .expect("actual instance-bound atoms admitted");
+        let bound = bound_atom_indices(subject.formula_graph(), &bound_atoms).unwrap();
         request.positions[0].valuations.clear();
         request.positions[0].instance_valuations.clear();
         for (index, operand) in atoms.iter().enumerate() {
@@ -183,6 +206,7 @@ pub(super) fn with_source(
             }
         }
         test(Case {
+            owner: base.owner.clone(),
             package: &package,
             package_bytes: &package_bytes,
             subject: &subject,

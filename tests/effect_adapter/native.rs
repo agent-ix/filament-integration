@@ -6,7 +6,6 @@
 
 use super::*;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -14,14 +13,13 @@ use fsl_eval::simulation::model::{
     SubjectRunLimits,
 };
 use fsl_eval::simulation::protocol::{ProtocolState, ProtocolSystem, Sc};
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_package::NativeJoinBudget;
+use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
 use fsl_replay::shared_wire::{protocol_transition_wire, StateLocus};
 use fsl_semantics::model::observation::DocumentRef;
-use std::sync::{Arc, Mutex};
 
 pub(super) struct Walk<'system, 'model> {
     system: &'system ProtocolSystem<'model, Sc>,
+    owner: &'system support::request_owner::RequestOwner,
     state: ProtocolState<Sc>,
     definitions: Vec<Value>,
     pub(super) prefix: Vec<Value>,
@@ -32,9 +30,10 @@ impl Walk<'_, '_> {
     /// All state keys come from the selected successor, including control
     /// progress and registrations.
     pub(super) fn take(&mut self, step: &str, select: impl Fn(&Value) -> bool) -> Value {
+        let mut context = self.owner.eval_context();
         let (expansion, cut) = self
             .system
-            .successors_bounded(&self.state)
+            .successors_bounded(&self.state, &mut context)
             .expect("bounded expansion");
         assert_eq!(cut, Default::default());
         assert!(expansion.findings.is_empty());
@@ -51,7 +50,7 @@ impl Walk<'_, '_> {
             .unwrap_or_else(|| panic!("no enabled {step} at {}", self.prefix.len()));
         let key = self
             .system
-            .encoded_state_key(&next, self.system.identity_limits())
+            .encoded_state_key(&next, self.system.identity_limits(), &context)
             .unwrap();
         self.prefix
             .push(json!({"transition":transition,"post_state":StateLocus::from(&key)}));
@@ -77,12 +76,13 @@ impl Walk<'_, '_> {
 /// Use the same selected source, model and start document as the command
 /// caller. The only stepper is FSL's own source protocol system.
 pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_, '_>) -> R) -> R {
+    let owner = support::request_owner::RequestOwner::new();
     let dir = case.directory.path();
     let request = &case.request["request"];
     let mut compile = json!({"format":"native-compile/1","request":{
         "program":request["program"],"models":request["models"],
         "handoff":{"directory":"review-handoff","package_name":request["program"]["source"]["identity"],
-            "native_join":{"work_units":1_u64<<40,"storage":1_u64<<26}}
+            "native_join":{"storage":1_u64<<26}}
     }});
     if let Some(clocks) = request.get("clocks") {
         compile["request"]["clocks"] = clocks.clone();
@@ -116,13 +116,7 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
     let identity = IdentityLimits {
         input_bytes: 8_000_000,
     };
-    let input = ModelCheckInput::source(checked.checked()).with_reference_budget(
-        Arc::new(Mutex::new(NativeJoinBudget::new(
-            1_000_000_000,
-            1_000_000_000,
-        ))),
-        identity,
-    );
+    let input = ModelCheckInput::source(checked.checked());
     let simulation = ModelSimulationRequest {
         input,
         packages: checked.packages(),
@@ -139,19 +133,6 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
                 max_candidates: 1_000_000,
             },
             emit: checked.emit_limits(),
-            meter: ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
-            },
         },
     };
     let subject = ProtocolSubject {
@@ -174,15 +155,15 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
         capacities: vec![],
         memory: Default::default(),
     };
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("admit Counter");
-    let cancel = Cancel::new();
-    model.cancel_plan_with(&cancel);
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let mut context = owner.eval_context();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut context)
+        .expect("admit Counter");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut context)
         .expect("native Review")
         .with_identity_limits(identity);
     let state = system
         .initial_iter()
-        .next()
+        .next_with(&mut context)
         .expect("start")
         .expect("one Review instance");
     let definitions = checked
@@ -196,6 +177,7 @@ pub(super) fn with_review<R>(case: &fsl::Case, inspect: impl FnOnce(&mut Walk<'_
         .collect();
     inspect(&mut Walk {
         system: &system,
+        owner: &owner,
         state,
         definitions,
         prefix: vec![],

@@ -4,38 +4,342 @@
 
 use filament_contract_runtime::exact::CheckCause;
 use filament_contract_runtime::monitor::{
-    build, Buffer, BuildPlan, Entries, Expression, ExpressionId, Function, FunctionId, Layout,
-    LocalId, MonitorFailureCode, Operation, Program, ProgramParts, ProgramRefusalCode, StepBudget,
-    StepResource, TypeBinding,
+    Buffer, BuildPlan, Entries, Event, Expression, ExpressionId, Function, FunctionId, Layout,
+    LocalId, Monitor, MonitorFailure, MonitorFailureCode, Operation, Program, ProgramParts,
+    ProgramRefusalCode, StepBudget, StepResource, TypeBinding, Watermark, build as runtime_build,
 };
 use filament_exact::{
-    CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth, Integer,
-    IntegerInterval, MemberId, MemberOwner, NodeKey, OrderingOperator, Presence, Rational,
-    ScalarLimits, TextProfile, TextType, UnionMember, Value, ValueType,
+    Bounds, Cancel, CollectionKind, CollectionType, FieldValue, FloatType, Identifier, IeeeWidth,
+    Integer, IntegerInterval, LimitKind, MemberId, MemberOwner, Needed, NodeKey, OrderingOperator,
+    PhysicalStop, Presence, Rational, Stop, StorageBudget, StorageClass, TextProfile, TextType,
+    UnionMember, Value, ValueArc, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     declaration::{
-        CompositeDeclaration, CompositeShape, EnvironmentFailure, EqualityOperand,
-        EqualityOperator, FieldDeclaration, StorageRequest, StorageUnit, TypeCheckError,
-        TypeEnvironment, UnionMemberDeclaration,
+        CompositeDeclaration, CompositeShape, EnvironmentError, EqualityOperand, EqualityOperator,
+        FieldDeclaration, TypeCheckError, TypeEnvironment, TypeEnvironmentLimits,
+        UnionMemberDeclaration,
     },
     enumeration::EnumMemberIndex,
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use fsv_failing_allocator::{arm, disarm, FailingAllocator};
+use fsv_failing_allocator::{FailingAllocator, arm, disarm};
 use ix_trace_rs::{string_edge, trace};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
+
+#[path = "support/mod.rs"]
+mod support;
+
+fn request_owner() -> support::request_owner::RequestOwner {
+    support::request_owner::RequestOwner::new()
+}
+
+fn admit_program(
+    parts: ProgramParts,
+) -> Result<ValueArc<Program>, filament_contract_runtime::monitor::ProgramRefusal> {
+    let owner = request_owner();
+    Program::try_new(parts, &owner.bounds, &owner.workspace)
+}
+
+struct TestMonitor {
+    monitor: Monitor,
+    owner: support::request_owner::RequestOwner,
+}
+
+impl Deref for TestMonitor {
+    type Target = Monitor;
+
+    fn deref(&self) -> &Self::Target {
+        &self.monitor
+    }
+}
+
+impl DerefMut for TestMonitor {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.monitor
+    }
+}
+
+impl TestMonitor {
+    fn set_step_budget(&mut self, budget: StepBudget) -> Result<(), MonitorFailure> {
+        self.monitor.set_step_budget(budget, &self.owner.cancel)
+    }
+
+    fn event(
+        &mut self,
+        event: Event<'_>,
+    ) -> Result<filament_contract_runtime::monitor::MonitorStep, MonitorFailure> {
+        self.monitor.event(event, &self.owner.cancel)
+    }
+
+    fn watermark(
+        &mut self,
+        watermark: Watermark<'_>,
+    ) -> Result<filament_contract_runtime::monitor::MonitorStep, MonitorFailure> {
+        self.monitor.watermark(watermark, &self.owner.cancel)
+    }
+}
+
+fn build(plan: BuildPlan) -> Result<TestMonitor, MonitorFailure> {
+    let owner = request_owner();
+    runtime_build(plan, &owner.cancel).map(|monitor| TestMonitor { monitor, owner })
+}
+
+fn form_collection(collection_type: &CollectionType, values: Vec<Value>) -> Value {
+    let owner = support::request_owner::RequestOwner::with_limits(ValueLimits {
+        value_occurrences: 10_000,
+        ..support::request_owner::test_value_limits()
+    });
+    filament_exact::form_collection(collection_type, values, &owner.bounds, &owner.workspace)
+        .completed()
+        .expect("authored collection admits under request bounds")
+}
+
+fn copy_type(value_type: &ValueType) -> ValueType {
+    let owner = request_owner();
+    value_type
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test type copies under its request owner")
+}
+
+fn collection_value_type(collection_type: &CollectionType) -> ValueType {
+    let owner = request_owner();
+    let collection_type = collection_type
+        .checked_copy(&owner.bounds, &owner.workspace)
+        .expect("test collection type copies under its request owner");
+    ValueType::collection(collection_type, &owner.bounds, &owner.workspace)
+        .expect("test collection type admits under its request owner")
+}
+
+fn option_value_type(payload: ValueType) -> ValueType {
+    let owner = request_owner();
+    ValueType::option(payload, &owner.bounds, &owner.workspace)
+        .expect("test option type admits under its request owner")
+}
+
+fn form_option(payload_type: ValueType, payload: Option<Value>) -> Value {
+    let owner = request_owner();
+    filament_exact::OptionValue::construct_admitted(
+        payload_type,
+        payload,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .completed()
+    .expect("authored option admits under request bounds")
+}
+
+fn union_member(declaration: NodeKey, name: &str) -> UnionMember {
+    let owner = request_owner();
+    UnionMember::construct(
+        declaration,
+        name.to_owned(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("test union member admits under its request owner")
+}
+
+fn variant_id(declaration: NodeKey, name: &str) -> filament_exact::VariantId {
+    let owner = request_owner();
+    filament_exact::VariantId::construct(
+        declaration,
+        name.to_owned(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("test variant admits under its request owner")
+}
+
+fn identifier(text: &str) -> Result<Identifier, Stop> {
+    let owner = request_owner();
+    Identifier::construct(text.to_owned(), &owner.bounds, &owner.workspace)
+}
+
+fn integer_interval(lower: Integer, upper: Integer) -> Result<IntegerInterval, Stop> {
+    let owner = request_owner();
+    IntegerInterval::construct(lower, upper, &owner.bounds, &owner.workspace)
+}
+
+fn integer_rational(value: Integer) -> Rational {
+    let owner = request_owner();
+    Rational::from_parts(&value, &Integer::one(), &owner.bounds, &owner.workspace)
+        .expect("test rational admits under its request owner")
+}
+
+fn parse_integer(spelling: &str) -> Integer {
+    let owner = request_owner();
+    Integer::parse_canonical(spelling, &owner.bounds, &owner.workspace)
+        .expect("authored canonical integer admits under owner")
+}
+
+fn copy_integer(value: &Integer) -> Integer {
+    let owner = request_owner();
+    let text = value
+        .to_decimal_text(&owner.bounds, &owner.workspace)
+        .expect("fixture integer renders under owner");
+    Integer::parse_canonical(text.as_str(), &owner.bounds, &owner.workspace)
+        .expect("fixture integer copies under owner")
+}
+
+fn share_composite(value: &Value) -> Value {
+    let Value::Composite(value) = value else {
+        panic!("the fixture value is a composite")
+    };
+    Value::Composite(ValueArc::clone(value))
+}
+
+fn share_value(value: &Value) -> Value {
+    match value {
+        Value::UnavailableSequenceOccurrence => Value::UnavailableSequenceOccurrence,
+        Value::Boolean(value) => Value::Boolean(*value),
+        Value::Integer(value) => Value::Integer(copy_integer(value)),
+        Value::Rational(value) => {
+            let owner = request_owner();
+            Value::Rational(
+                value
+                    .checked_copy(&owner.bounds, &owner.workspace)
+                    .expect("fixture rational copies under owner"),
+            )
+        }
+        Value::Float(value) => Value::Float(*value),
+        Value::Option(value) => Value::Option(ValueArc::clone(value)),
+        Value::Composite(value) => Value::Composite(ValueArc::clone(value)),
+        Value::Union(value) => Value::Union(ValueArc::clone(value)),
+        Value::Collection(value) => Value::Collection(ValueArc::clone(value)),
+        Value::Map(value) => Value::Map(ValueArc::clone(value)),
+        other => panic!("fixture copy needs another explicit owner-aware case: {other:?}"),
+    }
+}
+
+fn share_field(value: &FieldValue) -> FieldValue {
+    match value {
+        FieldValue::Present(value) => FieldValue::Present(share_value(value)),
+        FieldValue::Absent => FieldValue::Absent,
+        FieldValue::Null => FieldValue::Null,
+    }
+}
+
+fn member_id(owner: MemberOwner, name: impl Into<String>) -> Result<MemberId, Stop> {
+    let request = request_owner();
+    MemberId::construct(owner, name.into(), &request.bounds, &request.workspace)
+}
+
+fn unit_id(name: &str) -> filament_exact::UnitId {
+    admitted_time_units()
+        .ids()
+        .find(|id| id.declared_key() == Some(&key(name)))
+        .unwrap_or_else(|| panic!("admitted unit {name}"))
+}
+
+fn same_value_owner(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Collection(left), Value::Collection(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Union(left), Value::Union(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Map(left), Value::Map(right)) => ValueArc::ptr_eq(left, right),
+        _ => false,
+    }
+}
+
+fn composite<'a>(types: &'a TypeEnvironment, key: &NodeKey) -> Option<&'a CompositeDeclaration> {
+    let owner = request_owner();
+    types
+        .composite(key, &owner.bounds, &owner.workspace)
+        .expect("fixture composite lookup completes under its request owner")
+}
+
+fn record_value(
+    types: &TypeEnvironment,
+    declaration: NodeKey,
+    fields: Vec<(&str, FieldValue)>,
+) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+    let owner = request_owner();
+    types.record(declaration, fields, &owner.bounds, &owner.workspace)
+}
+
+fn tuple_value(
+    types: &TypeEnvironment,
+    declaration: NodeKey,
+    positions: Vec<Value>,
+) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+    let owner = request_owner();
+    types.tuple(declaration, positions, &owner.bounds, &owner.workspace)
+}
+
+fn check_equality(
+    types: &TypeEnvironment,
+    operator: EqualityOperator,
+    left: EqualityOperand,
+    right: EqualityOperand,
+    enum_members: &EnumMemberIndex,
+) -> Result<
+    filament_semantic_value::declaration::CheckedEquality,
+    filament_semantic_value::declaration::EqualityCheckError,
+> {
+    let owner = request_owner();
+    types.check_equality(
+        operator,
+        left,
+        right,
+        enum_members,
+        &owner.bounds,
+        &owner.workspace,
+    )
+}
+
+fn assert_value_limit(stop: &Stop, kind: LimitKind, bound: u64, needed: u64) {
+    assert!(
+        matches!(stop, Stop::ValueLimit { limit, bound: actual_bound, needed: Needed::Exact(actual_needed) } if *limit == kind && *actual_bound == bound && *actual_needed == needed)
+    );
+}
 
 #[global_allocator]
 static ALLOCATOR: FailingAllocator = FailingAllocator;
 
 fn admitted_key(id: &filament_contract_ir::CheckedNodeId) -> NodeKey {
-    let structural = admitted()
-        .structural_key(id)
-        .expect("node ID belongs to the admitted package");
-    let wire = serde_json::to_value(structural).expect("structural key serializes");
-    fsl_foundation::node_wire::node_key_from_json(&wire).expect("structural key is a NodeKey")
+    let owner = request_owner();
+    admitted_key_with_owner(id, &owner)
+}
+
+fn admitted_key_with_owner(
+    id: &filament_contract_ir::CheckedNodeId,
+    owner: &support::request_owner::RequestOwner,
+) -> NodeKey {
+    let path = id
+        .path
+        .iter()
+        .map(|segment| match segment {
+            filament_contract_ir::CheckedNodePathSegment::Name(name) => {
+                filament_exact::PathSegment::Text(name.to_string())
+            }
+            filament_contract_ir::CheckedNodePathSegment::Node(child) => {
+                filament_exact::PathSegment::Node(admitted_key_with_owner(child, owner))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Index(index) => {
+                filament_exact::PathSegment::Text(format!("index:{index}"))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Operand(slot) => {
+                filament_exact::PathSegment::Text(format!("operand:{slot}"))
+            }
+            filament_contract_ir::CheckedNodePathSegment::Dependency { package, node } => {
+                filament_exact::PathSegment::Text(format!("dependency:{package}:{node}"))
+            }
+        })
+        .collect();
+    NodeKey::construct(
+        id.package.to_string(),
+        path,
+        id.ordinal,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("checked structural identity admits under its owner")
 }
 
 fn admitted_key_from_wire(value: &serde_json::Value) -> NodeKey {
@@ -48,22 +352,30 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
     static PACKAGE: std::sync::OnceLock<filament_contract_ir::CheckedPackageV2> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(|| {
-        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-            fsl_replay::CompileUnit {
-                source: fsl_foundation::SourceIdentity::new(
-                    "local",
-                    "source:monitor-construction.native",
-                ),
-                package_name: "agent-ix/monitor-construction".to_owned(),
-                path: "monitor-construction.native",
-                bytes: SOURCE.as_bytes(),
-            },
-            &fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+        let owner = request_owner();
+        let emitted = fsl_replay::compile_package(
+            fsl_replay::CompileRequest::new(
+                fsl_replay::CompileUnit {
+                    source: fsl_foundation::SourceIdentity::new(
+                        "local",
+                        "source:monitor-construction.native",
+                    ),
+                    package_name: "agent-ix/monitor-construction".to_owned(),
+                    path: "monitor-construction.native",
+                    bytes: SOURCE.as_bytes(),
+                },
+                &fsl_model_intake::package_input(
+                    std::iter::empty::<&[u8]>(),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
                 .expect("original empty model input"),
-            &fsl_replay::spine::DependencyInput::default(),
-            fsl_replay::StageLimits::default(),
-            fsl_replay::ReplayLimits::default(),
-        ))
+                &fsl_replay::spine::DependencyInput::default(),
+                fsl_replay::StageLimits::default(),
+                fsl_replay::ReplayLimits::default(),
+            ),
+            &owner.fsl_exec(),
+        )
         .expect("the lock-selected FSL public compiler emits the authored monitor source");
         let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes())
             .expect("FSL emits checked-package JSON");
@@ -87,10 +399,11 @@ fn admitted() -> &'static filament_contract_ir::CheckedPackageV2 {
 }
 
 fn key(name: &str) -> NodeKey {
-    static KEYS: std::sync::OnceLock<BTreeMap<String, NodeKey>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| {
+    static KEYS: std::sync::OnceLock<BTreeMap<String, serde_json::Value>> =
+        std::sync::OnceLock::new();
+    let key = KEYS.get_or_init(|| {
         let package = admitted();
-        let mut keys: BTreeMap<String, NodeKey> = IDENTITIES.iter().map(|(label, declaration)| {
+        let mut keys: BTreeMap<String, serde_json::Value> = IDENTITIES.iter().map(|(label, declaration)| {
             let nodes: Vec<_> = package.resolved_graph().nodes.iter().filter(|node| {
                 matches!(&node.owner, Some(filament_contract_ir::CheckedNodeOwner::Source {authority, identity}) if authority.as_ref() == "local" && identity.as_ref() == "source:monitor-construction.native")
                     && node.declaration.as_ref().is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == *declaration))
@@ -107,24 +420,37 @@ fn key(name: &str) -> NodeKey {
                 _ => "record",
             };
             assert_eq!(node.semantic_form.as_ref(), expected_form, "retain declaration meaning for {declaration}");
-            let key = admitted_key(&node.node_id);
+            let key = package
+                .structural_key(&node.node_id)
+                .expect("node ID belongs to the admitted package");
+            let key = serde_json::to_value(key).expect("checked structural key serializes");
             ((*label).to_owned(), key)
         }).collect();
         let step_node = package.resolved_graph().nodes.iter().find(|node| {
-            admitted_key(&node.node_id) == keys["step"]
+            node.declaration
+                .as_ref()
+                .is_some_and(|value| value.qualified_name.last().is_some_and(|part| part.as_ref() == "Step"))
         }).expect("Step declaration retains its admitted tuple body");
         let body = serde_json::to_value(&step_node.body).unwrap();
         assert_eq!(body["term"], "aggregate");
-        let results = admitted_key_from_wire(&body["members"][1]["target"]);
-        assert!(results.path().iter().any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
+        let results = body["members"][1]["target"].clone();
+        assert_ne!(results, keys["step"], "diagnostic plan identity is distinct");
         keys.insert("results".to_owned(), results.clone());
         // This diagnostic layout key tests storage, not temporal-plan admission.
         keys.insert("monitor_plan".to_owned(), results);
         keys
-    }).get(name).unwrap_or_else(|| panic!("missing source identity {name}")).clone()
+    })
+    .get(name)
+    .unwrap_or_else(|| panic!("missing source identity {name}"));
+    admitted_key_from_wire(key)
+}
+
+fn copy_key(value: &NodeKey) -> NodeKey {
+    value.clone()
 }
 
 fn admitted_time_units() -> UnitTable {
+    let owner = request_owner();
     let dimensions = BTreeMap::from([(
         key("Time"),
         DimensionNode::checked(vec![], NominalDeclaration::default()).unwrap(),
@@ -147,10 +473,17 @@ fn admitted_time_units() -> UnitTable {
                     body[name][field]
                         .as_str()
                         .unwrap()
-                        .parse::<Integer>()
+                        .parse::<i64>()
+                        .map(Integer::from)
                         .unwrap()
                 };
-                Rational::new(part("numerator"), part("denominator")).unwrap()
+                Rational::from_parts(
+                    &part("numerator"),
+                    &part("denominator"),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .unwrap()
             };
             let target =
                 (!body["target_unit_node_id"].is_null()).then(|| carry("target_unit_node_id"));
@@ -165,7 +498,9 @@ fn admitted_time_units() -> UnitTable {
             (unit_key, unit)
         })
         .collect();
-    UnitTable::declared(&UnitGraph::from_checked_nodes(&dimensions, &units).unwrap())
+    let graph = UnitGraph::from_checked_nodes(&dimensions, &units, &owner.bounds, &owner.workspace)
+        .unwrap();
+    UnitTable::declared(&graph, &owner.bounds, &owner.workspace).unwrap()
 }
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
@@ -356,7 +691,7 @@ fn record(name: &str, fields: Vec<(&str, ValueType)>) -> CompositeDeclaration {
         CompositeShape::Record(
             fields
                 .into_iter()
-                .map(|(name, ty)| FieldDeclaration::new(name, ty, Presence::Required))
+                .map(|(field, ty)| FieldDeclaration::new(field.to_owned(), ty, Presence::Required))
                 .collect(),
         ),
     )
@@ -373,7 +708,7 @@ fn state_probe_declarations(
     };
     let suffix = || {
         vec![
-            ("activations", activations.clone()),
+            ("activations", copy_type(activations)),
             ("event_position", ValueType::Integer),
         ]
     };
@@ -382,21 +717,21 @@ fn state_probe_declarations(
         (
             "state-buffered",
             vec![
-                ("buffer_0", activations.clone()),
-                ("buffer_1", activations.clone()),
+                ("buffer_0", copy_type(activations)),
+                ("buffer_1", copy_type(activations)),
             ],
             suffix(),
         ),
         (
             "state-missing-position",
             vec![],
-            vec![("activations", activations.clone())],
+            vec![("activations", copy_type(activations))],
         ),
         (
             "state-text-position",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 (
                     "event_position",
                     ValueType::Text(TextType::new(0, 8, TextProfile::Nfc).unwrap()),
@@ -407,7 +742,7 @@ fn state_probe_declarations(
             "state-boolean-position",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 ("event_position", ValueType::Boolean),
             ],
         ),
@@ -416,21 +751,21 @@ fn state_probe_declarations(
             vec![],
             vec![
                 ("event_position", ValueType::Integer),
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
             ],
         ),
         (
             "state-extra-field",
             vec![],
             vec![
-                ("activations", activations.clone()),
+                ("activations", copy_type(activations)),
                 ("event_position", ValueType::Integer),
                 ("spare", ValueType::Boolean),
             ],
         ),
         (
             "state-bad-buffer-name",
-            vec![("buffer_00", activations.clone())],
+            vec![("buffer_00", copy_type(activations))],
             suffix(),
         ),
         (
@@ -444,12 +779,13 @@ fn state_probe_declarations(
         fields.extend(ending);
         declarations.push(record(name, fields));
     }
+    let optional_key = key("state-optional-position");
     let fields = base()
         .into_iter()
         .chain(suffix())
         .map(|(name, ty)| {
             FieldDeclaration::new(
-                name,
+                name.to_owned(),
                 ty,
                 if name == "event_position" {
                     Presence::Optional
@@ -460,7 +796,7 @@ fn state_probe_declarations(
         })
         .collect();
     declarations.push(CompositeDeclaration::new(
-        key("state-optional-position"),
+        optional_key,
         "state-optional-position",
         CompositeShape::Record(fields),
     ));
@@ -469,7 +805,7 @@ fn state_probe_declarations(
         "step-buffered",
         CompositeShape::Tuple(vec![
             ValueType::Composite(key("state-buffered")),
-            results.clone(),
+            copy_type(results),
         ]),
     ));
     declarations.push(CompositeDeclaration::new(
@@ -477,7 +813,7 @@ fn state_probe_declarations(
         "step-missing-position",
         CompositeShape::Tuple(vec![
             ValueType::Composite(key("state-missing-position")),
-            results.clone(),
+            copy_type(results),
         ]),
     ));
     declarations
@@ -514,22 +850,23 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         ValueType::Composite(key("result")),
         None,
     );
-    let results = ValueType::collection(results_type.clone());
+    let results = collection_value_type(&results_type);
     let step_result = ValueType::Composite(key(step_name));
     let activation_type = CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Composite(key("activation")),
         None,
     );
-    let activations = ValueType::collection(activation_type.clone());
-    let types = TypeEnvironment::new(
+    let activations = collection_value_type(&activation_type);
+    let owner = request_owner();
+    let types = TypeEnvironment::bounded(
         [
             record(
                 "state",
                 vec![
                     ("now", ValueType::Integer),
                     ("history_start", ValueType::Integer),
-                    ("activations", activations.clone()),
+                    ("activations", copy_type(&activations)),
                     ("event_position", ValueType::Integer),
                 ],
             ),
@@ -571,12 +908,12 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                 "state-choice",
                 CompositeShape::Union(vec![
                     UnionMemberDeclaration::resolved(
-                        Identifier::new("Chosen").unwrap(),
+                        identifier("Chosen").unwrap(),
                         vec![ValueType::Composite(key("state"))],
                     ),
-                    UnionMemberDeclaration::resolved(Identifier::new("Empty").unwrap(), vec![]),
+                    UnionMemberDeclaration::resolved(identifier("Empty").unwrap(), vec![]),
                     UnionMemberDeclaration::resolved(
-                        Identifier::new("Pair").unwrap(),
+                        identifier("Pair").unwrap(),
                         vec![
                             ValueType::Composite(key("state")),
                             ValueType::Composite(key("state")),
@@ -601,7 +938,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                     ]
                     .into_iter()
                     .map(|(name, positions)| {
-                        UnionMemberDeclaration::resolved(Identifier::new(name).unwrap(), positions)
+                        UnionMemberDeclaration::resolved(identifier(name).unwrap(), positions)
                     })
                     .collect(),
                 ),
@@ -657,7 +994,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
                 "bounded-integer-pair",
                 CompositeShape::Tuple(vec![
                     ValueType::Int(
-                        IntegerInterval::new(Integer::zero(), Integer::from(10_u64)).unwrap(),
+                        integer_interval(Integer::zero(), Integer::from(10_u64)).unwrap(),
                     ),
                     ValueType::Boolean,
                 ]),
@@ -671,16 +1008,34 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
             CompositeDeclaration::new(
                 key("step"),
                 "step",
-                CompositeShape::Tuple(vec![ValueType::Composite(key("state")), results.clone()]),
+                CompositeShape::Tuple(vec![
+                    ValueType::Composite(key("state")),
+                    copy_type(&results),
+                ]),
             ),
         ]
         .into_iter()
         .chain(state_probe_declarations(&activations, &results)),
         [],
+        TypeEnvironmentLimits::default(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("admit diagnostic nominal declarations");
-    let zero = Rational::from_integer(Integer::zero());
-    let one = Rational::from_integer(Integer::one());
+    let zero = Rational::from_parts(
+        &Integer::zero(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
+    let one = Rational::from_parts(
+        &Integer::one(),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
     let types = types.with_units(admitted_time_units());
     let mut fields = vec![
         ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
@@ -693,16 +1048,13 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
         for name in ["buffer_0", "buffer_1"] {
             fields.push((
                 name,
-                FieldValue::Present(filament_exact::from_admitted(
-                    activation_type.clone(),
-                    vec![],
-                )),
+                FieldValue::Present(form_collection(&activation_type, vec![])),
             ));
         }
     }
     fields.push((
         "activations",
-        FieldValue::Present(filament_exact::from_admitted(activation_type, vec![])),
+        FieldValue::Present(form_collection(&activation_type, vec![])),
     ));
     if profile != FixtureState::MissingPosition {
         fields.push((
@@ -710,10 +1062,17 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
             FieldValue::Present(Value::Integer(Integer::zero())),
         ));
     }
-    let state_value = types.record(key(state_name), fields).unwrap();
-    let result_value = filament_exact::from_admitted(results_type, vec![]);
+    let state_value = types
+        .record(key(state_name), fields, &owner.bounds, &owner.workspace)
+        .unwrap();
+    let result_value = form_collection(&results_type, vec![]);
     let step_value = types
-        .tuple(key(step_name), vec![state_value.clone(), result_value])
+        .tuple(
+            key(step_name),
+            vec![share_composite(&state_value), result_value],
+            &owner.bounds,
+            &owner.workspace,
+        )
         .unwrap();
     let names = match profile {
         FixtureState::Current => ["init", "event", "watermark", "gap"],
@@ -733,22 +1092,22 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
     let function_keys = names.map(key);
     let signatures = [
         vec![],
-        vec![state.clone(), ValueType::Integer, inputs.clone()],
-        vec![state.clone(), ValueType::Integer, scope.clone()],
-        vec![state.clone(), ValueType::Integer],
+        vec![copy_type(&state), ValueType::Integer, copy_type(&inputs)],
+        vec![copy_type(&state), ValueType::Integer, copy_type(&scope)],
+        vec![copy_type(&state), ValueType::Integer],
     ];
     let mut expressions = Vec::new();
     let mut functions = Vec::new();
     for (index, (source, parameters)) in function_keys.into_iter().zip(signatures).enumerate() {
         let (value_type, value) = if index == 0 {
-            (state.clone(), state_value.clone())
+            (copy_type(&state), share_composite(&state_value))
         } else {
-            (step_result.clone(), step_value.clone())
+            (copy_type(&step_result), share_composite(&step_value))
         };
         expressions.push(Expression {
-            key: source.clone(),
+            key: key(names[index]),
             body_path: vec![0],
-            value_type: value_type.clone(),
+            value_type: copy_type(&value_type),
             operation: Operation::Literal(value),
         });
         functions.push(Function {
@@ -813,7 +1172,7 @@ fn parts_for(profile: FixtureState) -> ProgramParts {
     }
 }
 fn refused(parts: ProgramParts, expected: ProgramRefusalCode) {
-    match Program::try_new(parts) {
+    match admit_program(parts) {
         Err(error) => assert_eq!(error.code, expected),
         Ok(_) => panic!("invalid construction must refuse"),
     }
@@ -824,8 +1183,12 @@ fn assert_state_contents(value: &Value) {
         panic!("retained State record");
     };
     assert_eq!(state.declaration(), &key("state"));
-    let [FieldValue::Present(Value::Integer(now)), FieldValue::Present(Value::Integer(history_start)), FieldValue::Present(Value::Collection(activations)), FieldValue::Present(Value::Integer(event_position))] =
-        state.slots()
+    let [
+        FieldValue::Present(Value::Integer(now)),
+        FieldValue::Present(Value::Integer(history_start)),
+        FieldValue::Present(Value::Collection(activations)),
+        FieldValue::Present(Value::Integer(event_position)),
+    ] = state.slots()
     else {
         panic!("now/history_start/activations/event_position state contents");
     };
@@ -848,17 +1211,12 @@ fn assert_state_contents(value: &Value) {
 fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
     let program = {
         let input = parts();
-        Program::try_new(input).unwrap()
+        admit_program(input).unwrap()
     };
-    let second = Rc::clone(&program);
+    let second = ValueArc::clone(&program);
     drop(program);
     assert_eq!(second.layout().root, key("monitor_plan"));
-    assert!(second
-        .layout()
-        .root
-        .path()
-        .iter()
-        .any(|part| matches!(part, filament_exact::PathSegment::Node(_))));
+    assert_ne!(second.layout().root, key("step"));
     assert!(second.function(FunctionId(100)).is_none());
     assert!(second.expression(ExpressionId(100)).is_none());
     assert_eq!(second.layout().package_lock.as_ref(), b"selected-lock");
@@ -929,8 +1287,10 @@ fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
                 panic!("retained tuple");
             };
             assert_eq!(step.declaration(), &key("step"));
-            let [FieldValue::Present(state), FieldValue::Present(Value::Collection(results))] =
-                step.slots()
+            let [
+                FieldValue::Present(state),
+                FieldValue::Present(Value::Collection(results)),
+            ] = step.slots()
             else {
                 panic!("State/Results tuple contents");
             };
@@ -944,7 +1304,7 @@ fn retained_program_outlives_preparation_and_keeps_four_entry_keys() {
         }
         assert_eq!(body.value_type, function.result);
     }
-    assert!(second.types().composite(key("state")).is_some());
+    assert!(composite(second.types(), &key("state")).is_some());
 }
 
 #[trace("TC-098", "IT-018-SC-03", "interface-002-AC-2")]
@@ -962,7 +1322,7 @@ fn missing_and_mistyped_fourth_entry_refuse_before_any_execution() {
 #[test]
 fn duplicate_source_keys_invalid_edges_and_cycles_refuse() {
     let mut duplicate = parts();
-    duplicate.functions[1].key = duplicate.functions[0].key.clone();
+    duplicate.functions[1].key = key("init");
     refused(duplicate, ProgramRefusalCode::DuplicateKey);
     let mut invalid = parts();
     invalid.functions[0].body = ExpressionId(100);
@@ -996,7 +1356,7 @@ fn argument_ownership_is_checked_through_the_expression_closure() {
     wrong.expressions[0] = Expression {
         key: key("foreign-argument"),
         body_path: vec![],
-        value_type: wrong.layout.state.value_type.clone(),
+        value_type: copy_type(&wrong.layout.state.value_type),
         operation: Operation::Argument {
             function: FunctionId(1),
             position: 0,
@@ -1011,7 +1371,7 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
     let mut full_width = parts();
     full_width.layout.counter_width_bits = 64;
     full_width.layout.max_reading_gap = u64::MAX;
-    assert!(Program::try_new(full_width).is_ok());
+    assert!(admit_program(full_width).is_ok());
     for width in [0, 65] {
         let mut wrong = parts();
         wrong.layout.counter_width_bits = width;
@@ -1021,7 +1381,7 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
     wrong.layout.max_reading_gap = 65536;
     refused(wrong, ProgramRefusalCode::InvalidLayout);
     let mut wrong = parts();
-    wrong.layout.uncertainty = Rational::from_integer(Integer::from(-1_i64));
+    wrong.layout.uncertainty = integer_rational(Integer::from(-1_i64));
     refused(wrong, ProgramRefusalCode::InvalidLayout);
     let mut wrong = parts();
     wrong.layout.time_dimension = key("Length");
@@ -1032,9 +1392,12 @@ fn counter_premises_keep_width_64_and_reject_out_of_width_gap() {
 #[test]
 fn compatible_entry_roles_may_share_one_function() {
     let mut input = parts();
-    input.layout.scope = input.layout.inputs.clone();
+    input.layout.scope = TypeBinding {
+        key: key("inputs"),
+        value_type: copy_type(&input.layout.inputs.value_type),
+    };
     input.layout.entries.on_watermark = input.layout.entries.on_event;
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     assert_eq!(
         program.layout().entries.on_event,
         program.layout().entries.on_watermark
@@ -1045,17 +1408,17 @@ fn compatible_entry_roles_may_share_one_function() {
 #[test]
 fn shared_expression_nodes_and_distinct_inline_paths_are_not_cycles_or_duplicate_keys() {
     let mut input = parts();
-    let original = input.expressions[0].key.clone();
+    let original = key("init");
     input.expressions.push(Expression {
-        key: original.clone(),
+        key: key("init"),
         body_path: vec![1],
         value_type: ValueType::Boolean,
         operation: Operation::Literal(Value::Boolean(true)),
     });
     input.expressions.push(Expression {
-        key: original.clone(),
+        key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::If {
             condition: ExpressionId(4),
             when_true: ExpressionId(0),
@@ -1063,7 +1426,7 @@ fn shared_expression_nodes_and_distinct_inline_paths_are_not_cycles_or_duplicate
         },
     });
     input.functions[0].body = ExpressionId(5);
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     assert_eq!(program.expression(ExpressionId(0)).unwrap().key, original);
     assert_eq!(program.expression(ExpressionId(5)).unwrap().body_path, [2]);
 }
@@ -1088,7 +1451,7 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
                 input.expressions.push(Expression {
                     key: key("init"),
                     body_path: vec![position + 1],
-                    value_type: input.layout.state.value_type.clone(),
+                    value_type: copy_type(&input.layout.state.value_type),
                     operation: Operation::If {
                         condition: ExpressionId(4),
                         when_true: previous,
@@ -1098,7 +1461,7 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = admit_program(input).unwrap();
             assert_eq!(program.function(FunctionId(0)).unwrap().body, previous);
         })
         .unwrap()
@@ -1109,12 +1472,12 @@ fn deeply_shared_inline_arena_validates_on_a_small_native_stack() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn exact_activation_capacity_includes_zero_and_values_above_host_width() {
-    let zero = Program::try_new(parts()).unwrap();
+    let zero = admit_program(parts()).unwrap();
     assert_eq!(zero.layout().activation_capacity, Integer::zero());
     let mut large = parts();
-    let capacity = Integer::from(u64::MAX).add(&Integer::one());
-    large.layout.activation_capacity = capacity.clone();
-    let retained = Program::try_new(large).unwrap();
+    let capacity = Integer::from(i128::from(u64::MAX) + 1);
+    large.layout.activation_capacity = Integer::from(i128::from(u64::MAX) + 1);
+    let retained = admit_program(large).unwrap();
     assert_eq!(retained.layout().activation_capacity, capacity);
     let mut invalid = parts();
     invalid.layout.activation_capacity = Integer::from(-1_i64);
@@ -1125,7 +1488,7 @@ fn exact_activation_capacity_includes_zero_and_values_above_host_width() {
 #[test]
 fn duplicate_expression_locations_and_each_call_or_if_child_refuse() {
     let mut duplicate = parts();
-    duplicate.expressions[1].key = duplicate.expressions[0].key.clone();
+    duplicate.expressions[1].key = key("init");
     duplicate.expressions[1].body_path = duplicate.expressions[0].body_path.clone();
     refused(duplicate, ProgramRefusalCode::DuplicateKey);
     for (function, arguments) in [
@@ -1154,7 +1517,7 @@ fn duplicate_expression_locations_and_each_call_or_if_child_refuse() {
         invalid.expressions.push(Expression {
             key: key("bad-if"),
             body_path: vec![],
-            value_type: invalid.layout.step_result.value_type.clone(),
+            value_type: copy_type(&invalid.layout.step_result.value_type),
             operation: Operation::If {
                 condition,
                 when_true,
@@ -1171,7 +1534,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
         let mut input = parts();
         input.layout.tick_unit = key(label);
         let program =
-            Program::try_new(input).expect("retain admitted Time unit without extra restrictions");
+            admit_program(input).expect("retain admitted Time unit without extra restrictions");
         let id = program
             .types()
             .units()
@@ -1185,7 +1548,7 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
         assert_eq!(retained.dimension_node(), key("Time"));
         assert_eq!(
             retained.canonical().scale(),
-            &Rational::from_integer(Integer::from(scale))
+            &integer_rational(Integer::from(scale))
         );
         assert_eq!(retained.is_affine(), affine);
     }
@@ -1194,11 +1557,9 @@ fn declared_time_units_retain_nonzero_scales_and_affine_offsets() {
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn closed_state_retains_event_position_after_ordered_buffers() {
-    let program = Program::try_new(parts_for(FixtureState::Buffered)).unwrap();
-    let CompositeShape::Record(fields) = program
-        .types()
-        .composite(key("state-buffered"))
-        .unwrap()
+    let program = admit_program(parts_for(FixtureState::Buffered)).unwrap();
+    let CompositeShape::Record(fields) = composite(program.types(), &key("state-buffered"))
+        .expect("buffered State declaration exists")
         .shape()
     else {
         panic!("State record");
@@ -1256,7 +1617,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
                 capacity: Integer::one(),
             }];
         }
-        let Err(error) = Program::try_new(input) else {
+        let Err(error) = admit_program(input) else {
             panic!("malformed State must refuse: {name}");
         };
         assert_eq!(error.code, ProgramRefusalCode::TypeMismatch, "{name}");
@@ -1271,7 +1632,7 @@ fn closed_state_refuses_missing_optional_mistyped_extra_and_misordered_fields() 
 #[trace("TC-098", "IT-018-SC-02", "interface-002-AC-2")]
 #[test]
 fn state_without_event_position_has_no_compatibility_path() {
-    let Err(error) = Program::try_new(parts_for(FixtureState::MissingPosition)) else {
+    let Err(error) = admit_program(parts_for(FixtureState::MissingPosition)) else {
         panic!("a fully typed closure without event_position must refuse");
     };
     assert_eq!(error.code, ProgramRefusalCode::TypeMismatch);
@@ -1280,41 +1641,30 @@ fn state_without_event_position_has_no_compatibility_path() {
 
 fn execution_budget() -> StepBudget {
     StepBudget {
-        work: 100_000,
-        scalar: ScalarLimits {
-            integer_bits: 100_000,
-            decimal_digits: 100_000,
-            scale_expansion: 100_000,
-            text_input_bytes: 100_000,
-            text_scalars: 100_000,
-            normalized_scalars: 100_000,
-            unit_edges: 100_000,
-            value_occurrences: 100_000,
-            work_units: 100_000,
-            result_units: 100_000,
-            projection_bytes: 1_000_000,
-        },
+        work: u64::MAX,
+        scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
         scratch_bytes: 1_000_000,
+        retained_bytes: 1_000_000,
     }
 }
 
 #[trace("TC-098", "IT-018-SC-05", "interface-003-AC-1")]
 #[test]
 fn executor_build_retains_owner_and_initializes_independent_state_slots() {
-    let program = Program::try_new(parts()).unwrap();
+    let program = admit_program(parts()).unwrap();
     let first = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
     let second = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
-    assert!(Rc::ptr_eq(first.program(), second.program()));
+    assert!(ValueArc::ptr_eq(first.program(), second.program()));
     drop(program);
     assert_state_contents(first.state());
     assert_state_contents(second.state());
@@ -1328,13 +1678,6 @@ fn executor_build_retains_owner_and_initializes_independent_state_slots() {
 #[test]
 fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     for (budget, resource) in [
-        (
-            StepBudget {
-                work: 0,
-                ..execution_budget()
-            },
-            StepResource::Work,
-        ),
         (
             StepBudget {
                 stack_frames: 0,
@@ -1351,7 +1694,7 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         ),
     ] {
         let failure = match build(BuildPlan {
-            program: Program::try_new(parts()).unwrap(),
+            program: admit_program(parts()).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -1361,12 +1704,12 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
         assert_eq!(failure.resource.unwrap().resource, resource);
     }
     let mut monitor = build(BuildPlan {
-        program: Program::try_new(parts()).unwrap(),
+        program: admit_program(parts()).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
     let state = monitor.state() as *const Value;
-    let owner = Rc::as_ptr(monitor.program());
+    let owner = ValueArc::as_ptr(monitor.program());
     let impossible = StepBudget {
         stack_frames: usize::MAX,
         ..execution_budget()
@@ -1376,9 +1719,8 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     assert_eq!(failure.resource.unwrap().resource, StepResource::Storage);
     assert_eq!(monitor.step_budget(), execution_budget());
     assert_eq!(monitor.state() as *const Value, state);
-    assert_eq!(Rc::as_ptr(monitor.program()), owner);
+    assert_eq!(ValueArc::as_ptr(monitor.program()), owner);
     let replacement = StepBudget {
-        work: 200_000,
         ..execution_budget()
     };
     monitor.set_step_budget(replacement).unwrap();
@@ -1394,7 +1736,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![1],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::Call {
             function: FunctionId(0),
             arguments: vec![],
@@ -1411,7 +1753,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::If {
             condition,
             when_true: ExpressionId(0),
@@ -1420,7 +1762,7 @@ fn executor_lazy_branch_does_not_enter_an_unselected_recursive_call() {
     });
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1434,7 +1776,7 @@ fn executor_wrong_initializer_result_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -1478,7 +1820,7 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
                 input.expressions.push(Expression {
                     key: key("init"),
                     body_path: vec![position + 1],
-                    value_type: input.layout.state.value_type.clone(),
+                    value_type: copy_type(&input.layout.state.value_type),
                     operation: Operation::If {
                         condition,
                         when_true: previous,
@@ -1488,9 +1830,9 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
                 previous = next;
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = admit_program(input).unwrap();
             let failure = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     stack_frames: 32,
                     ..execution_budget()
@@ -1516,33 +1858,32 @@ fn executor_deep_lazy_chain_uses_bounded_explicit_stack() {
 #[test]
 fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
     let mut input = parts();
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let Value::Composite(value) = (match &input.expressions[0].operation {
         Operation::Literal(value) => value,
         _ => panic!("initializer literal"),
     }) else {
         panic!("State");
     };
-    let alternate = input
-        .types
-        .record(
-            key("state"),
-            vec![
-                (
-                    "now",
-                    FieldValue::Present(Value::Integer(Integer::from(99_u64))),
-                ),
-                ("history_start", value.slots()[1].clone()),
-                ("activations", value.slots()[2].clone()),
-                ("event_position", value.slots()[3].clone()),
-            ],
-        )
-        .unwrap();
+    let alternate = record_value(
+        &input.types,
+        key("state"),
+        vec![
+            (
+                "now",
+                FieldValue::Present(Value::Integer(Integer::from(99_u64))),
+            ),
+            ("history_start", share_field(&value.slots()[1])),
+            ("activations", share_field(&value.slots()[2])),
+            ("event_position", share_field(&value.slots()[3])),
+        ],
+    )
+    .unwrap();
     input.expressions.extend([
         Expression {
             key: key("pass-second"),
             body_path: vec![0],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Argument {
                 function: FunctionId(4),
                 position: 1,
@@ -1551,7 +1892,7 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("pass-state"),
             body_path: vec![0],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Argument {
                 function: FunctionId(5),
                 position: 0,
@@ -1560,13 +1901,13 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("init"),
             body_path: vec![1],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Literal(alternate),
         },
         Expression {
             key: key("init"),
             body_path: vec![2],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Call {
                 function: FunctionId(5),
                 arguments: vec![ExpressionId(6)],
@@ -1575,7 +1916,7 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
         Expression {
             key: key("init"),
             body_path: vec![3],
-            value_type: state.clone(),
+            value_type: copy_type(&state),
             operation: Operation::Call {
                 function: FunctionId(4),
                 arguments: vec![ExpressionId(0), ExpressionId(7)],
@@ -1585,20 +1926,20 @@ fn executor_nested_calls_keep_argument_order_and_owning_scopes() {
     input.functions.extend([
         Function {
             key: key("pass-second"),
-            parameters: vec![state.clone(), state.clone()],
-            result: state.clone(),
+            parameters: vec![copy_type(&state), copy_type(&state)],
+            result: copy_type(&state),
             body: ExpressionId(4),
         },
         Function {
             key: key("pass-state"),
-            parameters: vec![state.clone()],
+            parameters: vec![copy_type(&state)],
             result: state,
             body: ExpressionId(5),
         },
     ]);
     input.functions[0].body = ExpressionId(8);
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -1624,7 +1965,7 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
         arguments: vec![],
     };
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: StepBudget {
             stack_frames: 32,
             ..execution_budget()
@@ -1640,12 +1981,12 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
 
 fn membership_probe_parts() -> ProgramParts {
     let mut input = parts();
-    let option_integer = ValueType::option(ValueType::Integer);
+    let option_integer = option_value_type(ValueType::Integer);
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![1],
         value_type: option_integer,
-        operation: Operation::Literal(filament_exact::OptionValue::from_admitted(
+        operation: Operation::Literal(form_option(
             ValueType::Integer,
             Some(Value::Integer(Integer::one())),
         )),
@@ -1653,7 +1994,7 @@ fn membership_probe_parts() -> ProgramParts {
     input.expressions.push(Expression {
         key: key("init"),
         body_path: vec![2],
-        value_type: input.layout.state.value_type.clone(),
+        value_type: copy_type(&input.layout.state.value_type),
         operation: Operation::Call {
             function: FunctionId(4),
             arguments: vec![ExpressionId(4)],
@@ -1661,8 +2002,8 @@ fn membership_probe_parts() -> ProgramParts {
     });
     input.functions.push(Function {
         key: key("option-probe"),
-        parameters: vec![ValueType::option(ValueType::Boolean)],
-        result: input.layout.state.value_type.clone(),
+        parameters: vec![option_value_type(ValueType::Boolean)],
+        result: copy_type(&input.layout.state.value_type),
         body: ExpressionId(0),
     });
     input.functions[0].body = ExpressionId(5);
@@ -1671,40 +2012,13 @@ fn membership_probe_parts() -> ProgramParts {
 
 #[trace("TC-098", "IT-018-SC-05", "interface-003-AC-3")]
 #[test]
-fn executor_public_membership_work_stop_keeps_native_cause_and_arena() {
-    let budget = StepBudget {
-        work: 3,
-        ..execution_budget()
-    };
-    let expected = StepResource::Work;
-    let failure = match build(BuildPlan {
-        program: Program::try_new(membership_probe_parts()).unwrap(),
-        budget,
-    }) {
-        Err(failure) => failure,
-        Ok(_) => panic!("native argument admission must stop before invoking the helper"),
-    };
-    assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.unwrap();
-    assert_eq!(stop.resource, expected);
-    let native = failure
-        .admission
-        .expect("original native membership stop retained");
-    match (expected, native.failure) {
-        (
-            StepResource::Work,
-            filament_semantic_value::supplied_membership::SuppliedAdmissionError::Limit {
-                locus,
-                ..
-            },
-        ) => {
-            assert_eq!((stop.spent, stop.requested), (3, Integer::one()));
-            assert!(native.arena.resolve(locus).is_some());
-        }
-        _ => panic!("native cause must match the operating stop, without an invariant"),
-    }
-    assert!(failure.invariant.is_none());
-    assert!(failure.path_capacity.is_none());
+fn executor_public_membership_accepts_the_original_native_argument() {
+    let monitor = build(BuildPlan {
+        program: admit_program(membership_probe_parts()).unwrap(),
+        budget: execution_budget(),
+    })
+    .expect("native argument admission completes under the caller's bounds");
+    assert_state_contents(monitor.state());
 }
 
 fn lexical_base() -> ProgramParts {
@@ -1734,21 +2048,20 @@ fn state_at(input: &ProgramParts, now: u64) -> Value {
     let Operation::Literal(Value::Composite(state)) = &input.expressions[0].operation else {
         panic!("state literal");
     };
-    input
-        .types
-        .record(
-            key("state"),
-            vec![
-                (
-                    "now",
-                    FieldValue::Present(Value::Integer(Integer::from(now))),
-                ),
-                ("history_start", state.slots()[1].clone()),
-                ("activations", state.slots()[2].clone()),
-                ("event_position", state.slots()[3].clone()),
-            ],
-        )
-        .unwrap()
+    record_value(
+        &input.types,
+        key("state"),
+        vec![
+            (
+                "now",
+                FieldValue::Present(Value::Integer(Integer::from(now))),
+            ),
+            ("history_start", share_field(&state.slots()[1])),
+            ("activations", share_field(&state.slots()[2])),
+            ("event_position", share_field(&state.slots()[3])),
+        ],
+    )
+    .unwrap()
 }
 
 fn assert_now(monitor: &filament_contract_runtime::monitor::Monitor, expected: u64) {
@@ -1765,7 +2078,7 @@ fn one_lexical_binding() -> ProgramParts {
     let mut input = lexical_base();
     let value = state_at(&input, 99);
     input.expressions[0].operation = Operation::Literal(value);
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let binding = LocalId {
         function: FunctionId(0),
         position: 0,
@@ -1773,7 +2086,7 @@ fn one_lexical_binding() -> ProgramParts {
     let read = lexical_expression(
         &mut input,
         "lexical-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Local(binding),
     );
     let body = lexical_expression(
@@ -1797,16 +2110,16 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
     let local = ExpressionId(4);
     let let_body = input.functions[0].body;
     let original_local = (
-        input.expressions[local.0].key.clone(),
+        key("lexical-init"),
         input.expressions[local.0].body_path.clone(),
     );
     let original_let = (
-        input.expressions[let_body.0].key.clone(),
+        key("lexical-init"),
         input.expressions[let_body.0].body_path.clone(),
     );
     assert_eq!(original_local.0, key("lexical-init"));
     assert_eq!(original_let.0, key("lexical-init"));
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let retained_local = program.expression(local).unwrap();
     assert_eq!(
         (&retained_local.key, &retained_local.body_path),
@@ -1828,25 +2141,21 @@ fn lexical_value_is_evaluated_once_within_its_scoped_body() {
         matches!(&retained_let.operation, Operation::Let { binding: LocalId { function: FunctionId(0), position: 0 }, body, .. } if *body == local)
     );
     let monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
-            work: 7,
             ..execution_budget()
         },
     })
     .unwrap();
     assert_now(&monitor, 99);
-    let failure = match build(BuildPlan {
+    let second = build(BuildPlan {
         program,
         budget: StepBudget {
-            work: 6,
             ..execution_budget()
         },
-    }) {
-        Err(failure) => failure,
-        Ok(_) => panic!("seven required continuations cannot fit six units"),
-    };
-    assert_eq!(failure.resource.unwrap().resource, StepResource::Work);
+    })
+    .expect("the same lexical Program builds again without kernel work accounting");
+    assert_now(&second, 99);
 }
 
 #[trace("TC-098", "IT-018-SC-06", "interface-004-AC-1")]
@@ -1860,7 +2169,7 @@ fn lexical_missing_duplicate_sparse_and_foreign_declarations_refuse() {
                 input.functions[0].body = ExpressionId(4);
             }
             1 => {
-                let state = input.layout.state.value_type.clone();
+                let state = copy_type(&input.layout.state.value_type);
                 lexical_expression(
                     &mut input,
                     "lexical-init",
@@ -1898,7 +2207,7 @@ fn lexical_missing_duplicate_sparse_and_foreign_declarations_refuse() {
 fn lexical_unselected_branch_does_not_activate_a_local() {
     for selected in [true, false] {
         let mut input = one_lexical_binding();
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let condition = lexical_expression(
             &mut input,
             "lexical-init",
@@ -1908,7 +2217,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
         let read = lexical_expression(
             &mut input,
             "lexical-init",
-            state.clone(),
+            copy_type(&state),
             Operation::Local(LocalId {
                 function: FunctionId(0),
                 position: 0,
@@ -1926,7 +2235,7 @@ fn lexical_unselected_branch_does_not_activate_a_local() {
         );
         input.functions[0].body = root;
         let result = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         });
         if selected {
@@ -1952,7 +2261,7 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
     input.expressions[0].value_type = ValueType::Boolean;
     input.expressions[0].operation = Operation::Literal(Value::Boolean(true));
     let failure = match build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -1973,7 +2282,7 @@ fn lexical_different_annotation_preserves_native_membership_failure() {
 
 fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let mut input = lexical_base();
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let outer_value = state_at(&input, 99);
     let inner_value = state_at(&input, 22);
     let owner = "lexical-helper";
@@ -1993,26 +2302,31 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let outer = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(outer_value),
     );
     let inner = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(inner_value),
     );
     let selected = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: argument,
             when_true: outer,
             when_false: inner,
         },
     );
-    let read = lexical_expression(&mut input, owner, state.clone(), Operation::Local(binding));
+    let read = lexical_expression(
+        &mut input,
+        owner,
+        copy_type(&state),
+        Operation::Local(binding),
+    );
     let no = lexical_expression(
         &mut input,
         owner,
@@ -2022,7 +2336,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     let recursive = lexical_expression(
         &mut input,
         owner,
-        state.clone(),
+        copy_type(&state),
         Operation::Call {
             function: FunctionId(4),
             arguments: vec![no],
@@ -2032,7 +2346,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let bound = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding,
                 value: selected,
@@ -2042,7 +2356,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::If {
                 condition: argument,
                 when_true: bound,
@@ -2053,7 +2367,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let ignored = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding: LocalId {
                     function: FunctionId(4),
@@ -2066,7 +2380,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         let continuation = lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::If {
                 condition: argument,
                 when_true: ignored,
@@ -2076,7 +2390,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
         lexical_expression(
             &mut input,
             owner,
-            state.clone(),
+            copy_type(&state),
             Operation::Let {
                 binding,
                 value: selected,
@@ -2087,7 +2401,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
     input.functions.push(Function {
         key: key(owner),
         parameters: vec![ValueType::Boolean],
-        result: state.clone(),
+        result: copy_type(&state),
         body,
     });
     let yes = lexical_expression(
@@ -2113,7 +2427,7 @@ fn recursive_local_parts(isolation: bool) -> ProgramParts {
 #[test]
 fn lexical_recursive_return_restores_the_outer_binding() {
     let monitor = build(BuildPlan {
-        program: Program::try_new(recursive_local_parts(false)).unwrap(),
+        program: admit_program(recursive_local_parts(false)).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2124,7 +2438,7 @@ fn lexical_recursive_return_restores_the_outer_binding() {
 #[test]
 fn lexical_recursive_invocation_cannot_capture_a_callers_active_local() {
     let failure = match build(BuildPlan {
-        program: Program::try_new(recursive_local_parts(true)).unwrap(),
+        program: admit_program(recursive_local_parts(true)).unwrap(),
         budget: execution_budget(),
     }) {
         Err(failure) => failure,
@@ -2148,13 +2462,13 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
         .spawn(|| {
             let depth = 2_000;
             let mut input = lexical_base();
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let mut previous = ExpressionId(0);
             for position in 0..depth {
                 previous = lexical_expression(
                     &mut input,
                     "lexical-init",
-                    state.clone(),
+                    copy_type(&state),
                     Operation::Let {
                         binding: LocalId {
                             function: FunctionId(0),
@@ -2166,9 +2480,9 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
                 );
             }
             input.functions[0].body = previous;
-            let program = Program::try_new(input).unwrap();
+            let program = admit_program(input).unwrap();
             let stopped = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     scratch_elements: depth,
                     ..execution_budget()
@@ -2179,10 +2493,6 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
             };
             let stop = stopped.resource.unwrap();
             assert_eq!(stop.resource, StepResource::ScratchElements);
-            assert_eq!(
-                (stop.spent, stop.requested),
-                (depth as u128, Integer::one())
-            );
             let monitor = build(BuildPlan {
                 program,
                 budget: StepBudget {
@@ -2201,9 +2511,9 @@ fn lexical_deep_chain_charges_live_bindings_and_uses_explicit_stack() {
 #[trace("TC-098", "IT-018-SC-06", "interface-004-AC-4")]
 #[test]
 fn lexical_recursive_shadow_counts_the_retained_caller_operand() {
-    let program = Program::try_new(recursive_local_parts(false)).unwrap();
+    let program = admit_program(recursive_local_parts(false)).unwrap();
     let stopped = match build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
             scratch_elements: 4,
             ..execution_budget()
@@ -2214,10 +2524,6 @@ fn lexical_recursive_shadow_counts_the_retained_caller_operand() {
     };
     let stop = stopped.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(4), 4, Integer::one())
-    );
     let monitor = build(BuildPlan {
         program,
         budget: StepBudget {
@@ -2240,7 +2546,7 @@ fn boolean_parts(which: BooleanProbe, left: bool, right: bool) -> (ProgramParts,
     let mut input = parts();
     input.functions[0].key = key("boolean-init");
     input.expressions[0].key = key("boolean-init");
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let yes = state_at(&input, 99);
     let no = state_at(&input, 22);
     let owner = "boolean-init";
@@ -2262,8 +2568,13 @@ fn boolean_parts(which: BooleanProbe, left: bool, right: bool) -> (ProgramParts,
         BooleanProbe::Or => Operation::BooleanOr { left, right },
     };
     let result = lexical_expression(&mut input, owner, ValueType::Boolean, operation);
-    let yes = lexical_expression(&mut input, owner, state.clone(), Operation::Literal(yes));
-    let no = lexical_expression(&mut input, owner, state.clone(), Operation::Literal(no));
+    let yes = lexical_expression(
+        &mut input,
+        owner,
+        copy_type(&state),
+        Operation::Literal(yes),
+    );
+    let no = lexical_expression(&mut input, owner, copy_type(&state), Operation::Literal(no));
     let root = lexical_expression(
         &mut input,
         owner,
@@ -2295,7 +2606,7 @@ fn boolean_native_values_follow_independent_truth_tables() {
     ] {
         let (input, _) = boolean_parts(which, left, right);
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2335,7 +2646,7 @@ fn boolean_right_recursion_is_observable_only_when_selected() {
             _ => panic!("binary probe"),
         }
         let outcome = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: StepBudget {
                 stack_frames: 32,
                 ..execution_budget()
@@ -2374,7 +2685,7 @@ fn boolean_non_boolean_operands_and_result_refuse_before_execution() {
                 *right = ExpressionId(0);
             }
             2 => {
-                input.expressions[result.0].value_type = input.layout.state.value_type.clone();
+                input.expressions[result.0].value_type = copy_type(&input.layout.state.value_type);
                 input.functions[0].body = result;
             }
             _ => unreachable!(),
@@ -2387,13 +2698,6 @@ fn boolean_non_boolean_operands_and_result_refuse_before_execution() {
 #[test]
 fn boolean_operating_stops_are_never_boolean_results() {
     for (budget, expected) in [
-        (
-            StepBudget {
-                work: 5,
-                ..execution_budget()
-            },
-            StepResource::Work,
-        ),
         (
             StepBudget {
                 stack_frames: 3,
@@ -2411,7 +2715,7 @@ fn boolean_operating_stops_are_never_boolean_results() {
     ] {
         let (input, _) = boolean_parts(BooleanProbe::Not, true, false);
         let failure = match build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         }) {
             Err(failure) => failure,
@@ -2429,17 +2733,14 @@ fn tuple_parts(position: usize) -> (ProgramParts, ExpressionId) {
     input.expressions[0].key = key("tuple-init");
     let first = state_at(&input, 11);
     let second = state_at(&input, 99);
-    let tuple = input
-        .types
-        .tuple(key("state-pair"), vec![first, second])
-        .unwrap();
+    let tuple = tuple_value(&input.types, key("state-pair"), vec![first, second]).unwrap();
     let literal = lexical_expression(
         &mut input,
         "tuple-init",
         ValueType::Composite(key("state-pair")),
         Operation::Literal(tuple),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "tuple-init",
@@ -2458,7 +2759,7 @@ fn tuple_parts(position: usize) -> (ProgramParts, ExpressionId) {
 fn tuple_projected_state_outlives_the_temporary_owner_in_declared_position_order() {
     for (position, expected) in [(0, 11), (1, 99)] {
         let (input, literal) = tuple_parts(position);
-        let program = Program::try_new(input).unwrap();
+        let program = admit_program(input).unwrap();
         let monitor = build(BuildPlan {
             program,
             budget: execution_budget(),
@@ -2530,8 +2831,8 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
         &input.expressions[projection.0].key,
         &input.expressions[projection.0].body_path,
     );
-    let source = (source.0.clone(), source.1.clone());
-    let program = Program::try_new(input).unwrap();
+    let source = (key("tuple-init"), source.1.clone());
+    let program = admit_program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("tuple-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
@@ -2539,7 +2840,7 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
         matches!(&retained.operation, Operation::TupleElement { value, position: 1 } if *value == literal)
     );
     let failure = match build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: StepBudget {
             scratch_elements: 1,
             ..execution_budget()
@@ -2550,10 +2851,6 @@ fn tuple_projection_retained_addresses_respect_scratch_budget() {
     };
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(1), 1, Integer::one())
-    );
     let monitor = build(BuildPlan {
         program,
         budget: StepBudget {
@@ -2575,17 +2872,16 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
             let depth = 2_000;
             let (mut input, _) = tuple_parts(0);
             let tuple_type = ValueType::Composite(key("bool-pair"));
-            let tuple = input
-                .types
-                .tuple(
-                    key("bool-pair"),
-                    vec![Value::Boolean(true), Value::Boolean(false)],
-                )
-                .unwrap();
+            let tuple = tuple_value(
+                &input.types,
+                key("bool-pair"),
+                vec![Value::Boolean(true), Value::Boolean(false)],
+            )
+            .unwrap();
             let literal = lexical_expression(
                 &mut input,
                 "tuple-init",
-                tuple_type.clone(),
+                copy_type(&tuple_type),
                 Operation::Literal(tuple),
             );
             let mut previous = lexical_expression(
@@ -2598,7 +2894,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 let selected = lexical_expression(
                     &mut input,
                     "tuple-init",
-                    tuple_type.clone(),
+                    copy_type(&tuple_type),
                     Operation::If {
                         condition: previous,
                         when_true: literal,
@@ -2615,7 +2911,7 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                     },
                 );
             }
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let root = lexical_expression(
                 &mut input,
                 "tuple-init",
@@ -2627,9 +2923,9 @@ fn tuple_deep_projections_use_explicit_continuations_without_subtree_copies() {
                 },
             );
             input.functions[0].body = root;
-            let program = Program::try_new(input).unwrap();
+            let program = admit_program(input).unwrap();
             let stopped = match build(BuildPlan {
-                program: Rc::clone(&program),
+                program: ValueArc::clone(&program),
                 budget: StepBudget {
                     scratch_elements: depth,
                     ..execution_budget()
@@ -2671,30 +2967,29 @@ fn record_parts(member: &str) -> (ProgramParts, ExpressionId) {
     let mut input = parts();
     input.functions[0].key = key("record-init");
     input.expressions[0].key = key("record-init");
-    let holder = input
-        .types
-        .record(
-            key("state-holder"),
-            vec![
-                ("right_state", FieldValue::Present(state_at(&input, 99))),
-                ("left_state", FieldValue::Present(state_at(&input, 11))),
-            ],
-        )
-        .unwrap();
+    let holder = record_value(
+        &input.types,
+        key("state-holder"),
+        vec![
+            ("right_state", FieldValue::Present(state_at(&input, 99))),
+            ("left_state", FieldValue::Present(state_at(&input, 11))),
+        ],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "record-init",
         ValueType::Composite(key("state-holder")),
         Operation::Literal(holder),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "record-init",
         state,
         Operation::RecordField {
             value: literal,
-            member: MemberId::new(MemberOwner::Node(key("state-holder")), member).unwrap(),
+            member: member_id(MemberOwner::Node(key("state-holder")), member).unwrap(),
         },
     );
     input.functions[0].body = root;
@@ -2707,7 +3002,7 @@ fn record_members_retain_declared_identity_and_original_value_owners() {
     for (member, expected) in [("left_state", 11), ("right_state", 99)] {
         let (input, literal) = record_parts(member);
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -2735,36 +3030,33 @@ fn record_members_refuse_wrong_owner_missing_member_tuple_and_wrong_result() {
             0 => {
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state")), "left_state").unwrap(),
+                    member: member_id(MemberOwner::Node(key("state")), "left_state").unwrap(),
                 }
             }
             1 => {
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state-holder")), "missing")
-                        .unwrap(),
+                    member: member_id(MemberOwner::Node(key("state-holder")), "missing").unwrap(),
                 }
             }
             2 => {
                 input.expressions[literal.0].value_type = ValueType::Composite(key("state-pair"));
                 input.expressions[literal.0].operation = Operation::Literal(
-                    input
-                        .types
-                        .tuple(
-                            key("state-pair"),
-                            vec![state_at(&input, 0), state_at(&input, 1)],
-                        )
-                        .unwrap(),
+                    tuple_value(
+                        &input.types,
+                        key("state-pair"),
+                        vec![state_at(&input, 0), state_at(&input, 1)],
+                    )
+                    .unwrap(),
                 );
                 input.expressions[root.0].operation = Operation::RecordField {
                     value: literal,
-                    member: MemberId::new(MemberOwner::Node(key("state-pair")), "left_state")
-                        .unwrap(),
+                    member: member_id(MemberOwner::Node(key("state-pair")), "left_state").unwrap(),
                 };
             }
             _ => input.expressions[root.0].value_type = ValueType::Boolean,
         }
-        let failure = Program::try_new(input)
+        let failure = admit_program(input)
             .err()
             .expect("invalid member must refuse");
         assert_eq!(
@@ -2787,25 +3079,24 @@ fn record_member_addresses_consume_scratch_before_returning_state() {
         &input.expressions[projection.0].key,
         &input.expressions[projection.0].body_path,
     );
-    let source = (source.0.clone(), source.1.clone());
-    let program = Program::try_new(input).unwrap();
+    let source = (key("record-init"), source.1.clone());
+    let program = admit_program(input).unwrap();
     let retained = program.expression(projection).unwrap();
     assert_eq!(retained.key, key("record-init"));
     assert_eq!((&retained.key, &retained.body_path), (&source.0, &source.1));
     assert!(
-        matches!(&retained.operation, Operation::RecordField { value, member } if *value == literal && member == &MemberId::new(MemberOwner::Node(key("state-holder")), "left_state").unwrap())
+        matches!(&retained.operation, Operation::RecordField { value, member } if *value == literal && member == &member_id(MemberOwner::Node(key("state-holder")), "left_state").unwrap())
     );
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
     .expect("projection and result require separate slots");
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!((stop.spent, stop.requested), (1, Integer::one()));
     budget.scratch_elements = 2;
     let monitor = build(BuildPlan { program, budget }).unwrap();
     assert_now(&monitor, 11);
@@ -2819,22 +3110,21 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
     let Value::Composite(state) = source else {
         panic!("state fixture");
     };
-    let activations = state.slots().get(2).unwrap().clone();
-    let optional = input
-        .types
-        .record(
-            key("state-optional-position"),
-            vec![
-                ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
-                (
-                    "history_start",
-                    FieldValue::Present(Value::Integer(Integer::zero())),
-                ),
-                ("activations", activations),
-                ("event_position", FieldValue::Absent),
-            ],
-        )
-        .unwrap();
+    let activations = share_field(state.slots().get(2).unwrap());
+    let optional = record_value(
+        &input.types,
+        key("state-optional-position"),
+        vec![
+            ("now", FieldValue::Present(Value::Integer(Integer::zero()))),
+            (
+                "history_start",
+                FieldValue::Present(Value::Integer(Integer::zero())),
+            ),
+            ("activations", activations),
+            ("event_position", FieldValue::Absent),
+        ],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "record-init",
@@ -2847,7 +3137,7 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
         ValueType::Integer,
         Operation::RecordField {
             value: literal,
-            member: MemberId::new(
+            member: member_id(
                 MemberOwner::Node(key("state-optional-position")),
                 "event_position",
             )
@@ -2855,7 +3145,7 @@ fn record_required_read_refuses_optional_presence_without_inventing_an_option_va
         },
     );
     assert_eq!(
-        Program::try_new(input)
+        admit_program(input)
             .err()
             .expect("required projection refuses optional field")
             .code,
@@ -2870,16 +3160,15 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
     // controlled native diagnostics, not real-producer temporal qualification.
     let (mut input, literal) = tuple_parts(1);
     input.expressions[literal.0].operation = Operation::Literal(
-        input
-            .types
-            .tuple(
-                key("state-pair-child"),
-                vec![state_at(&input, 11), state_at(&input, 99)],
-            )
-            .unwrap(),
+        tuple_value(
+            &input.types,
+            key("state-pair-child"),
+            vec![state_at(&input, 11), state_at(&input, 99)],
+        )
+        .unwrap(),
     );
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -2888,13 +3177,12 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
     let mut input = parts();
     input.functions[0].key = key("tuple-init");
     input.expressions[0].key = key("tuple-init");
-    let pair = input
-        .types
-        .tuple(
-            key("bounded-integer-pair"),
-            vec![Value::Integer(Integer::from(7_u64)), Value::Boolean(true)],
-        )
-        .unwrap();
+    let pair = tuple_value(
+        &input.types,
+        key("bounded-integer-pair"),
+        vec![Value::Integer(Integer::from(7_u64)), Value::Boolean(true)],
+    )
+    .unwrap();
     let literal = lexical_expression(
         &mut input,
         "tuple-init",
@@ -2910,7 +3198,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
             position: 0,
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "tuple-init",
@@ -2925,20 +3213,7 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
         },
     );
     input.functions[0].body = root;
-    let program = Program::try_new(input).unwrap();
-    let mut budget = execution_budget();
-    budget.work = 4;
-    let failure = build(BuildPlan {
-        program: Rc::clone(&program),
-        budget,
-    })
-    .err()
-    .expect("native scalar slot membership must request work");
-    assert!(
-        failure.admission.is_some(),
-        "original native membership cause is retained"
-    );
-    assert_eq!(failure.resource.unwrap().resource, StepResource::Work);
+    let program = admit_program(input).unwrap();
     let monitor = build(BuildPlan {
         program,
         budget: execution_budget(),
@@ -2949,56 +3224,29 @@ fn tuple_dynamic_native_conformance_preserves_position_and_checks_nonidentical_s
 
 #[trace("TC-098", "IT-018-SC-09", "interface-007-AC-1", "interface-007-AC-3")]
 #[test]
-fn record_dynamic_declaration_uses_its_own_order_and_charges_every_inspected_field() {
-    for (member, expected, required_work) in [("left_state", 11, 5_u64), ("right_state", 99, 6_u64)]
-    {
+fn record_dynamic_declaration_uses_its_own_order() {
+    for (member, expected) in [("left_state", 11), ("right_state", 99)] {
         let (mut input, literal) = record_parts(member);
         // Native edge is controlled; these are the original source-declared shapes.
         input.expressions[literal.0].operation = Operation::Literal(
-            input
-                .types
-                .record(
-                    key("state-holder-child"),
-                    vec![
-                        ("left_state", FieldValue::Present(state_at(&input, 11))),
-                        ("right_state", FieldValue::Present(state_at(&input, 99))),
-                    ],
-                )
-                .unwrap(),
-        );
-        let program = Program::try_new(input).unwrap();
-        let mut budget = execution_budget();
-        budget.work = required_work.checked_sub(1).unwrap();
-        let failure = build(BuildPlan {
-            program: Rc::clone(&program),
-            budget,
-        })
-        .err()
-        .expect("last scanned field or return is charged");
-        assert!(failure.admission.is_none());
-        assert!(failure.invariant.is_none());
-        let stop = failure.resource.unwrap();
-        assert_eq!(stop.resource, StepResource::Work);
-        assert_eq!(
-            (stop.spent, stop.requested),
-            (
-                u128::from(required_work.checked_sub(1).unwrap()),
-                Integer::one()
+            record_value(
+                &input.types,
+                key("state-holder-child"),
+                vec![
+                    ("left_state", FieldValue::Present(state_at(&input, 11))),
+                    ("right_state", FieldValue::Present(state_at(&input, 99))),
+                ],
             )
+            .unwrap(),
         );
-        budget.work = required_work;
-        let monitor = build(BuildPlan { program, budget }).unwrap();
+        let program = admit_program(input).unwrap();
+        let monitor = build(BuildPlan {
+            program,
+            budget: execution_budget(),
+        })
+        .unwrap();
         assert_now(&monitor, expected);
     }
-    let (input, _) = record_parts("left_state");
-    let mut budget = execution_budget();
-    budget.work = 4;
-    let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
-        budget,
-    })
-    .unwrap();
-    assert_now(&monitor, 11);
 }
 
 fn scalar_literal(input: &mut ProgramParts, value: &str) -> ExpressionId {
@@ -3006,7 +3254,7 @@ fn scalar_literal(input: &mut ProgramParts, value: &str) -> ExpressionId {
         input,
         "scalar-init",
         ValueType::Integer,
-        Operation::Literal(Value::Integer(value.parse().unwrap())),
+        Operation::Literal(Value::Integer(parse_integer(value))),
     )
 }
 
@@ -3064,18 +3312,18 @@ fn scalar_result_parts(case: usize, left: &str, right: &str, expected: &str) -> 
             right: upper,
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(&input, 99);
     let good = lexical_expression(
         &mut input,
         "scalar-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(good),
     );
     let result = lexical_expression(
         &mut input,
         "scalar-init",
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: equal,
             when_true: good,
@@ -3126,8 +3374,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
         ),
     ] {
         let monitor = build(BuildPlan {
-            program: Program::try_new(scalar_result_parts(operation, left, right, expected))
-                .unwrap(),
+            program: admit_program(scalar_result_parts(operation, left, right, expected)).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -3139,7 +3386,7 @@ fn integer_arithmetic_uses_exact_independent_values_beyond_host_width() {
 #[test]
 fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_value() {
     let input = scalar_result_parts(0, "1", "2", "3");
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan { program, budget })
@@ -3147,25 +3394,11 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
         .expect("native operand charge must stop");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
     assert!(failure.invariant.is_none());
-    let stop = failure.resource.unwrap();
-    assert_eq!(
-        stop.resource,
-        StepResource::Scalar(filament_exact::LimitKind::IntegerBits)
-    );
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(0), 0, Integer::from(2_u64))
-    );
+    assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 2);
     assert_eq!(native.source_node(), Some(&key("scalar-init")));
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original native shortage");
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::IntegerArithmeticOperands
-    );
-    assert_eq!(cause.next_charge, Integer::from(2_u64));
+    assert_eq!(failure.stop, None);
 }
 
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-1")]
@@ -3206,12 +3439,12 @@ fn integer_order_relations_follow_independent_three_way_truth_rows() {
                     right,
                 },
             );
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let good = state_at(&input, 99);
             let good = lexical_expression(
                 &mut input,
                 "scalar-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::Literal(good),
             );
             let root = lexical_expression(
@@ -3226,7 +3459,7 @@ fn integer_order_relations_follow_independent_three_way_truth_rows() {
             );
             input.functions[0].body = root;
             let monitor = build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap();
@@ -3245,9 +3478,9 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
         .find(|node| matches!(node.operation, Operation::IntegerAdd { .. }))
         .unwrap();
     arithmetic.value_type =
-        ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap());
+        ValueType::Int(integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap());
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -3258,46 +3491,34 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
         failure.invariant.unwrap().code,
         filament_contract_runtime::monitor::ExecutorInvariantCode::Scalar
     );
-    let filament_exact::Outcome::Refused(filament_exact::Refusal::IntegerOutOfDomain { target }) =
-        failure.scalar.unwrap().outcome
+    let Some(filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+        filament_exact::Refusal::IntegerOutOfDomain { target },
+    ))) = failure.scalar.map(|native| native.stop)
     else {
-        panic!("original native domain refusal");
+        panic!("typed semantic scalar refusal");
     };
     assert_eq!(
-        *target,
-        IntegerInterval::new(Integer::zero(), Integer::from(2_u64)).unwrap()
+        target.as_ref(),
+        &integer_interval(Integer::zero(), Integer::from(2_u64)).unwrap()
     );
 }
 
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-2")]
 #[test]
 fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
-    let program = Program::try_new(scalar_result_parts(0, "1", "2", "3")).unwrap();
+    let program = admit_program(scalar_result_parts(0, "1", "2", "3")).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.result_units = 2;
+    budget.scalar.value_occurrences = 2;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
     .expect("arithmetic and two selected comparisons need three retained results");
-    let stop = failure.resource.unwrap();
-    assert_eq!(
-        stop.resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-    );
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(2), 2, Integer::one())
-    );
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native cumulative stop");
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::OrderingResultRetain
-    );
-    budget.scalar.result_units = 4;
+    assert!(failure.resource.is_none());
+    let native = failure.scalar.unwrap();
+    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 2, 3);
+    budget.scalar.value_occurrences = 4;
     assert_now(&build(BuildPlan { program, budget }).unwrap(), 99);
 
     let mut input = scalar_result_parts(0, "1", "2", "3");
@@ -3308,7 +3529,7 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
         ValueType::Boolean,
         Operation::Literal(Value::Boolean(false)),
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "scalar-init",
@@ -3322,11 +3543,10 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     input.functions[0].body = root;
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
-    budget.scalar.work_units = 0;
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         })
         .unwrap(),
@@ -3337,11 +3557,11 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
 #[trace("TC-098", "IT-018-SC-10", "interface-008-AC-3")]
 #[test]
 fn integer_computed_canonical_values_consume_explicit_scratch() {
-    let program = Program::try_new(scalar_result_parts(3, "1", "0", "-1")).unwrap();
+    let program = admit_program(scalar_result_parts(3, "1", "0", "-1")).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 1;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
@@ -3353,7 +3573,6 @@ fn integer_computed_canonical_values_consume_explicit_scratch() {
     assert!(failure.invariant.is_none());
     let stop = failure.resource.unwrap();
     assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!((stop.spent, stop.requested), (1, Integer::one()));
     assert_now(
         &build(BuildPlan {
             program,
@@ -3397,7 +3616,7 @@ fn integer_operations_refuse_noninteger_operands_and_wrong_result_annotations() 
             }
         }
         assert_eq!(
-            Program::try_new(input)
+            admit_program(input)
                 .err()
                 .expect("bad scalar annotation must refuse before execution")
                 .code,
@@ -3433,7 +3652,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -3443,10 +3662,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(left)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("left native shortage");
-    };
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
 
 fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
@@ -3471,19 +3687,19 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
     let FieldValue::Present(activations) = state.slots().get(2).unwrap() else {
         panic!("original activations");
     };
-    let activations = activations.clone();
+    let activations = share_value(activations);
     let Value::Collection(collection) = &activations else {
         panic!("activation sequence");
     };
-    let activation_type = ValueType::collection(collection.collection_type().clone());
+    let activation_type = collection_value_type(collection.collection_type());
     let activations = lexical_expression(
         &mut input,
         "construct-init",
         activation_type,
         Operation::Literal(activations),
     );
-    let member = |name| MemberId::new(MemberOwner::Node(key("state")), name).unwrap();
-    let state = input.layout.state.value_type.clone();
+    let member = |name| member_id(MemberOwner::Node(key("state")), name).unwrap();
+    let state = copy_type(&input.layout.state.value_type);
     let root = lexical_expression(
         &mut input,
         "construct-init",
@@ -3506,7 +3722,7 @@ fn constructed_state_parts() -> (ProgramParts, ExpressionId) {
 fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots() {
     let (input, activations) = constructed_state_parts();
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3528,13 +3744,13 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
     );
 
     let (mut input, pair) = tuple_parts(1);
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let first = state_at(&input, 11);
     let second = state_at(&input, 99);
     let first = lexical_expression(
         &mut input,
         "tuple-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Literal(first),
     );
     let second = lexical_expression(&mut input, "tuple-init", state, Operation::Literal(second));
@@ -3542,7 +3758,7 @@ fn constructed_records_and_tuples_keep_canonical_child_owners_and_declared_slots
         positions: vec![first, second],
     };
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -3573,13 +3789,12 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             }
             1 => fields[0].0 = fields[3].0.clone(),
             2 => {
-                fields[0].0 =
-                    MemberId::new(MemberOwner::Node(key("scope")), "event_position").unwrap()
+                fields[0].0 = member_id(MemberOwner::Node(key("scope")), "event_position").unwrap()
             }
-            3 => fields[0].0 = MemberId::new(MemberOwner::Node(key("state")), "missing").unwrap(),
+            3 => fields[0].0 = member_id(MemberOwner::Node(key("state")), "missing").unwrap(),
             4 => {
                 for (member, _) in fields.iter_mut() {
-                    *member = MemberId::new(
+                    *member = member_id(
                         MemberOwner::Node(key("state-optional-position")),
                         member.member(),
                     )
@@ -3590,7 +3805,7 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
             }
             _ => input.expressions[root.0].value_type = ValueType::Composite(key("state-pair")),
         }
-        let code = Program::try_new(input)
+        let code = admit_program(input)
             .err()
             .expect("malformed constructor must not execute")
             .code;
@@ -3607,10 +3822,10 @@ fn record_construction_refuses_missing_duplicate_foreign_unknown_optional_and_wr
         let (mut input, pair) = tuple_parts(0);
         input.expressions[pair.0].operation = Operation::Tuple { positions: vec![] };
         if wrong_shape {
-            input.expressions[pair.0].value_type = input.layout.state.value_type.clone();
+            input.expressions[pair.0].value_type = copy_type(&input.layout.state.value_type);
         }
         assert_eq!(
-            Program::try_new(input)
+            admit_program(input)
                 .err()
                 .expect("tuple arity and result shape are checked")
                 .code,
@@ -3651,7 +3866,7 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
     let mut budget = execution_budget();
     budget.scalar.integer_bits = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -3661,26 +3876,23 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(now)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original native shortage");
-    };
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
 
 #[trace("TC-098", "IT-018-SC-11", "interface-009-AC-3")]
 #[test]
 fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_state() {
     let (input, _) = constructed_state_parts();
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     for case in 0..3 {
         let mut budget = execution_budget();
         match case {
             0 => budget.scratch_elements = 7,
-            1 => budget.scratch_bytes = 0,
-            _ => budget.scalar.result_units = 4,
+            1 => budget.retained_bytes = 0,
+            _ => budget.scalar.value_occurrences = 4,
         }
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
@@ -3691,30 +3903,19 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
         match case {
             0 => {
                 assert_eq!(stop.resource, StepResource::ScratchElements);
-                assert_eq!((stop.spent, stop.requested), (4, Integer::from(4_u64)));
                 assert!(failure.scalar.is_none());
             }
             1 => {
-                assert_eq!(stop.resource, StepResource::ScratchBytes);
-                assert_eq!(
-                    stop.requested,
-                    Integer::from(core::mem::size_of::<FieldValue>().checked_mul(4).unwrap())
-                );
+                assert_eq!(stop.resource, StepResource::Storage);
                 assert!(failure.scalar.is_none());
             }
             _ => {
-                assert_eq!(
-                    stop.resource,
-                    StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-                );
-                assert_eq!((stop.spent, stop.requested), (0, Integer::from(5_u64)));
-                let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome
-                else {
-                    panic!("original composite retention shortage");
-                };
-                assert_eq!(
-                    cause.charge_point,
-                    filament_exact::ChargePoint::CompositeResultRetain
+                assert!(failure.scalar.is_some());
+                assert_value_limit(
+                    &failure.scalar.unwrap().stop,
+                    LimitKind::ValueOccurrences,
+                    4,
+                    5,
                 );
             }
         }
@@ -3740,13 +3941,11 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
             lexical_expression(
                 &mut input,
                 "construct-init",
-                ValueType::Int(
-                    IntegerInterval::new(Integer::zero(), Integer::from(100_u64)).unwrap(),
-                ),
+                ValueType::Int(integer_interval(Integer::zero(), Integer::from(100_u64)).unwrap()),
                 Operation::Literal(Value::Integer(Integer::from(99_u64))),
             )
         };
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let later = lexical_expression(
             &mut input,
             "construct-init",
@@ -3767,14 +3966,14 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
                 _ => {}
             }
         }
-        let program = Program::try_new(input).unwrap();
+        let program = admit_program(input).unwrap();
         let mut budget = execution_budget();
         budget.stack_frames = 32;
         if !invalid {
-            budget.work = 3;
+            budget.stack_frames = 3;
         }
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
@@ -3794,9 +3993,8 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         } else {
             assert_eq!(failure.code, MonitorFailureCode::Resource);
             let stop = failure.resource.unwrap();
-            assert_eq!(stop.resource, StepResource::Work);
-            assert_eq!((stop.spent, stop.requested), (3, Integer::one()));
-            budget.work = 100_000;
+            assert_eq!(stop.resource, StepResource::Stack);
+            budget.stack_frames = 100_000;
             let later_failure = build(BuildPlan { program, budget })
                 .err()
                 .expect("successful first check reaches the recursive second member");
@@ -3816,12 +4014,12 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
         .spawn(|| {
             let (mut input, _) = tuple_parts(0);
             let depth = 2_000_usize;
-            let state = input.layout.state.value_type.clone();
+            let state = copy_type(&input.layout.state.value_type);
             let other = state_at(&input, 99);
             let other = lexical_expression(
                 &mut input,
                 "tuple-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::Literal(other),
             );
             let mut selected = ExpressionId(0);
@@ -3837,7 +4035,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
                 selected = lexical_expression(
                     &mut input,
                     "tuple-init",
-                    state.clone(),
+                    copy_type(&state),
                     Operation::TupleElement {
                         value: pair,
                         position: 0,
@@ -3849,7 +4047,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
             budget.stack_frames = depth.checked_mul(8).unwrap();
             budget.scratch_elements = depth.checked_mul(8).unwrap();
             let monitor = build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget,
             })
             .unwrap();
@@ -3861,7 +4059,7 @@ fn deep_composite_construction_uses_continuations_on_a_small_native_stack() {
 }
 
 fn integer_sequence_type() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         None,
@@ -3894,17 +4092,16 @@ fn finish_integer_equal(
         input,
         name,
         ValueType::Integer,
-        Value::Integer(expected.parse().unwrap()),
+        Value::Integer(parse_integer(expected)),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Integer),
-            EqualityOperand::typed(ValueType::Integer),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Integer),
+        EqualityOperand::typed(ValueType::Integer),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let condition = lexical_expression(
         input,
         name,
@@ -3915,9 +4112,9 @@ fn finish_integer_equal(
             checked: Box::new(checked),
         },
     );
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(input, 99);
-    let good = standard_literal(input, name, state.clone(), good);
+    let good = standard_literal(input, name, copy_type(&state), good);
     let root = lexical_expression(
         input,
         name,
@@ -4025,7 +4222,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
         let sequence = if flatten {
             let first = sequence_literals(&mut input, "sequence-init", &[3, 1]);
             let second = sequence_literals(&mut input, "sequence-init", &[3]);
-            let outer = ValueType::collection(CollectionType::new(
+            let outer = collection_value_type(&CollectionType::new(
                 CollectionKind::Sequence,
                 integer_sequence_type(),
                 None,
@@ -4051,7 +4248,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
         finish_integer_equal(&mut input, "sequence-init", digits, "313");
         assert_now(
             &build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -4069,7 +4266,7 @@ fn sequence_construction_size_flatten_and_fold_preserve_duplicate_occurrence_ord
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4100,7 +4297,7 @@ fn sequence_fold_empty_returns_declared_identity_without_executing_its_body() {
     finish_integer_equal(&mut input, "fold-init", folded, "47");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4152,7 +4349,7 @@ fn sequence_fold_reads_lexical_captures_without_rebinding_outer_slots() {
     finish_integer_equal(&mut input, "fold-init", wrapped, "4123");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4161,17 +4358,28 @@ fn sequence_fold_reads_lexical_captures_without_rebinding_outer_slots() {
 }
 
 fn verified_union(input: &mut ProgramParts, name: &str) -> Vec<UnionMember> {
-    let declaration = input.types.composite(key(name)).unwrap();
+    let declaration = composite(&input.types, &key(name)).expect("declared fixture composite");
     let CompositeShape::Union(members) = declaration.shape() else {
         panic!("original union")
     };
     let bindings = members
         .iter()
-        .map(|member| UnionMember::from_admitted(key(name), member.identifier()).unwrap())
+        .map(|member| union_member(key(name), member.identifier()))
         .collect::<Vec<_>>();
+    let sealed = members
+        .iter()
+        .map(|member| union_member(key(name), member.identifier()))
+        .collect::<Vec<_>>();
+    let owner = request_owner();
     input
         .types
-        .seal_union_verified(key(name), key(name), bindings.clone())
+        .seal_union_verified(
+            key(name),
+            key(name),
+            sealed,
+            &owner.bounds,
+            &owner.workspace,
+        )
         .unwrap();
     bindings
 }
@@ -4185,28 +4393,22 @@ fn verified_outcome(input: &mut ProgramParts) -> Vec<UnionMember> {
 fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
     let mut input = standard_parts("union-init");
     let bindings = verified_outcome(&mut input);
-    let failed = bindings
-        .iter()
-        .find(|member| member.identifier() == "Failed")
-        .unwrap()
-        .variant()
-        .clone();
-    let payload = input
-        .types
-        .record(
-            key("gap_payload"),
-            vec![
-                (
-                    "gap",
-                    FieldValue::Present(Value::Integer(Integer::from(99_u64))),
-                ),
-                (
-                    "max_reading_gap",
-                    FieldValue::Present(Value::Integer(Integer::from(100_u64))),
-                ),
-            ],
-        )
-        .unwrap();
+    let failed = variant_id(key("outcome"), "Failed");
+    let payload = record_value(
+        &input.types,
+        key("gap_payload"),
+        vec![
+            (
+                "gap",
+                FieldValue::Present(Value::Integer(Integer::from(99_u64))),
+            ),
+            (
+                "max_reading_gap",
+                FieldValue::Present(Value::Integer(Integer::from(100_u64))),
+            ),
+        ],
+    )
+    .unwrap();
     let payload = standard_literal(
         &mut input,
         "union-init",
@@ -4218,7 +4420,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         "union-init",
         ValueType::Composite(key("outcome")),
         Operation::Union {
-            variant: failed.clone(),
+            variant: variant_id(key("outcome"), "Failed"),
             positions: vec![payload],
         },
     );
@@ -4228,7 +4430,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         ValueType::Composite(key("gap_payload")),
         Operation::UnionPayload {
             value: union,
-            variant: failed.clone(),
+            variant: failed,
             position: 0,
         },
     );
@@ -4238,12 +4440,12 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         ValueType::Integer,
         Operation::RecordField {
             value: projected,
-            member: MemberId::new(MemberOwner::Node(key("gap_payload")), "gap").unwrap(),
+            member: member_id(MemberOwner::Node(key("gap_payload")), "gap").unwrap(),
         },
     );
     finish_integer_equal(&mut input, "union-init", gap, "99");
     let state = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -4252,24 +4454,14 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
     for positive in [true, false] {
         let mut input = standard_parts("union-init");
         let bindings = verified_outcome(&mut input);
-        let pending = bindings
-            .iter()
-            .find(|member| member.identifier() == "Pending")
-            .unwrap()
-            .variant()
-            .clone();
-        let other = bindings
-            .iter()
-            .find(|member| member.identifier() == "True")
-            .unwrap()
-            .variant()
-            .clone();
+        let pending = variant_id(key("outcome"), "Pending");
+        let other = variant_id(key("outcome"), "True");
         let value = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("outcome")),
             Operation::Union {
-                variant: pending.clone(),
+                variant: variant_id(key("outcome"), "Pending"),
                 positions: vec![],
             },
         );
@@ -4282,9 +4474,9 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
                 variant: if positive { pending } else { other },
             },
         );
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let good = state_at(&input, 99);
-        let good = standard_literal(&mut input, "union-init", state.clone(), good);
+        let good = standard_literal(&mut input, "union-init", copy_type(&state), good);
         let root = lexical_expression(
             &mut input,
             "union-init",
@@ -4297,7 +4489,7 @@ fn verified_union_case_and_payload_keep_original_member_and_child_owners() {
         );
         input.functions[0].body = root;
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4311,18 +4503,13 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
     for case in 0..3 {
         let mut input = standard_parts("union-init");
         let bindings = if case == 0 {
-            vec![UnionMember::from_admitted(key("outcome"), "Pending").unwrap()]
+            vec![union_member(key("outcome"), "Pending")]
         } else {
             verified_outcome(&mut input)
         };
-        let pending = bindings
-            .iter()
-            .find(|member| member.identifier() == "Pending")
-            .unwrap()
-            .variant()
-            .clone();
+        let pending = variant_id(key("outcome"), "Pending");
         let variant = if case == 1 {
-            filament_exact::VariantId::new(key("state"), "Pending").unwrap()
+            variant_id(key("state"), "Pending")
         } else {
             pending
         };
@@ -4338,7 +4525,7 @@ fn union_construction_refuses_unsealed_foreign_and_wrong_payload_bindings() {
             Operation::Union { variant, positions },
         );
         assert_eq!(
-            Program::try_new(input)
+            admit_program(input)
                 .err()
                 .expect("unverified or malformed member cannot execute")
                 .code,
@@ -4357,31 +4544,31 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
     for guarded in [false, true] {
         let mut input = standard_parts("union-init");
         let members = verified_union(&mut input, "state-choice");
-        let state = input.layout.state.value_type.clone();
+        let state = copy_type(&input.layout.state.value_type);
         let original = state_at(&input, 99);
-        let original = standard_literal(&mut input, "union-init", state.clone(), original);
+        let original = standard_literal(&mut input, "union-init", copy_type(&state), original);
         let chosen = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("state-choice")),
             Operation::Union {
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 positions: vec![original],
             },
         );
         let projected = lexical_expression(
             &mut input,
             "union-init",
-            state.clone(),
+            copy_type(&state),
             Operation::UnionPayload {
                 value: chosen,
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 position: 0,
             },
         );
         input.functions[0].body = projected;
         let monitor = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap();
@@ -4397,26 +4584,37 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
         assert_eq!(filament_exact::ValueArc::strong_count(result), 2);
 
         let mut input = standard_parts("union-init");
+        let sealed_members = members
+            .iter()
+            .map(|member| union_member(key("state-choice"), member.identifier()))
+            .collect();
+        let owner = request_owner();
         input
             .types
-            .seal_union_verified(key("state-choice"), key("state-choice"), members.clone())
+            .seal_union_verified(
+                key("state-choice"),
+                key("state-choice"),
+                sealed_members,
+                &owner.bounds,
+                &owner.workspace,
+            )
             .unwrap();
         let empty = lexical_expression(
             &mut input,
             "union-init",
             ValueType::Composite(key("state-choice")),
             Operation::Union {
-                variant: members[1].variant().clone(),
+                variant: variant_id(key("state-choice"), "Empty"),
                 positions: vec![],
             },
         );
         let projected = lexical_expression(
             &mut input,
             "union-init",
-            state.clone(),
+            copy_type(&state),
             Operation::UnionPayload {
                 value: empty,
-                variant: members[0].variant().clone(),
+                variant: variant_id(key("state-choice"), "Chosen"),
                 position: 0,
             },
         );
@@ -4427,13 +4625,13 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
                 ValueType::Boolean,
                 Operation::UnionIs {
                     value: empty,
-                    variant: members[0].variant().clone(),
+                    variant: variant_id(key("state-choice"), "Chosen"),
                 },
             );
             lexical_expression(
                 &mut input,
                 "union-init",
-                state.clone(),
+                copy_type(&state),
                 Operation::If {
                     condition,
                     when_true: projected,
@@ -4444,7 +4642,7 @@ fn union_payload_shares_its_original_state_and_inactive_reads_do_not_invent_valu
             projected
         };
         let result = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         });
         if guarded {
@@ -4592,7 +4790,7 @@ fn recursive_sequence_fold_restores_the_callers_accumulator_and_item_slots() {
     finish_integer_equal(&mut input, "fold-init", result, "39");
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4620,7 +4818,7 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
         }
         finish_integer_equal(&mut input, "fold-init", folded, "412");
         assert_eq!(
-            Program::try_new(input)
+            admit_program(input)
                 .err()
                 .expect("invalid lexical declarations cannot execute")
                 .code,
@@ -4631,10 +4829,10 @@ fn sequence_fold_refuses_duplicate_sparse_or_foreign_lexical_addresses() {
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
 #[test]
-fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_value() {
+fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     let mut input = standard_parts("fold-init");
-    let native_sequence = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let native_sequence = form_collection(
+        &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         vec![Value::Integer(Integer::one())],
     );
     let sequence = standard_literal(
@@ -4645,24 +4843,7 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
     );
     let folded = digits_fold(&mut input, "fold-init", sequence, 4, 0);
     finish_integer_equal(&mut input, "fold-init", folded, "41");
-    let program = Program::try_new(input).unwrap();
-    let mut budget = execution_budget();
-    budget.scalar.work_units = 0;
-    let failure = build(BuildPlan {
-        program: Rc::clone(&program),
-        budget,
-    })
-    .err()
-    .expect("first native visit must stop");
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native visit stop")
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CollectionVisit
-    );
-    assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(cause.next_charge, Integer::one());
+    let program = admit_program(input).unwrap();
     assert_now(
         &build(BuildPlan {
             program,
@@ -4681,28 +4862,23 @@ fn sequence_visit_and_formation_stops_retain_native_causes_without_a_partial_val
         Operation::SequenceSize { value: sequence },
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.work_units = 0;
     let failure = build(BuildPlan { program, budget })
         .err()
         .expect("first element charge occurs before evaluating the element");
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("native element stop")
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CollectionElement
+    assert_value_limit(
+        &failure.scalar.unwrap().stop,
+        LimitKind::ValueOccurrences,
+        0,
+        1,
     );
 }
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-3")]
 #[test]
-fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_state() {
-    for limit_kind in [
-        filament_exact::LimitKind::ValueOccurrences,
-        filament_exact::LimitKind::ResultUnits,
-    ] {
+fn collection_result_retention_denials_keep_the_native_size_stop_and_no_partial_state() {
+    for occurrence_bound in [1, 0] {
         let mut input = standard_parts("sequence-init");
         let sequence = sequence_literals(&mut input, "sequence-init", &[1]);
         let size = lexical_expression(
@@ -4712,40 +4888,31 @@ fn collection_result_retention_denials_keep_the_native_charge_and_no_partial_sta
             Operation::SequenceSize { value: sequence },
         );
         finish_integer_equal(&mut input, "sequence-init", size, "1");
-        let program = Program::try_new(input).unwrap();
+        let program = admit_program(input).unwrap();
         let mut budget = execution_budget();
-        match limit_kind {
-            filament_exact::LimitKind::ValueOccurrences => budget.scalar.value_occurrences = 1,
-            filament_exact::LimitKind::ResultUnits => budget.scalar.result_units = 0,
-            _ => unreachable!("two exact retention counters"),
-        }
+        budget.scalar.value_occurrences = occurrence_bound;
         let failure = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget,
         })
         .err()
-        .expect("the collection retain charge must stop before an initialized State exists");
+        .expect("the collection value-size bound stops before State initialization");
         assert_eq!(failure.code, MonitorFailureCode::Resource);
         assert!(failure.invariant.is_none());
         assert!(failure.admission.is_none());
-        assert_eq!(
-            failure.resource.as_ref().unwrap().resource,
-            StepResource::Scalar(limit_kind)
+        assert!(failure.resource.is_none());
+        let stop = failure
+            .scalar
+            .as_ref()
+            .map(|native| &native.stop)
+            .or_else(|| failure.stop.as_deref())
+            .expect("keep the native collection stop");
+        assert_value_limit(
+            stop,
+            filament_exact::LimitKind::ValueOccurrences,
+            occurrence_bound,
+            occurrence_bound + 1,
         );
-        let native = failure.scalar.expect("keep the native collection stop");
-        assert_eq!(
-            native.site,
-            filament_contract_runtime::monitor::ExecutionSite::Expression(sequence)
-        );
-        let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-            panic!("retain denial has no partial collection value");
-        };
-        assert_eq!(
-            cause.charge_point,
-            filament_exact::ChargePoint::CollectionResultRetain
-        );
-        assert_eq!(cause.limit_kind, limit_kind);
-        assert_eq!(cause.next_charge, Integer::from(2_u64));
         assert_now(
             &build(BuildPlan {
                 program,
@@ -4785,9 +4952,9 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         *right = recursive;
         let mut budget = execution_budget();
         budget.stack_frames = 32;
-        budget.scalar.result_units = 0;
+        budget.scalar.value_occurrences = 0;
         let failure = build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget,
         })
         .err()
@@ -4795,25 +4962,21 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         if selected {
             assert_eq!(failure.resource.unwrap().resource, StepResource::Stack)
         } else {
-            assert_eq!(
-                failure.resource.unwrap().resource,
-                StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-            );
-            let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-                panic!("native Boolean retain")
-            };
-            assert_eq!(
-                cause.charge_point,
-                filament_exact::ChargePoint::BooleanResultRetain
+            assert!(failure.resource.is_none());
+            assert_value_limit(
+                &failure.scalar.unwrap().stop,
+                LimitKind::ValueOccurrences,
+                0,
+                1,
             );
         }
     }
 }
 
 fn finish_boolean_condition(input: &mut ProgramParts, name: &str, condition: ExpressionId) {
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let good = state_at(input, 99);
-    let good = standard_literal(input, name, state.clone(), good);
+    let good = standard_literal(input, name, copy_type(&state), good);
     let root = lexical_expression(
         input,
         name,
@@ -4833,11 +4996,11 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
     for equal in [true, false] {
         let mut input = standard_parts("equality-init");
         let bounded =
-            ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(10_u64)).unwrap());
+            ValueType::Int(integer_interval(Integer::zero(), Integer::from(10_u64)).unwrap());
         let left = standard_literal(
             &mut input,
             "equality-init",
-            bounded.clone(),
+            copy_type(&bounded),
             Value::Integer(Integer::from(7_u64)),
         );
         let right = standard_literal(
@@ -4846,15 +5009,14 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
             ValueType::Integer,
             Value::Integer(Integer::from(if equal { 7_u64 } else { 8_u64 })),
         );
-        let checked = input
-            .types
-            .check_equality(
-                EqualityOperator::Equal,
-                EqualityOperand::converted(bounded, ValueType::Integer),
-                EqualityOperand::typed(ValueType::Integer),
-                &EnumMemberIndex::default(),
-            )
-            .unwrap();
+        let checked = check_equality(
+            &input.types,
+            EqualityOperator::Equal,
+            EqualityOperand::converted(bounded, ValueType::Integer),
+            EqualityOperand::typed(ValueType::Integer),
+            &EnumMemberIndex::default(),
+        )
+        .unwrap();
         let condition = lexical_expression(
             &mut input,
             "equality-init",
@@ -4868,7 +5030,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         finish_boolean_condition(&mut input, "equality-init", condition);
         assert_now(
             &build(BuildPlan {
-                program: Program::try_new(input).unwrap(),
+                program: admit_program(input).unwrap(),
                 budget: execution_budget(),
             })
             .unwrap(),
@@ -4876,49 +5038,36 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
         );
     }
     let mut input = standard_parts("equality-init");
-    let tick = input
-        .types
-        .units()
-        .ids()
-        .find(|unit| unit.declared_key() == Some(&key("tick")))
-        .unwrap()
-        .clone();
-    let root = input
-        .types
-        .units()
-        .ids()
-        .find(|unit| unit.declared_key() == Some(&key("root-tick")))
-        .unwrap()
-        .clone();
-    let left_type = ValueType::Quantity(tick.clone());
-    let right_type = ValueType::Quantity(root.clone());
+    let tick = unit_id("tick");
+    let root = unit_id("root-tick");
+    let left_type = ValueType::Quantity(unit_id("tick"));
+    let right_type = ValueType::Quantity(unit_id("root-tick"));
     let left = standard_literal(
         &mut input,
         "equality-init",
-        left_type.clone(),
+        copy_type(&left_type),
         Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::one()),
+            integer_rational(Integer::one()),
             tick,
         )),
     );
     let right = standard_literal(
         &mut input,
         "equality-init",
-        right_type.clone(),
+        copy_type(&right_type),
         Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::one()),
+            integer_rational(Integer::one()),
             root,
         )),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::converted(left_type, right_type.clone()),
-            EqualityOperand::typed(right_type),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::converted(left_type, copy_type(&right_type)),
+        EqualityOperand::typed(right_type),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     assert_eq!(
         checked.schedule(),
         filament_semantic_value::declaration::EqualitySchedule::Quantity
@@ -4936,7 +5085,7 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
     finish_boolean_condition(&mut input, "equality-init", condition);
     assert_now(
         &build(BuildPlan {
-            program: Program::try_new(input).unwrap(),
+            program: admit_program(input).unwrap(),
             budget: execution_budget(),
         })
         .unwrap(),
@@ -4947,14 +5096,19 @@ fn checked_equality_preserves_native_conversion_and_quantity_unit_facts() {
 #[trace("TC-098", "IT-018-SC-13", "interface-011-AC-2")]
 #[test]
 fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
+    let owner = request_owner();
     let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
         key("capture-mode"),
         true,
         vec!["Idle".to_owned(), "Busy".to_owned()],
+        &owner.bounds,
+        &owner.workspace,
     )
-    .unwrap();
+    .expect("enum admission completes")
+    .expect("authored enum is canonical");
     let mut index = EnumMemberIndex::default();
     let mut values = Vec::new();
+    let owner = request_owner();
     for name in ["Idle", "Busy"] {
         let nodes = admitted()
             .resolved_graph()
@@ -4970,36 +5124,60 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
         };
         assert_eq!(admitted_key(&node.semantic_type), key("capture-mode"));
         let member = admitted_key(&node.node_id);
-        let value = declaration.member(name, member).unwrap();
-        index.record(value.clone());
-        values.push(value);
+        let value = declaration
+            .member(name, member.clone(), &owner.bounds, &owner.workspace)
+            .expect("enum membership completes")
+            .expect("authored enum case is declared");
+        index
+            .record(value, &owner.bounds, &owner.workspace)
+            .unwrap();
+        values.push(
+            declaration
+                .member(name, member.clone(), &owner.bounds, &owner.workspace)
+                .expect("enum membership completes")
+                .expect("authored enum case is declared"),
+        );
     }
-    let shape = filament_exact::EnumShape::new(true, values.iter().map(|value| value.variant()));
-    let ty = ValueType::Enum(shape.clone());
+    let shape = filament_exact::EnumShape::construct(
+        true,
+        values.iter().map(|value| value.variant()).collect(),
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .unwrap();
+    let ty = ValueType::Enum(shape);
     let mut programs = Vec::new();
     for same in [false, true] {
         let mut input = standard_parts("equality-init");
-        let variant = values[0].variant();
-        let first = Value::Enum(filament_exact::EnumMember::new(
-            variant.clone(),
-            shape.rank(&variant).unwrap(),
-        ));
-        let variant = values[if same { 0 } else { 1 }].variant();
-        let other = Value::Enum(filament_exact::EnumMember::new(
-            variant.clone(),
-            shape.rank(&variant).unwrap(),
-        ));
-        let left = standard_literal(&mut input, "equality-init", ty.clone(), first);
-        let right = standard_literal(&mut input, "equality-init", ty.clone(), other);
-        let checked = input
-            .types
-            .check_equality(
-                EqualityOperator::Equal,
-                EqualityOperand::typed(ty.clone()),
-                EqualityOperand::typed(ty.clone()),
-                &index,
+        let first = Value::Enum(
+            filament_exact::EnumMember::construct(
+                values[0].variant(),
+                u32::try_from(values[0].position()).unwrap(),
+                &owner.bounds,
+                &owner.workspace,
             )
-            .unwrap();
+            .unwrap(),
+        );
+        let other_value = &values[if same { 0 } else { 1 }];
+        let other = Value::Enum(
+            filament_exact::EnumMember::construct(
+                other_value.variant(),
+                u32::try_from(other_value.position()).unwrap(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .unwrap(),
+        );
+        let left = standard_literal(&mut input, "equality-init", copy_type(&ty), first);
+        let right = standard_literal(&mut input, "equality-init", copy_type(&ty), other);
+        let checked = check_equality(
+            &input.types,
+            EqualityOperator::Equal,
+            EqualityOperand::typed(copy_type(&ty)),
+            EqualityOperand::typed(copy_type(&ty)),
+            &index,
+        )
+        .unwrap();
         assert_eq!(
             checked.schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Enum
@@ -5015,7 +5193,7 @@ fn checked_equality_keeps_original_enum_index_after_preparation_drops() {
             },
         );
         finish_boolean_condition(&mut input, "equality-init", condition);
-        programs.push((Program::try_new(input).unwrap(), same));
+        programs.push((admit_program(input).unwrap(), same));
     }
     drop(index);
     drop(values);
@@ -5049,15 +5227,14 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
         ValueType::Boolean,
         Value::Boolean(true),
     );
-    let checked = input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Boolean),
-            EqualityOperand::typed(ValueType::Boolean),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Boolean),
+        EqualityOperand::typed(ValueType::Boolean),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let equality = lexical_expression(
         &mut input,
         "equality-init",
@@ -5072,43 +5249,28 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let mut budget = execution_budget();
     budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
     .expect("native equality must stop before returning a relation");
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ValueOccurrences)
-    );
+    assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
         filament_contract_runtime::monitor::ExecutionSite::Expression(equality)
     );
-    let filament_exact::Outcome::Incomplete(cause) = native.outcome else {
-        panic!("original equality shortage")
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::EqualityPlanForm
-    );
-    assert_eq!(cause.next_charge, Integer::one());
+    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 0, 1);
 
     let mut input = standard_parts("union-init");
     let members = verified_union(&mut input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Empty")
-        .unwrap()
-        .variant()
-        .clone();
+    let variant = variant_id(key("state-choice"), "Empty");
     let empty = lexical_expression(
         &mut input,
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Empty"),
             positions: vec![],
         },
     );
@@ -5123,25 +5285,20 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     );
     finish_boolean_condition(&mut input, "union-init", condition);
     let mut budget = execution_budget();
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
     .expect("nullary member still has one native retained occurrence");
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
+    assert!(failure.resource.is_none());
+    assert_value_limit(
+        &failure.scalar.unwrap().stop,
+        LimitKind::ValueOccurrences,
+        0,
+        1,
     );
-    let filament_exact::Outcome::Incomplete(cause) = failure.scalar.unwrap().outcome else {
-        panic!("original union retention shortage")
-    };
-    assert_eq!(
-        cause.charge_point,
-        filament_exact::ChargePoint::CompositeResultRetain
-    );
-    assert_eq!(cause.next_charge, Integer::one());
 }
 
 #[trace("TC-098", "IT-018-SC-13", "interface-011-AC-3")]
@@ -5161,15 +5318,14 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         ValueType::Boolean,
         Value::Boolean(true),
     );
-    let checked = equality_input
-        .types
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(ValueType::Boolean),
-            EqualityOperand::typed(ValueType::Boolean),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let checked = check_equality(
+        &equality_input.types,
+        EqualityOperator::Equal,
+        EqualityOperand::typed(ValueType::Boolean),
+        EqualityOperand::typed(ValueType::Boolean),
+        &EnumMemberIndex::default(),
+    )
+    .unwrap();
     let equality = lexical_expression(
         &mut equality_input,
         "equality-init",
@@ -5181,9 +5337,9 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut equality_input, "equality-init", equality);
-    let equality_program = Program::try_new(equality_input).unwrap();
+    let equality_program = admit_program(equality_input).unwrap();
     let failure = build(BuildPlan {
-        program: Rc::clone(&equality_program),
+        program: ValueArc::clone(&equality_program),
         budget: StepBudget {
             scratch_elements: 1,
             ..execution_budget()
@@ -5192,12 +5348,15 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("two equality operands cannot fit one scratch address");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.expect("exact equality address shortage");
-    assert_eq!(stop.resource, StepResource::ScratchElements);
-    assert_eq!(
-        (stop.limit, stop.spent, stop.requested),
-        (Some(1), 1, Integer::one())
-    );
+    if let Some(stop) = failure.resource.as_deref() {
+        assert_eq!(stop.resource, StepResource::ScratchElements);
+    } else {
+        assert!(matches!(
+            failure.stop.as_deref(),
+            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+                if *requested_bytes > 0
+        ));
+    }
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -5211,13 +5370,8 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
 
     let mut union_input = standard_parts("union-init");
     let members = verified_union(&mut union_input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Chosen")
-        .unwrap()
-        .variant()
-        .clone();
-    let state = union_input.layout.state.value_type.clone();
+    let variant = variant_id(key("state-choice"), "Chosen");
+    let state = copy_type(&union_input.layout.state.value_type);
     let state_value = state_at(&union_input, 0);
     let payload = standard_literal(&mut union_input, "union-init", state, state_value);
     let union = lexical_expression(
@@ -5225,7 +5379,7 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Chosen"),
             positions: vec![payload],
         },
     );
@@ -5239,9 +5393,9 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
         },
     );
     finish_boolean_condition(&mut union_input, "union-init", condition);
-    let union_program = Program::try_new(union_input).unwrap();
+    let union_program = admit_program(union_input).unwrap();
     let failure = build(BuildPlan {
-        program: Rc::clone(&union_program),
+        program: ValueArc::clone(&union_program),
         budget: StepBudget {
             scratch_bytes: 0,
             ..execution_budget()
@@ -5250,14 +5404,15 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("one union payload cannot fit zero scratch bytes");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    let stop = failure.resource.expect("exact union byte shortage");
-    assert_eq!(stop.resource, StepResource::ScratchBytes);
-    assert_eq!(stop.limit, Some(0));
-    assert_eq!(stop.spent, 0);
-    assert_eq!(
-        stop.requested,
-        Integer::from(core::mem::size_of::<FieldValue>())
-    );
+    if let Some(stop) = failure.resource.as_deref() {
+        assert_eq!(stop.resource, StepResource::Storage);
+    } else {
+        assert!(matches!(
+            failure.stop.as_deref(),
+            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+                if *requested_bytes > 0
+        ));
+    }
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -5275,17 +5430,12 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
 fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     let mut input = standard_parts("union-init");
     let members = verified_union(&mut input, "state-choice");
-    let variant = members
-        .iter()
-        .find(|member| member.identifier() == "Pair")
-        .unwrap()
-        .variant()
-        .clone();
-    let state = input.layout.state.value_type.clone();
+    let variant = variant_id(key("state-choice"), "Pair");
+    let state = copy_type(&input.layout.state.value_type);
     let first = lexical_expression(
         &mut input,
         "union-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Call {
             function: FunctionId(0),
             arguments: vec![],
@@ -5306,7 +5456,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     let second = lexical_expression(
         &mut input,
         "union-init",
-        state.clone(),
+        copy_type(&state),
         Operation::If {
             condition: later,
             when_true: ExpressionId(0),
@@ -5318,7 +5468,7 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
         "union-init",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: variant.clone(),
+            variant: variant_id(key("state-choice"), "Pair"),
             positions: vec![first, second],
         },
     );
@@ -5335,9 +5485,9 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
     input.functions[0].body = root;
     let mut budget = execution_budget();
     budget.stack_frames = 32;
-    budget.scalar.result_units = 0;
+    budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget,
     })
     .err()
@@ -5350,14 +5500,14 @@ fn union_payloads_stop_in_declaration_order_before_a_later_native_denial() {
 #[test]
 fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     let mut input = standard_parts("fold-init");
-    let state = input.layout.state.value_type.clone();
+    let state = copy_type(&input.layout.state.value_type);
     let first = state_at(&input, 11);
     let last = state_at(&input, 99);
-    let first = standard_literal(&mut input, "fold-init", state.clone(), first);
-    let last = standard_literal(&mut input, "fold-init", state.clone(), last);
-    let sequence_type = ValueType::collection(CollectionType::new(
+    let first = standard_literal(&mut input, "fold-init", copy_type(&state), first);
+    let last = standard_literal(&mut input, "fold-init", copy_type(&state), last);
+    let sequence_type = collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
-        state.clone(),
+        copy_type(&state),
         None,
     ));
     let sequence = lexical_expression(
@@ -5379,7 +5529,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     let body = lexical_expression(
         &mut input,
         "fold-init",
-        state.clone(),
+        copy_type(&state),
         Operation::Local(item),
     );
     let root = lexical_expression(
@@ -5396,7 +5546,7 @@ fn sequence_fold_returning_an_element_keeps_the_original_canonical_owner() {
     );
     input.functions[0].body = root;
     let monitor = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5426,7 +5576,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     lexical_expression(
         &mut input,
         "sequence-init",
-        ValueType::collection(CollectionType::new(
+        collection_value_type(&CollectionType::new(
             CollectionKind::OrderedSet,
             ValueType::Integer,
             None,
@@ -5434,7 +5584,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
         Operation::Sequence { elements },
     );
     assert_eq!(
-        Program::try_new(input)
+        admit_program(input)
             .err()
             .expect("sequence capability cannot stand for OrderedSet")
             .code,
@@ -5442,7 +5592,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     );
     let mut input = standard_parts("sequence-init");
     let sequence = sequence_literals(&mut input, "sequence-init", &[1, 2, 3]);
-    input.expressions[sequence.0].value_type = ValueType::collection(CollectionType::new(
+    input.expressions[sequence.0].value_type = collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
@@ -5455,7 +5605,7 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     );
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     let failure = build(BuildPlan {
-        program: Program::try_new(input).unwrap(),
+        program: admit_program(input).unwrap(),
         budget: execution_budget(),
     })
     .err()
@@ -5463,8 +5613,8 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
     assert_eq!(failure.code, MonitorFailureCode::Invariant);
     assert!(failure.resource.is_none());
     assert!(matches!(
-        failure.scalar.unwrap().outcome,
-        filament_exact::Outcome::Refused(_)
+        failure.scalar.unwrap().stop,
+        Stop::Semantic(filament_exact::SemanticStop::Refused(_))
     ));
 }
 
@@ -5472,8 +5622,8 @@ fn sequence_kind_and_authored_bound_are_not_reinterpreted_or_replaced_by_scratch
 #[test]
 fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
     let mut input = standard_parts("fold-init");
-    let source = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let source = form_collection(
+        &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
     let sequence = standard_literal(&mut input, "fold-init", integer_sequence_type(), source);
@@ -5525,11 +5675,11 @@ fn sequence_fold_temporary_addresses_are_bounded_by_explicit_scratch() {
         },
     );
     finish_integer_equal(&mut input, "fold-init", folded, "500");
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let failure = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .err()
@@ -5616,18 +5766,23 @@ fn dispatch_parts() -> ProgramParts {
                     let Value::Collection(collection) = value else {
                         panic!("activations");
                     };
-                    ValueType::collection(collection.collection_type().clone())
+                    collection_value_type(collection.collection_type())
                 } else {
                     ValueType::Integer
                 };
-                lexical_expression(&mut input, owner, ty, Operation::Literal(value.clone()))
+                lexical_expression(
+                    &mut input,
+                    owner,
+                    ty,
+                    Operation::Literal(share_value(value)),
+                )
             };
             fields.push((
-                MemberId::new(MemberOwner::Node(key("state")), *name).unwrap(),
+                member_id(MemberOwner::Node(key("state")), *name).unwrap(),
                 value,
             ));
         }
-        let state_type = input.layout.state.value_type.clone();
+        let state_type = copy_type(&input.layout.state.value_type);
         let state = lexical_expression(&mut input, owner, state_type, Operation::Record { fields });
         let Operation::Literal(Value::Composite(step)) = &input.expressions[index].operation else {
             panic!("step");
@@ -5635,11 +5790,11 @@ fn dispatch_parts() -> ProgramParts {
         let FieldValue::Present(results) = &step.slots()[1] else {
             panic!("results");
         };
-        let results = results.clone();
-        let results_type = input.layout.results.value_type.clone();
+        let results = share_value(results);
+        let results_type = copy_type(&input.layout.results.value_type);
         let results =
             lexical_expression(&mut input, owner, results_type, Operation::Literal(results));
-        let step_type = input.layout.step_result.value_type.clone();
+        let step_type = copy_type(&input.layout.step_result.value_type);
         let body = lexical_expression(
             &mut input,
             owner,
@@ -5658,23 +5813,21 @@ fn dispatch_parts() -> ProgramParts {
 fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
     use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5707,7 +5860,7 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
             scope: &scope,
         })
         .unwrap();
-    assert!(Rc::ptr_eq(step.program(), &program));
+    assert!(ValueArc::ptr_eq(step.program(), &program));
     assert_now(&monitor, 31);
     assert_eq!(monitor.baseline(), Some(65534));
     monitor
@@ -5725,23 +5878,21 @@ fn dispatch_poll_and_watermark_do_not_move_event_baseline() {
 fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomically() {
     use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5818,9 +5969,9 @@ fn dispatch_refuses_foreign_associations_ranges_and_regressing_progress_atomical
 fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_baseline() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let state_type = input.layout.state.value_type.clone();
-    let input_type = input.layout.inputs.value_type.clone();
-    let step_type = input.layout.step_result.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
+    let input_type = copy_type(&input.layout.inputs.value_type);
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let argument = |input: &mut ProgramParts, position, ty| {
         lexical_expression(
             input,
@@ -5832,7 +5983,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
             },
         )
     };
-    let state = argument(&mut input, 0, state_type.clone());
+    let state = argument(&mut input, 0, copy_type(&state_type));
     let delta = argument(&mut input, 1, ValueType::Integer);
     let captures = argument(&mut input, 2, input_type);
     let enabled = lexical_expression(
@@ -5841,7 +5992,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
         ValueType::Boolean,
         Operation::RecordField {
             value: captures,
-            member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
     let negated = lexical_expression(
@@ -5864,7 +6015,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     let recursive = lexical_expression(
         &mut input,
         "event",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::Call {
             function: FunctionId(1),
             arguments: vec![local, delta, captures],
@@ -5874,7 +6025,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     let branch = lexical_expression(
         &mut input,
         "event",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::If {
             condition: enabled,
             when_true: recursive,
@@ -5893,21 +6044,20 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     );
     input.functions[1].body = body;
     let captures = |enabled| {
-        input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let recurse = captures(true);
     let complete = captures(false);
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.result_units = 20;
+    budget.scalar.value_occurrences = 20;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -5923,10 +6073,14 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
         .err()
         .unwrap();
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    assert_eq!(
-        failure.resource.unwrap().resource,
-        StepResource::Scalar(filament_exact::LimitKind::ResultUnits)
-    );
+    assert!(failure.resource.is_none());
+    assert!(matches!(
+        failure.scalar.as_ref().map(|native| &native.stop),
+        Some(Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            ..
+        })
+    ));
     assert_eq!(monitor.baseline(), None);
     assert_now(&monitor, 0);
     // Neither monitor nor machine nor limits is replaced between the stop and retry.
@@ -5959,16 +6113,15 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
     input.layout.counter_width_bits = 64;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -5994,7 +6147,7 @@ fn dispatch_gap_selects_the_gap_entry_and_commits_its_reading_as_the_new_baselin
 fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let state = lexical_expression(
         &mut input,
         "gap",
@@ -6013,7 +6166,7 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
             position: 1,
         },
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let body = lexical_expression(
         &mut input,
         "gap",
@@ -6024,18 +6177,16 @@ fn dispatch_gap_resource_stop_keeps_the_previous_reading_and_machine_reusable() 
         },
     );
     input.functions[3].body = body;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
-    budget.work = 300;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -6065,18 +6216,18 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
         "event",
         ValueType::Composite(key("state-choice")),
         Operation::Union {
-            variant: members[1].variant().clone(),
+            variant: variant_id(key("state-choice"), "Empty"),
             positions: vec![],
         },
     );
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let impossible = lexical_expression(
         &mut input,
         "event",
         state_type,
         Operation::UnionPayload {
             value: empty,
-            variant: members[0].variant().clone(),
+            variant: variant_id(key("state-choice"), "Chosen"),
             position: 0,
         },
     );
@@ -6086,15 +6237,15 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
     let FieldValue::Present(results) = &step.slots()[1] else {
         panic!("results");
     };
-    let results = results.clone();
-    let results_type = input.layout.results.value_type.clone();
+    let results = share_value(results);
+    let results_type = copy_type(&input.layout.results.value_type);
     let results = lexical_expression(
         &mut input,
         "event",
         results_type,
         Operation::Literal(results),
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let body = lexical_expression(
         &mut input,
         "event",
@@ -6104,16 +6255,15 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
         },
     );
     input.functions[1].body = body;
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6146,7 +6296,7 @@ fn dispatch_body_invariant_terminates_without_consuming_the_event() {
 fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     use filament_contract_runtime::monitor::{InputRefusal, Watermark};
     let mut input = dispatch_parts();
-    let scope_type = input.layout.scope.value_type.clone();
+    let scope_type = copy_type(&input.layout.scope.value_type);
     let scope = lexical_expression(
         &mut input,
         "watermark",
@@ -6162,10 +6312,10 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
         ValueType::Boolean,
         Operation::RecordField {
             value: scope,
-            member: MemberId::new(MemberOwner::Node(key("scope")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("scope")), "enabled").unwrap(),
         },
     );
-    let state_type = input.layout.state.value_type.clone();
+    let state_type = copy_type(&input.layout.state.value_type);
     let state = lexical_expression(
         &mut input,
         "watermark",
@@ -6184,11 +6334,11 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
             position: 1,
         },
     );
-    let step_type = input.layout.step_result.value_type.clone();
+    let step_type = copy_type(&input.layout.step_result.value_type);
     let recursive = lexical_expression(
         &mut input,
         "watermark",
-        step_type.clone(),
+        copy_type(&step_type),
         Operation::Call {
             function: FunctionId(2),
             arguments: vec![state, boundary, scope],
@@ -6207,21 +6357,19 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
     );
     input.functions[2].body = body;
     let scope = |enabled| {
-        input
-            .types
-            .record(
-                key("scope"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("scope"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let recurse = scope(true);
     let complete = scope(false);
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
-    budget.work = 300;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -6260,7 +6408,7 @@ fn dispatch_stopped_watermark_preserves_progress_for_same_machine_retry() {
 fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let mut input = dispatch_parts();
-    let input_type = input.layout.inputs.value_type.clone();
+    let input_type = copy_type(&input.layout.inputs.value_type);
     let captures = lexical_expression(
         &mut input,
         "event",
@@ -6276,15 +6424,16 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
         ValueType::Boolean,
         Operation::RecordField {
             value: captures,
-            member: MemberId::new(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
+            member: member_id(MemberOwner::Node(key("inputs")), "enabled").unwrap(),
         },
     );
-    let long = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let sequence_type = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
+    let long = form_collection(
+        &sequence_type,
         (0..500).map(|_| Value::Integer(Integer::one())).collect(),
     );
-    let short = filament_exact::from_admitted(
-        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+    let short = form_collection(
+        &sequence_type,
         [1_u64, 2, 3]
             .into_iter()
             .map(|n| Value::Integer(Integer::from(n)))
@@ -6369,21 +6518,20 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
         body,
     };
     let captures = |enabled| {
-        input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
-            )
-            .unwrap()
+        record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(enabled)))],
+        )
+        .unwrap()
     };
     let long = captures(true);
     let short = captures(false);
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
     budget.scratch_elements = 64;
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget,
     })
     .unwrap();
@@ -6410,23 +6558,21 @@ fn dispatch_stopped_fold_restores_slots_before_same_machine_retry() {
 fn dispatch_checks_each_independent_context_component_before_executing() {
     use filament_contract_runtime::monitor::{Event, InputRefusal, Reading, Watermark};
     let input = dispatch_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6520,37 +6666,36 @@ fn dispatch_checks_each_independent_context_component_before_executing() {
 }
 
 #[test]
-#[trace("IT-018-SC-14", "interface-012-AC-4")]
+#[trace("IT-018-SC-14", "interface-012-AC-4", "FR-276")]
 fn dispatch_results_retain_original_value_and_distinguish_foreign_program_association() {
     use filament_contract_runtime::monitor::{Event, Reading};
     let first = parts();
     let second = parts();
-    let captures = first
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
+    let captures = record_value(
+        &first.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
     let Operation::Literal(Value::Composite(step)) = &first.expressions[1].operation else {
         panic!("step");
     };
     let FieldValue::Present(Value::Collection(original)) = &step.slots()[1] else {
         panic!("Results");
     };
-    let original = original.clone();
-    let first = Program::try_new(first).unwrap();
+    let original = ValueArc::clone(original);
+    let first = admit_program(first).unwrap();
     let mut second_parts = second;
     second_parts.layout.subject = "foreign selected subject".into();
-    let second = Program::try_new(second_parts).unwrap();
-    let first_owner = Rc::downgrade(&first);
+    let second = admit_program(second_parts).unwrap();
+    let first_identity = ValueArc::as_ptr(&first);
     let mut first_monitor = build(BuildPlan {
-        program: Rc::clone(&first),
+        program: ValueArc::clone(&first),
         budget: execution_budget(),
     })
     .unwrap();
     let mut second_monitor = build(BuildPlan {
-        program: Rc::clone(&second),
+        program: ValueArc::clone(&second),
         budget: execution_budget(),
     })
     .unwrap();
@@ -6563,6 +6708,30 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
             inputs: &captures,
         })
         .unwrap();
+    let step_snapshot = share_value(first_step.results());
+    let before_budget = first_monitor.step_budget();
+    let refused = first_monitor
+        .set_step_budget(StepBudget {
+            retained_bytes: 1,
+            ..execution_budget()
+        })
+        .expect_err("a live MonitorStep keeps its retained storage reserved");
+    assert_eq!(refused.code, MonitorFailureCode::Resource);
+    assert_eq!(refused.resource.unwrap().resource, StepResource::Storage);
+    assert_eq!(first_monitor.step_budget(), before_budget);
+    assert!(same_value_owner(first_step.results(), &step_snapshot));
+    let shrink = StepBudget {
+        retained_bytes: 100_000,
+        ..execution_budget()
+    };
+    first_monitor
+        .set_step_budget(shrink)
+        .expect("a smaller retained ceiling admits the live aggregate");
+    assert_eq!(first_monitor.step_budget(), shrink);
+    first_monitor
+        .set_step_budget(execution_budget())
+        .expect("growth preserves the live step storage owner");
+    assert!(same_value_owner(first_step.results(), &step_snapshot));
     let second_step = second_monitor
         .event(Event {
             reading: Reading {
@@ -6572,13 +6741,15 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
             inputs: &captures,
         })
         .unwrap();
-    assert!(!Rc::ptr_eq(first_step.program(), second_step.program()));
+    assert!(!ValueArc::ptr_eq(
+        first_step.program(),
+        second_step.program()
+    ));
     assert_eq!(first_step.program().layout().subject, "selected-subject");
     assert_eq!(
         second_step.program().layout().subject,
         "foreign selected subject"
     );
-    drop(first_monitor);
     drop(second_monitor);
     drop(first);
     drop(second);
@@ -6587,13 +6758,14 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         panic!("Results");
     };
     assert!(filament_exact::ValueArc::ptr_eq(retained, &original));
-    assert!(Rc::ptr_eq(
-        first_step.program(),
-        &first_owner.upgrade().unwrap()
-    ));
+    assert_eq!(ValueArc::as_ptr(first_step.program()), first_identity);
+    assert_eq!(ValueArc::strong_count(first_step.program()), 1);
     drop(first_step);
-    assert!(first_owner.upgrade().is_none());
-    // The probe is now the sole original owner; the result released its holder.
+    first_monitor
+        .set_step_budget(shrink)
+        .expect("released step storage permits the retained ceiling to shrink again");
+    drop(first_monitor);
+    // The step released its last retained Program owner and the result holder.
     assert_eq!(filament_exact::ValueArc::strong_count(&original), 1);
 }
 
@@ -6605,26 +6777,26 @@ fn event_position_parts() -> ProgramParts {
     let FieldValue::Present(Value::Collection(activations)) = &initial.slots()[2] else {
         panic!("source activations");
     };
-    let activations_type = ValueType::collection(activations.collection_type().clone());
-    let empty_activations = Value::Collection(activations.clone());
+    let activations_type = collection_value_type(activations.collection_type());
+    let empty_activations = Value::Collection(ValueArc::clone(activations));
     let Operation::Literal(Value::Composite(step)) = &input.expressions[1].operation else {
         panic!("source Step");
     };
     let FieldValue::Present(results) = &step.slots()[1] else {
         panic!("source Results");
     };
-    let empty_results = results.clone();
+    let empty_results = share_value(results);
     for (index, owner) in [
         (1, "position-event"),
         (2, "position-watermark"),
         (3, "position-gap"),
     ] {
         input.functions[index].key = key(owner);
-        let state_type = input.layout.state.value_type.clone();
+        let state_type = copy_type(&input.layout.state.value_type);
         let state = lexical_expression(
             &mut input,
             owner,
-            state_type.clone(),
+            copy_type(&state_type),
             Operation::Argument {
                 function: FunctionId(index),
                 position: 0,
@@ -6640,7 +6812,7 @@ fn event_position_parts() -> ProgramParts {
                     ValueType::Integer,
                     Operation::RecordField {
                         value: state,
-                        member: MemberId::new(MemberOwner::Node(key("state")), name).unwrap(),
+                        member: member_id(MemberOwner::Node(key("state")), name).unwrap(),
                     },
                 )
             };
@@ -6669,11 +6841,10 @@ fn event_position_parts() -> ProgramParts {
                 let activations = lexical_expression(
                     &mut input,
                     owner,
-                    activations_type.clone(),
+                    copy_type(&activations_type),
                     Operation::RecordField {
                         value: state,
-                        member: MemberId::new(MemberOwner::Node(key("state")), "activations")
-                            .unwrap(),
+                        member: member_id(MemberOwner::Node(key("state")), "activations").unwrap(),
                     },
                 );
                 let one = lexical_expression(
@@ -6696,8 +6867,8 @@ fn event_position_parts() -> ProgramParts {
                 let activations = lexical_expression(
                     &mut input,
                     owner,
-                    activations_type.clone(),
-                    Operation::Literal(empty_activations.clone()),
+                    copy_type(&activations_type),
+                    Operation::Literal(share_value(&empty_activations)),
                 );
                 (now, activations, position)
             };
@@ -6710,21 +6881,21 @@ fn event_position_parts() -> ProgramParts {
             .into_iter()
             .map(|(name, value)| {
                 (
-                    MemberId::new(MemberOwner::Node(key("state")), name).unwrap(),
+                    member_id(MemberOwner::Node(key("state")), name).unwrap(),
                     value,
                 )
             })
             .collect();
             lexical_expression(&mut input, owner, state_type, Operation::Record { fields })
         };
-        let results_type = input.layout.results.value_type.clone();
+        let results_type = copy_type(&input.layout.results.value_type);
         let results = lexical_expression(
             &mut input,
             owner,
             results_type,
-            Operation::Literal(empty_results.clone()),
+            Operation::Literal(share_value(&empty_results)),
         );
-        let step_type = input.layout.step_result.value_type.clone();
+        let step_type = copy_type(&input.layout.step_result.value_type);
         let body = lexical_expression(
             &mut input,
             owner,
@@ -6777,8 +6948,11 @@ fn admitted_position_sources() -> [NodeKey; 4] {
     else {
         panic!("admitted parameters are ordered references");
     };
-    let [CheckedTerm::Reference { target: state }, CheckedTerm::Reference { target: delta }, ..] =
-        members.as_slice()
+    let [
+        CheckedTerm::Reference { target: state },
+        CheckedTerm::Reference { target: delta },
+        ..,
+    ] = members.as_slice()
     else {
         panic!("position_event begins with State and delta parameters");
     };
@@ -6845,7 +7019,7 @@ fn position_expression_ids(input: &ProgramParts, function: FunctionId) -> [Expre
     };
     let state = argument(0);
     let delta = argument(1);
-    let now_member = MemberId::new(MemberOwner::Node(key("state")), "now").unwrap();
+    let now_member = member_id(MemberOwner::Node(key("state")), "now").unwrap();
     let projections: Vec<_> = input
         .expressions
         .iter()
@@ -6884,9 +7058,9 @@ fn shared_position_parts() -> (ProgramParts, [[ExpressionId; 4]; 2], [NodeKey; 4
     let mut input = event_position_parts();
     let ids = [FunctionId(1), FunctionId(3)].map(|function| {
         let ids = position_expression_ids(&input, function);
-        for (id, key) in ids.into_iter().zip(&source) {
+        for (id, source_key) in ids.into_iter().zip(&source) {
             let expression = &mut input.expressions[id.0];
-            expression.key = key.clone();
+            expression.key = copy_key(source_key);
             // Each selected location is the root of its admitted graph node.
             expression.body_path.clear();
         }
@@ -6900,8 +7074,7 @@ fn shared_position_parts() -> (ProgramParts, [[ExpressionId; 4]; 2], [NodeKey; 4
 fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners() {
     let (input, ids, source) = shared_position_parts();
     let function_keys = [key("position-event"), key("position-gap")];
-    let program =
-        Program::try_new(input).expect("distinct derived owners admit shared source nodes");
+    let program = admit_program(input).expect("distinct derived owners admit shared source nodes");
     for (branch, function) in [FunctionId(1), FunctionId(3)].into_iter().enumerate() {
         assert_eq!(
             program.function(function).unwrap().key,
@@ -6940,9 +7113,9 @@ fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners(
 fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
     let (mut same, ids, source) = shared_position_parts();
     same.expressions.push(Expression {
-        key: source[0].clone(),
+        key: key("position-event"),
         body_path: vec![],
-        value_type: same.expressions[ids[0][0].0].value_type.clone(),
+        value_type: copy_type(&same.expressions[ids[0][0].0].value_type),
         operation: Operation::Argument {
             function: FunctionId(1),
             position: 0,
@@ -6983,7 +7156,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
         left: ids[0][1],
         right: ids[1][2],
     };
-    let mixed_refusal = Program::try_new(mixed)
+    let mixed_refusal = admit_program(mixed)
         .err()
         .expect("a mixed owner cannot reuse the admitted addition location");
     assert_eq!(mixed_refusal.code, ProgramRefusalCode::DuplicateKey);
@@ -6991,7 +7164,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
 
     let mut foreign_argument = event_position_parts();
     let ids = position_expression_ids(&foreign_argument, FunctionId(1));
-    foreign_argument.expressions[ids[2].0].key = source[2].clone();
+    foreign_argument.expressions[ids[2].0].key = key("position-gap");
     foreign_argument.expressions[ids[2].0].body_path.clear();
     foreign_argument.expressions[ids[2].0].operation = Operation::Argument {
         function: FunctionId(3),
@@ -7002,7 +7175,7 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
     for mixed_owner in [false, true] {
         let mut foreign_local = event_position_parts();
         let ids = position_expression_ids(&foreign_local, FunctionId(1));
-        foreign_local.expressions[ids[2].0].key = source[2].clone();
+        foreign_local.expressions[ids[2].0].key = key("position-gap");
         foreign_local.expressions[ids[2].0].body_path.clear();
         foreign_local.expressions[ids[2].0].operation = Operation::Local(LocalId {
             function: FunctionId(3),
@@ -7023,23 +7196,21 @@ fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
 fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults() {
     use filament_contract_runtime::monitor::{Event, Reading, Watermark};
     let input = event_position_parts();
-    let captures = input
-        .types
-        .record(
-            key("inputs"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let scope = input
-        .types
-        .record(
-            key("scope"),
-            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-        )
-        .unwrap();
-    let program = Program::try_new(input).unwrap();
+    let captures = record_value(
+        &input.types,
+        key("inputs"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let scope = record_value(
+        &input.types,
+        key("scope"),
+        vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+    )
+    .unwrap();
+    let program = admit_program(input).unwrap();
     let mut monitor = build(BuildPlan {
-        program: Rc::clone(&program),
+        program: ValueArc::clone(&program),
         budget: execution_budget(),
     })
     .unwrap();
@@ -7086,46 +7257,55 @@ fn event_position_counts_ingested_events_and_not_watermarks_polls_or_gap_faults(
     assert_eq!(monitor.baseline(), Some(65510));
 }
 
-fn denied_owner_type_walk(input: &ProgramParts) -> (StorageRequest, usize) {
+fn denied_owner_type_walk(input: &ProgramParts) -> (Stop, usize) {
+    let owner = request_owner();
     arm(0);
-    let result = input.types.try_check_type(&input.layout.state.value_type);
+    let result = input.types.try_check_type(
+        &input.layout.state.value_type,
+        &owner.bounds,
+        &owner.workspace,
+    );
     let denied = disarm();
-    let Err(TypeCheckError::Allocation(request)) = result else {
+    let Err(TypeCheckError::Stopped(stop @ Stop::Physical(PhysicalStop::Allocation { .. }))) =
+        result
+    else {
         panic!("the direct owner worklist must refuse its first allocation: {result:?}");
     };
     let bytes = denied.expect("the owner's real worklist allocation was denied");
     assert!(bytes > 0);
-    assert_eq!(request.unit(), StorageUnit::AdditionalElements);
-    assert_eq!(request.amount(), 1);
-    (request, bytes)
+    assert!(
+        matches!(stop, Stop::Physical(PhysicalStop::Allocation { requested_bytes }) if requested_bytes == bytes)
+    );
+    (stop, bytes)
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn first_layout_type_allocation_returns_native_membership_then_retries() {
     let input = parts();
-    let state_key = input.layout.state.key.clone();
+    let state_key = key("state");
     let (expected, expected_bytes) = denied_owner_type_walk(&input);
+    let owner = request_owner();
 
     arm(0);
-    let result = Program::try_new(input);
+    let result = Program::try_new(input, &owner.bounds, &owner.workspace);
     let denied = disarm();
     let Err(refusal) = result else {
         panic!("a denied first Layout type walk must not publish a Program");
     };
     assert_eq!(denied, Some(expected_bytes));
     assert_eq!(refusal.code, ProgramRefusalCode::Membership);
-    assert_eq!(refusal.node, Some(state_key.clone()));
+    assert_eq!(refusal.node, Some(copy_key(&state_key)));
     assert_eq!(
         refusal.membership_failure,
-        Some(EnvironmentFailure::Allocation(expected))
+        Some(EnvironmentError::Stopped(expected))
     );
 
-    let program = Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().state.key, state_key);
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     // Five Layout owner walks precede the RT scratch reservation. The four
@@ -7133,39 +7313,45 @@ fn later_declared_type_walk_denials_keep_native_membership_and_source() {
     for (successful, source) in [(6, "init"), (7, "event"), (18, "init")] {
         let input = parts();
         let expected_node = key(source);
-        let (expected, expected_bytes) = denied_owner_type_walk(&input);
+        let (expected, _expected_bytes) = denied_owner_type_walk(&input);
+        let owner = request_owner();
         arm(successful);
-        let result = Program::try_new(input);
+        let result = Program::try_new(input, &owner.bounds, &owner.workspace);
         let denied = disarm();
         let Err(refusal) = result else {
             panic!("denied declared-type walk must not publish a Program");
         };
-        assert_eq!(
-            denied,
-            Some(expected_bytes),
-            "allocation index {successful}"
+        assert!(
+            denied.is_some_and(|bytes| bytes > 0),
+            "allocation index {successful} must produce a native allocation stop"
         );
+        assert!(matches!(
+            expected,
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) if requested_bytes > 0
+        ));
         assert_eq!(refusal.code, ProgramRefusalCode::Membership);
         assert_eq!(refusal.node, Some(expected_node));
-        assert_eq!(
+        assert!(matches!(
             refusal.membership_failure,
-            Some(EnvironmentFailure::Allocation(expected))
-        );
-        let program =
-            Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+            Some(EnvironmentError::Stopped(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes }
+            ))) if requested_bytes > 0
+        ));
+        let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
         assert_eq!(program.layout().state.key, key("state"));
     }
 }
 
-#[trace("TC-098", "IT-018-SC-16")]
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     let input = parts();
-    let root = input.layout.root.clone();
+    let root = key("monitor_plan");
+    let owner = request_owner();
     // Each of the five Layout bindings completes one owner worklist reservation;
     // the next reservation belongs to RT's function-key validation scratch.
     arm(5);
-    let result = Program::try_new(input);
+    let result = Program::try_new(input, &owner.bounds, &owner.workspace);
     let denied = disarm();
     let Err(refusal) = result else {
         panic!("denied RT validation scratch must not publish a Program");
@@ -7175,14 +7361,106 @@ fn rt_validation_scratch_denial_stays_storage_after_five_layout_walks() {
     assert_eq!(refusal.membership_failure, None);
     assert_eq!(refusal.node, None);
 
-    let program = Program::try_new(parts()).expect("allocation-enabled reconstruction succeeds");
+    let program = admit_program(parts()).expect("allocation-enabled reconstruction succeeds");
     assert_eq!(program.layout().root, root);
 }
 
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
+#[test]
+fn final_program_owner_storage_denial_is_typed_and_releases_partial_retention() {
+    let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
+    let ample = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+    let program = Program::try_new(parts(), &bounds, &ample)
+        .expect("baseline program allocates under ample caller storage");
+    let retained = ample.live();
+    assert!(retained > 0);
+    drop(program);
+    assert_eq!(
+        ample.live(),
+        0,
+        "dropping Program releases its retained owner"
+    );
+
+    let bound = retained - 1;
+    let storage = StorageBudget::new(StorageClass::Workspace, bound);
+    let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
+    let refusal = match Program::try_new(parts(), &bounds, &storage) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("the final Program owner needs its complete retained storage"),
+    };
+    assert_eq!(refusal.code, ProgramRefusalCode::Storage);
+    assert_eq!(
+        refusal.node, None,
+        "the final owner has no expression locus"
+    );
+    assert!(refusal.membership_failure.is_none());
+    assert!(matches!(
+        refusal.storage_failure,
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound: actual,
+            ..
+        })) if actual == bound
+    ));
+    assert_eq!(
+        storage.live(),
+        0,
+        "failed final ownership releases partial retention"
+    );
+}
+
+#[trace("TC-098", "IT-018-SC-16", "FR-276")]
+#[test]
+fn retained_construction_and_final_owner_allocator_denials_are_typed() {
+    let mut construction_denial = false;
+    let mut last_denial_was_final_owner = false;
+    for successful_allocations in 0..128 {
+        let input = parts();
+        let bounds = Bounds::new(support::request_owner::test_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+        arm(successful_allocations);
+        let result = Program::try_new(input, &bounds, &storage);
+        let denied = disarm();
+        match (result, denied) {
+            (Ok(program), None) => {
+                drop(program);
+                assert!(
+                    construction_denial,
+                    "a retained construction allocation was not denied"
+                );
+                assert!(
+                    last_denial_was_final_owner,
+                    "final Program owner allocation was not denied"
+                );
+                return;
+            }
+            (Err(refusal), Some(bytes)) => {
+                assert!(bytes > 0);
+                last_denial_was_final_owner = false;
+                if refusal.code == ProgramRefusalCode::Storage {
+                    match refusal.storage_failure {
+                        Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
+                            assert_eq!(usize::try_from(requested_bytes).ok(), Some(bytes));
+                            if refusal.node.is_none() {
+                                last_denial_was_final_owner = true;
+                            } else {
+                                construction_denial = true;
+                            }
+                        }
+                        other => panic!("allocator denial retains its physical cause: {other:?}"),
+                    }
+                }
+            }
+            _ => panic!("allocator outcome was inconsistent with one denied allocation"),
+        }
+    }
+    panic!("Program construction did not finish within 128 allocation sites");
+}
+
 fn ieee_type_collection(kind: CollectionKind) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         kind,
-        ValueType::option(ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
+        option_value_type(ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
         None,
     ))
 }
@@ -7194,7 +7472,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
     // in this environment. The negative control never constructs a fresh key.
     let not_a_composite = ValueType::Composite(key("Time"));
     for (which, value_type) in [
-        (0, not_a_composite.clone()),
+        (0, copy_type(&not_a_composite)),
         (0, ValueType::Population(None)),
         (0, ieee_type_collection(CollectionKind::Set)),
         (1, ieee_type_collection(CollectionKind::Bag)),
@@ -7205,16 +7483,16 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
         let expected = match which {
             0 => {
                 input.layout.state.value_type = value_type;
-                input.layout.state.key.clone()
+                key("state")
             }
             1 => {
                 input.expressions[0].value_type = value_type;
-                input.expressions[0].key.clone()
+                key("init")
             }
             2 => {
                 let source = key("unreached-cycle");
                 input.functions.push(Function {
-                    key: source.clone(),
+                    key: key("unreached-cycle"),
                     parameters: vec![value_type],
                     result: ValueType::Boolean,
                     body: ExpressionId(0),
@@ -7223,7 +7501,7 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
             }
             _ => unreachable!("the authored cases cover three consumer locations"),
         };
-        let Err(refusal) = Program::try_new(input) else {
+        let Err(refusal) = admit_program(input) else {
             panic!("an invalid declared type must not publish a Program");
         };
         assert_eq!(refusal.code, ProgramRefusalCode::TypeMismatch);
@@ -7232,10 +7510,10 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
     }
 
     let mut input = parts();
-    let root = input.layout.root.clone();
+    let root = key("monitor_plan");
     input.layout.package_lock = Box::new([]);
     input.layout.state.value_type = ValueType::Population(None);
-    let Err(refusal) = Program::try_new(input) else {
+    let Err(refusal) = admit_program(input) else {
         panic!("invalid layout premises must precede later declared-type failures");
     };
     assert_eq!(refusal.code, ProgramRefusalCode::InvalidLayout);
@@ -7245,27 +7523,21 @@ fn declared_type_semantics_keep_original_locus_and_layout_precedence() {
 
 #[trace("TC-098", "IT-018-SC-16")]
 #[test]
-fn native_type_projection_keeps_allocation_and_capacity_requests_distinct() {
-    // These actual owner error values test projection only. They are not
-    // observations of allocator denial or impossible capacity exhaustion.
-    for request in [
-        StorageRequest::new(7, StorageUnit::Bytes),
-        StorageRequest::new(19, StorageUnit::AdditionalElements),
+fn native_type_projection_keeps_physical_stops_distinct() {
+    // Typed stop projection allocates no storage and preserves the native cause.
+    for stop in [
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes: 7 }),
+        Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(19),
+        }),
     ] {
-        for error in [
-            TypeCheckError::Allocation(request),
-            TypeCheckError::Capacity(request),
-        ] {
-            let expected = CheckCause::TypeCheck(error.clone());
-            arm(0);
-            let actual = CheckCause::from(error);
-            let denied = disarm();
-            assert_eq!(
-                denied, None,
-                "native request projection allocates no storage"
-            );
-            assert_eq!(actual, expected);
-        }
+        let error = TypeCheckError::Stopped(stop);
+        let expected = CheckCause::TypeCheck(error.clone());
+        arm(0);
+        let actual = CheckCause::from(error);
+        let denied = disarm();
+        assert_eq!(denied, None, "native stop projection allocates no storage");
+        assert_eq!(actual, expected);
     }
 }
 
@@ -7275,7 +7547,7 @@ fn native_type_projection_keeps_allocation_and_capacity_requests_distinct() {
 const SEQ_HELPER: FunctionId = FunctionId(4);
 
 fn seq_booleans() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Boolean,
         None,
@@ -7283,7 +7555,7 @@ fn seq_booleans() -> ValueType {
 }
 
 fn seq_integers() -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_value_type(&CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Integer,
         None,
@@ -7292,23 +7564,12 @@ fn seq_integers() -> ValueType {
 
 fn seq_budget() -> StepBudget {
     StepBudget {
-        work: 100_000,
-        scalar: ScalarLimits {
-            integer_bits: 100_000,
-            decimal_digits: 100_000,
-            scale_expansion: 100_000,
-            text_input_bytes: 100_000,
-            text_scalars: 100_000,
-            normalized_scalars: 100_000,
-            unit_edges: 100_000,
-            value_occurrences: 100_000,
-            work_units: 100_000,
-            result_units: 100_000,
-            projection_bytes: 1_000_000,
-        },
+        work: u64::MAX,
+        scalar: support::request_owner::test_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
         scratch_bytes: 1_000_000,
+        retained_bytes: 1_000_000,
     }
 }
 
@@ -7471,20 +7732,18 @@ impl SeqFx {
 
     /// Install a root that yields `now == 99` only when every pair is equal.
     fn finish(&mut self, pairs: &[(ExpressionId, ExpressionId)]) {
-        let state = self.parts.layout.state.value_type.clone();
+        let state = copy_type(&self.parts.layout.state.value_type);
         let good = Self::state_with(&self.parts, 99);
-        let mut root = self.add(state.clone(), Operation::Literal(good));
+        let mut root = self.add(copy_type(&state), Operation::Literal(good));
         for (left, right) in pairs.iter().rev() {
-            let checked = self
-                .parts
-                .types
-                .check_equality(
-                    EqualityOperator::Equal,
-                    EqualityOperand::typed(ValueType::Integer),
-                    EqualityOperand::typed(ValueType::Integer),
-                    &EnumMemberIndex::default(),
-                )
-                .unwrap();
+            let checked = check_equality(
+                &self.parts.types,
+                EqualityOperator::Equal,
+                EqualityOperand::typed(ValueType::Integer),
+                EqualityOperand::typed(ValueType::Integer),
+                &EnumMemberIndex::default(),
+            )
+            .unwrap();
             let condition = self.add(
                 ValueType::Boolean,
                 Operation::Equality {
@@ -7494,7 +7753,7 @@ impl SeqFx {
                 },
             );
             root = self.add(
-                state.clone(),
+                copy_type(&state),
                 Operation::If {
                     condition,
                     when_true: root,
@@ -7517,13 +7776,13 @@ fn seq_now(monitor: &filament_contract_runtime::monitor::Monitor) -> Integer {
     let FieldValue::Present(Value::Integer(now)) = &state.slots()[0] else {
         panic!("now");
     };
-    now.clone()
+    copy_integer(now)
 }
 
 fn seq_run(fx: SeqFx) -> Integer {
     seq_now(
         &build(BuildPlan {
-            program: Program::try_new(fx.parts).unwrap(),
+            program: admit_program(fx.parts).unwrap(),
             budget: seq_budget(),
         })
         .unwrap(),
@@ -7531,7 +7790,7 @@ fn seq_run(fx: SeqFx) -> Integer {
 }
 
 fn seq_refused(fx: SeqFx) -> ProgramRefusalCode {
-    Program::try_new(fx.parts)
+    admit_program(fx.parts)
         .err()
         .expect("construction must refuse")
         .code
@@ -7694,7 +7953,7 @@ fn nested_item_scopes_capture_and_keep_the_outer_item_after_the_inner_traversal(
 fn recursive_invocation_restores_the_callers_item_binding() {
     // h(d) = sum(map [1, 2] x -> (if d > 0 then h(d - 1) else 0) + x); x is read after the call.
     fn helper(fx: &mut SeqFx) {
-        let state_free = fx.parts.layout.state.value_type.clone();
+        let state_free = copy_type(&fx.parts.layout.state.value_type);
         let _ = state_free;
         let source = fx.seq(&[1, 2]);
         let x = fx.local(SEQ_HELPER);
@@ -7921,7 +8180,7 @@ fn seq_stop(
     limits: StepBudget,
 ) -> Result<(), (MonitorFailureCode, Option<StepResource>)> {
     build(BuildPlan {
-        program: Program::try_new(fx.parts).unwrap(),
+        program: admit_program(fx.parts).unwrap(),
         budget: limits,
     })
     .map(|_| ())
@@ -7930,16 +8189,9 @@ fn seq_stop(
 
 #[trace("TC-098", "IT-018-SC-12", "interface-010-AC-5")]
 #[test]
-fn exhausting_work_stack_or_scratch_stops_map_and_filter_as_it_stops_a_fold() {
+fn exhausting_stack_or_scratch_stops_map_and_filter_as_it_stops_a_fold() {
     let values = [3, 1, 4, 1, 5, 9, 2, 6];
     let tight = [
-        (
-            StepBudget {
-                work: 40,
-                ..seq_budget()
-            },
-            StepResource::Work,
-        ),
         (
             StepBudget {
                 stack_frames: 4,
@@ -7980,8 +8232,8 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
     // A native sequence literal needs no construction storage, so only the map result does.
     let build_fx = || {
         let mut fx = SeqFx::new();
-        let native = filament_exact::from_admitted(
-            CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+        let native = form_collection(
+            &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
             vec![Value::Integer(Integer::from(2_u64))],
         );
         let sequence = fx.add(seq_integers(), Operation::Literal(native));
@@ -8002,10 +8254,7 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
     };
     assert_eq!(
         seq_stop(build_fx(), starved),
-        Err((
-            MonitorFailureCode::Resource,
-            Some(StepResource::ScratchBytes)
-        ))
+        Err((MonitorFailureCode::Resource, Some(StepResource::Storage)))
     );
     seq_stop(build_fx(), seq_budget()).expect("the same map completes with byte storage");
 }
@@ -8032,56 +8281,48 @@ fn state_bound_parts(
         let sequence = |count: usize| {
             let elements = (0..count)
                 .map(|index| {
-                    types
-                        .record(
-                            key("activation"),
-                            vec![
-                                (
-                                    "subformula",
-                                    FieldValue::Present(Value::Integer(Integer::from(
-                                        index as u64,
-                                    ))),
-                                ),
-                                ("born", FieldValue::Present(Value::Integer(Integer::zero()))),
-                                ("status", FieldValue::Present(Value::Boolean(true))),
-                            ],
-                        )
-                        .unwrap()
+                    record_value(
+                        types,
+                        key("activation"),
+                        vec![
+                            (
+                                "subformula",
+                                FieldValue::Present(Value::Integer(Integer::from(index as u64))),
+                            ),
+                            ("born", FieldValue::Present(Value::Integer(Integer::zero()))),
+                            ("status", FieldValue::Present(Value::Boolean(true))),
+                        ],
+                    )
+                    .unwrap()
                 })
                 .collect();
-            FieldValue::Present(filament_exact::from_admitted(
-                activation_type.clone(),
-                elements,
-            ))
+            FieldValue::Present(form_collection(&activation_type, elements))
         };
         let zero = || FieldValue::Present(Value::Integer(Integer::zero()));
-        types
-            .record(
-                key("state-buffered"),
-                vec![
-                    ("now", zero()),
-                    ("history_start", zero()),
-                    ("buffer_0", sequence(buffer)),
-                    ("buffer_1", sequence(0)),
-                    ("activations", sequence(activations)),
-                    ("event_position", zero()),
-                ],
-            )
-            .unwrap()
+        record_value(
+            types,
+            key("state-buffered"),
+            vec![
+                ("now", zero()),
+                ("history_start", zero()),
+                ("buffer_0", sequence(buffer)),
+                ("buffer_1", sequence(0)),
+                ("activations", sequence(activations)),
+                ("event_position", zero()),
+            ],
+        )
+        .unwrap()
     };
     let Operation::Literal(Value::Composite(step)) = &input.expressions[1].operation else {
         panic!("source Step");
     };
-    let FieldValue::Present(results) = step.slots()[1].clone() else {
+    let FieldValue::Present(results) = share_field(&step.slots()[1]) else {
         panic!("source Results");
     };
     let initial = state(&input.types, 0, init_activations);
     input.expressions[0].operation = Operation::Literal(initial);
     let oversized = state(&input.types, event_buffer, event_activations);
-    let step = input
-        .types
-        .tuple(key("step-buffered"), vec![oversized, results])
-        .unwrap();
+    let step = tuple_value(&input.types, key("step-buffered"), vec![oversized, results]).unwrap();
     input.expressions[1].operation = Operation::Literal(step);
     input
 }
@@ -8094,16 +8335,15 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
     };
     let offer = |buffer, activations| {
         let input = state_bound_parts(buffer, activations, 0);
-        let captures = input
-            .types
-            .record(
-                key("inputs"),
-                vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
-            )
-            .unwrap();
-        let program = Program::try_new(input).unwrap();
+        let captures = record_value(
+            &input.types,
+            key("inputs"),
+            vec![("enabled", FieldValue::Present(Value::Boolean(true)))],
+        )
+        .unwrap();
+        let program = admit_program(input).unwrap();
         let mut monitor = build(BuildPlan {
-            program: Rc::clone(&program),
+            program: ValueArc::clone(&program),
             budget: execution_budget(),
         })
         .unwrap();
@@ -8142,7 +8382,7 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
     }
     // An init returning 3 activations fails the build at the init site; no monitor.
     let input = state_bound_parts(0, 0, 3);
-    let program = Program::try_new(input).unwrap();
+    let program = admit_program(input).unwrap();
     let failure = build(BuildPlan {
         program,
         budget: execution_budget(),

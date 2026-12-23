@@ -17,6 +17,8 @@ use filament_integration::i11::{I11Limit, I11Limits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+mod support;
+
 const ADAPTER: &str = "fixture/counter-adapter/1";
 const OPERATION: &str = r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#;
 
@@ -99,8 +101,39 @@ fn fresh(root: &std::path::Path) -> EffectAdapter {
     EffectAdapter::create_in(root, manifest(), limits()).expect("fresh adapter")
 }
 
+fn reopen_with(
+    root: &std::path::Path,
+    manifest: EffectAdapterManifest,
+    limits: I11Limits,
+) -> Result<EffectAdapter, EffectFault> {
+    let owner = support::request_owner::RequestOwner::new();
+    EffectAdapter::open_existing(root, manifest, limits, &owner.bounds, &owner.workspace)
+}
+
 fn reopen(root: &std::path::Path) -> EffectAdapter {
-    EffectAdapter::open_existing(root, manifest(), limits()).expect("reopen")
+    reopen_with(root, manifest(), limits()).expect("reopen")
+}
+
+fn observe(
+    adapter: &mut EffectAdapter,
+    key: &str,
+    evidence: &filament_integration::effect::observation::ObservationEvidence,
+    owner: &support::request_owner::RequestOwner,
+) -> Result<filament_integration::effect::observation::ObservationOutcome, EffectFault> {
+    adapter.observe(key, evidence, &owner.bounds, &owner.workspace)
+}
+
+fn admitted_assessed_root(
+    receiver: &Value,
+    observation: &filament_integration::effect::DocumentReference,
+) -> Result<Value, filament_integration::effect::observation::UnreadableReceiver> {
+    let owner = support::request_owner::RequestOwner::new();
+    filament_integration::effect::observation::assessed_root(
+        receiver,
+        observation,
+        &owner.bounds,
+        &owner.workspace,
+    )
 }
 
 fn admitted(authorization: Authorization) -> (String, bool) {
@@ -315,8 +348,14 @@ fn manifest_rejections_refuse_before_any_write() {
         (duplicate, ManifestInvalid::DuplicateOperation),
     ] {
         assert_eq!(admit(&value), Err(expected), "{value}");
-        for open in [EffectAdapter::create_in, EffectAdapter::open_existing] {
-            let result = admit(&value).map(|manifest| open(root.path(), manifest, limits()));
+        for create in [true, false] {
+            let result = admit(&value).map(|manifest| {
+                if create {
+                    EffectAdapter::create_in(root.path(), manifest, limits())
+                } else {
+                    reopen_with(root.path(), manifest, limits())
+                }
+            });
             assert_eq!(result.err(), Some(expected));
         }
     }
@@ -1017,7 +1056,16 @@ fn reopen_validates_history_without_appending() {
     tampered["ack"]["time"] = json!("4");
     std::fs::write(&path, canonical(&tampered)).expect("tamper");
     assert!(matches!(
-        EffectAdapter::open_existing(root.path(), manifest(), limits()),
+        {
+            let owner = support::request_owner::RequestOwner::new();
+            EffectAdapter::open_existing(
+                root.path(),
+                manifest(),
+                limits(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+        },
         Err(EffectFault::InvalidHistory)
     ));
 }
@@ -1102,13 +1150,12 @@ fn an_accepted_receipt_uses_the_manifest_spelling_and_carries_no_observation() {
     assert!(document.get("effect_observation").is_none());
 }
 
-mod support;
-
 /// FSL's public `native-analyze/1` entry over the documented
 /// `examples/protocol-recommendation` workflow, read from the locked FSL
 /// checkout into a private working directory.
 mod fsl {
 
+    use filament_exact::{Bounds, Stop, StorageBudget};
     use fsl_analyze::analyze::document::Negotiate;
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_replay::Cancel;
@@ -1123,17 +1170,20 @@ mod fsl {
 
     impl Negotiate for SingleCandidate {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &ClaimItem,
             candidates: &CandidateOutcome,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-            match candidates {
+            _bounds: &Bounds,
+            _storage: &StorageBudget,
+            _cancel: &Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), Stop> {
+            Ok(match candidates {
                 CandidateOutcome::Candidates(set) => match set.candidates() {
                     [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                     _ => (RouteDisposition::Unsupported, None),
                 },
                 CandidateOutcome::UnknownBackend(_) => (RouteDisposition::InvalidRequest, None),
-            }
+            })
         }
     }
 
@@ -1214,22 +1264,19 @@ mod fsl {
             let path = self.directory.path().join("analyze.json");
             std::fs::write(&path, self.request.to_string()).unwrap();
             let mut caller = CommandLimits::analyze();
-            for setting in [
-                Setting::I2WorkUnits,
-                Setting::I2NativeJoinStorage,
-                Setting::I2ReadStorageBytes,
-            ] {
+            for setting in [Setting::I2NativeJoinStorage, Setting::I2ReadStorageBytes] {
                 assert!(SettingLimits::set_bound(
                     &mut caller,
                     setting,
                     1_000_000_000
                 ));
             }
+            let mut negotiate = SingleCandidate;
             with_analyze_execution(
                 &path,
                 RunLimits::default(),
                 &caller,
-                &SingleCandidate,
+                &mut negotiate,
                 Vec::new(),
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -1254,7 +1301,8 @@ mod fsl {
         pub fn analyze(&self) -> Outcome {
             let path = self.directory.path().join("analyze.json");
             std::fs::write(&path, self.request.to_string()).expect("request file");
-            match fsl_command::command::analyze(&path, &SingleCandidate, &Cancel::new()) {
+            let mut negotiate = SingleCandidate;
+            match fsl_command::command::analyze(&path, &mut negotiate, &Cancel::new()) {
                 Ok(result) => Outcome {
                     exit: result.exit_code,
                     document: result.value.as_value().clone(),
@@ -1543,7 +1591,7 @@ fn review_recording_case(root: Value) -> fsl::Case {
 #[test]
 #[trace("FSpec-FR-182-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn assessed_root_is_admitted_before_lifecycle_matching() {
-    use filament_integration::effect::observation::{assessed_root, UnreadableReceiver};
+    use filament_integration::effect::observation::UnreadableReceiver;
     use filament_integration::effect::DocumentReference;
 
     let record = fsl::recommendation(&fsl::Case::example().analyze());
@@ -1551,12 +1599,16 @@ fn assessed_root_is_admitted_before_lifecycle_matching() {
         authority: "example".to_owned(),
         identity: "recommendation-source-post".to_owned(),
     };
-    let root = assessed_root(&record["receiver"], &observation).expect("FSL writes the root");
+    let root =
+        admitted_assessed_root(&record["receiver"], &observation).expect("FSL writes the root");
     let mut other = record["receiver"].clone();
     other["identity"] = json!("6f7468657");
-    assert_eq!(assessed_root(&other, &observation), Err(UnreadableReceiver));
+    assert_eq!(
+        admitted_assessed_root(&other, &observation),
+        Err(UnreadableReceiver::Invalid)
+    );
     other["identity"] = json!("6f74686572");
-    let other_root = assessed_root(&other, &observation).expect("FSL writes another root");
+    let other_root = admitted_assessed_root(&other, &observation).expect("FSL writes another root");
 
     let admitted = review_recording_case(root.clone()).analyze();
     let item = &admitted.document["items"][0];

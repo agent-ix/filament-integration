@@ -5,10 +5,10 @@ mod support;
 
 use filament_contract_ir::{
     read_checked_package, AdmittedEqualityReadErrorCode, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, NativeJoinBudget, SelectedExactIdentities, SelectedFactEqualityId,
-    SelectedFactFieldId, SelectedFactIds, SelectedFactRows, SelectedFactsErrorCode,
+    CheckedPackageReadLimits, SelectedExactIdentities, SelectedFactEqualityId, SelectedFactFieldId,
+    SelectedFactIds, SelectedFactRows, SelectedFactsErrorCode,
 };
-use filament_exact::{Cancel, Integer, Presence, Rational, ValueType};
+use filament_exact::{Integer, Presence, Rational, ValueType};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -69,8 +69,13 @@ fn real_plan_root_rows_join_selected_model_and_equality_facts() {
     let domain: serde_json::Value = serde_json::from_slice(&document).unwrap();
     let identity = domain["package"]["identity"].as_str().unwrap();
     let selected_document = selected_record_document();
-    let packages = package_input([document.as_slice(), selected_document.as_slice()])
-        .expect("both original model documents admit");
+    let owner = support::request_owner::RequestOwner::new();
+    let packages = package_input(
+        [document.as_slice(), selected_document.as_slice()],
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("both original model documents admit");
     let text = format!(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -94,8 +99,22 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: Rational::new(Integer::zero(), Integer::one()).unwrap(),
-        max_event_rate: Some(Rational::new(Integer::from(2_u64), Integer::one()).unwrap()),
+        uncertainty: Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.workspace,
+        )
+        .expect("zero uncertainty admits"),
+        max_event_rate: Some(
+            Rational::from_parts(
+                &Integer::from(2_u64),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.workspace,
+            )
+            .expect("event rate admits"),
+        ),
         max_reading_gap: 100,
         max_activations: 8,
     };
@@ -111,8 +130,10 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             clause: "SelectedFacts",
             target: &target,
             settings: &TimingObligationSettings::default(),
+            bounds: &owner.bounds,
+            storage: &owner.workspace,
         },
-        &Cancel::new(),
+        &owner.cancel,
     )
     .expect("the real FSL producer returns a final PlanRoot emission");
     let emission = root.emission();
@@ -144,7 +165,6 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             edges: 1_000_000,
             occurrences: 1_000_000,
             diagnostics: 1_000,
-            work: 100_000_000,
         },
         &evidence,
     ) {
@@ -155,12 +175,12 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     let declarations = emission.selected_exact_declaration_rows();
     let fields = emission.selected_exact_field_rows();
     assert!(!declarations.is_empty() && !fields.is_empty());
-    let mut native_budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    SelectedExactIdentities::from_stage_rows(
+    SelectedExactIdentities::from_stage_rows_bounded(
         &package,
         declarations.iter().cloned(),
         fields.iter().cloned(),
-        &mut native_budget,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("IR joins exact original producer identities");
     let mut matching_fields = fields
@@ -184,8 +204,9 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     }];
     // The producer's public handoff adapter owns the exhaustive translation
     // and retains only witnesses for nodes in this final emitted package.
-    let equality_rows = fsl_package::equality_witness(emission, &package, &mut native_budget)
-        .expect("the owner admits original equality rows under the shared finite budget");
+    let equality_rows =
+        fsl_package::equality_witness(emission, &package, &owner.bounds, &owner.workspace)
+            .expect("the owner admits original equality rows under the shared finite budget");
     let applications = equality_rows.applications();
     let facts = equality_rows.facts();
     assert!(!applications.is_empty() && !facts.is_empty());
@@ -223,7 +244,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         assert_eq!(fact.application, *producer.application());
         assert_eq!(fact.structural_key, *producer.structural_key());
         assert_eq!(fact.owner.as_ref(), producer.owner());
-        assert_eq!(fact.value_type.as_ref(), producer.value_type());
+        assert_eq!(fact.value_type.as_deref(), producer.value_type());
     }
     assert_eq!(
         equality_rows.source_units(),
@@ -237,21 +258,19 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
         equality_facts: facts,
     };
     let selected = package
-        .project_selected_facts(
+        .project_selected_facts_bounded(
             SelectedFactIds {
                 declarations: &selected_declarations,
                 fields: &selected_fields,
                 equalities: &[],
             },
             rows(),
-            1_000_000,
-            &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect("representable explicit model facts join");
-    assert_eq!(
-        selected.declarations.as_slice(),
-        std::slice::from_ref(selected_declaration)
-    );
+    assert_eq!(selected.declarations.len(), 1);
+    assert_eq!(selected.declarations[0], *selected_declaration);
     assert_eq!(selected.fields.len(), 1);
     assert_eq!(selected.fields[0].row, *selected_field);
     assert_eq!(selected.fields[0].name.as_ref(), "count");
@@ -259,27 +278,28 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
     assert_eq!(selected.fields[0].presence, Presence::Required);
     assert_eq!(selected.fields[0].value_type, ValueType::Integer);
     let equality = &applications[0];
-    let decision = package.admitted_equality(
+    let decision = package.admitted_equality_bounded(
         &equality.application,
         &equality.occurrence,
         applications,
         facts,
         emission.selected_source_unit_rows(),
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &owner.bounds,
+        &owner.workspace,
     );
     let equality_ids = [SelectedFactEqualityId {
         application: equality.application.clone(),
         occurrence: equality.occurrence.clone(),
     }];
-    let joined = package.project_selected_facts(
+    let joined = package.project_selected_facts_bounded(
         SelectedFactIds {
             declarations: &selected_declarations,
             fields: &selected_fields,
             equalities: &equality_ids,
         },
         rows(),
-        1_000_000,
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &owner.bounds,
+        &owner.workspace,
     );
     match decision {
         Ok(decision) => {
@@ -291,7 +311,7 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             assert_eq!(joined.equalities[0].id, equality_ids[0]);
             assert_eq!(joined.equalities[0].decision, decision);
         }
-        Err(native) => {
+        Err(filament_contract_ir::AdmittedEqualityBoundedReadError::Refused(native)) => {
             eprintln!("selected equality outcome: {:?}", native.code);
             assert_eq!(
                 native.code,
@@ -302,10 +322,9 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
                 native.witness.is_some(),
                 "the missing witness has a native kind"
             );
-            assert_eq!(native.attempted_work, 0);
             let refused = joined.expect_err("a missing native witness yields no partial view");
             assert_eq!(refused.code, SelectedFactsErrorCode::Equality);
-            assert_eq!(Some(&refused.at), native.at.as_ref());
+            assert_eq!(refused.at.as_ref(), native.at.as_ref());
             assert_eq!(refused.occurrence.as_ref(), Some(&equality.occurrence));
             assert!(refused.exact.is_none() && refused.exact_code.is_none());
             let cause = refused.equality.expect("retain the native equality cause");
@@ -314,7 +333,12 @@ temporal SelectedFacts using timed over (candidate: Selected::ConfigVersion) clo
             assert_eq!(cause.at, native.at);
             assert_eq!(cause.witness, native.witness);
             assert_eq!(cause.materialization, native.materialization);
-            assert_eq!(cause.attempted_work, native.attempted_work);
+            assert_eq!(cause.materialization_code, native.materialization_code);
+            assert_eq!(cause.materialization_locus, native.materialization_locus);
+            assert_eq!(cause.stop, native.stop);
+        }
+        Err(filament_contract_ir::AdmittedEqualityBoundedReadError::Stopped(stop)) => {
+            panic!("equality admission stopped unexpectedly: {stop:?}")
         }
     }
 }

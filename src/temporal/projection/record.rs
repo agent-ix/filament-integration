@@ -9,11 +9,11 @@ use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::checked_views::Closure;
 use fsl_package::{CheckedOperationInterval, CheckedPackageV2, CheckedSourceMapEntry};
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
-    limit, native::Facts, Budget, NativeProjectionInput, TlInput, TlProjectionError as Error,
-    TlProjectionLimit, TlProjectionSelection,
+    Budget, NativeProjectionInput, TlInput, TlProjectionError as Error, TlProjectionLimit,
+    TlProjectionSelection, limit, native::Facts,
 };
 use crate::temporal::TemporalSubjectView;
 
@@ -112,11 +112,12 @@ pub(super) fn encode(
         .iter()
         .map(|node| {
             let (lower, upper) = match &node.interval {
-                Some(CheckedOperationInterval::Integer { lower, upper }) => {
-                    (dec(lower), upper.as_ref().map_or(Value::Null, dec))
-                }
+                Some(CheckedOperationInterval::Integer { lower, upper }) => (
+                    dec(&**lower),
+                    upper.as_ref().map_or(Value::Null, |upper| dec(&**upper)),
+                ),
                 Some(CheckedOperationInterval::Timed { .. }) => {
-                    return Err(Error::NativePremise(super::TlProjectionPremise::Interval))
+                    return Err(Error::NativePremise(super::TlProjectionPremise::Interval));
                 }
                 None => (Value::Null, Value::Null),
             };

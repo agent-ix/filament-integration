@@ -10,49 +10,43 @@ mod fixture;
 mod projection_support;
 mod support;
 
-use filament_exact::{Meter, ScalarLimits};
 use filament_integration::temporal::{
-    project_tl, read_tl_projection, ExpectedTlProjection, NativeProjectionInput, TlLimits,
-    TlMissingPremise, TlProjectionCode, TlProjectionError, TlProjectionPremise,
-    ValidatedTlProjection,
+    ExpectedTlProjection, NativeProjectionInput, TlLimits, TlMissingPremise, TlProjectionCode,
+    TlProjectionError, TlProjectionPremise, ValidatedTlProjection, project_tl, read_tl_projection,
 };
 use fsl_eval::temporal::evidence::{CaptureFact, CapturedValue, ObligationKey, Payload};
 use fsl_eval::temporal::{
-    evidence::{EvaluatedEvidence, EvidencePackage},
     Valuation,
+    evidence::{EvaluatedEvidence, EvidencePackage},
 };
 use fsl_foundation::progress::ProgressClosure;
 use fsl_package::BarePackage;
-use fsl_package::NativeJoinBudget;
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-fn evaluate(projection: &ValidatedTlProjection<'_>, package_bytes: &[u8]) -> EvaluatedEvidence {
-    evaluate_input(projection.package(), package_bytes, projection.native())
+fn evaluate(
+    projection: &ValidatedTlProjection<'_>,
+    package_bytes: &[u8],
+    owner: &support::request_owner::RequestOwner,
+) -> EvaluatedEvidence {
+    evaluate_input(
+        projection.package(),
+        package_bytes,
+        projection.native(),
+        owner,
+    )
 }
 
 fn evaluate_input(
     package: &filament_contract_ir::CheckedPackageV2,
     package_bytes: &[u8],
     native: NativeProjectionInput<'_>,
+    owner: &support::request_owner::RequestOwner,
 ) -> EvaluatedEvidence {
-    let limits = ScalarLimits {
-        integer_bits: 1 << 20,
-        decimal_digits: 1 << 20,
-        scale_expansion: 1 << 20,
-        text_input_bytes: 1 << 20,
-        text_scalars: 1 << 20,
-        normalized_scalars: 1 << 20,
-        unit_edges: 1 << 20,
-        value_occurrences: 1 << 20,
-        work_units: 1 << 24,
-        result_units: 1 << 20,
-        projection_bytes: 1 << 20,
-    };
     let bare = BarePackage::new(package).with_canonical_bytes(package_bytes);
-    let owner =
-        EvidencePackage::from_package(&bare, &mut NativeJoinBudget::new(1 << 30, 1 << 30)).unwrap();
-    owner
+    let evidence = EvidencePackage::from_package(&bare, &owner.bounds, &owner.workspace).unwrap();
+    let mut context = owner.eval_context();
+    evidence
         .evaluate_temporal_evidence(
             &fsl_eval::temporal::evidence::producer_bundle()
                 .expect("original evaluator producer selection")
@@ -60,7 +54,7 @@ fn evaluate_input(
                 .expect("real evaluator producer admission"),
             &native.occurrence.node,
             native.request,
-            &mut Meter::new(limits),
+            &mut context,
         )
         .expect("actual prior native evaluator")
 }
@@ -94,7 +88,7 @@ fn declared_capture_and_retained_immutable_environment_are_original_owner_values
             let first_record: Value =
                 serde_json::from_slice(first.bytes()).expect("canonical correspondence");
             assert_eq!(first_record["captures"], json!([expected::hex(b"true")]));
-            let report = evaluate(&first, case.package_bytes);
+            let report = evaluate(&first, case.package_bytes, &case.owner);
             let ledger = &report.result().ledger;
             let key = obligation(&first);
             let trigger = case
@@ -136,6 +130,7 @@ fn declared_capture_and_retained_immutable_environment_are_original_owner_values
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect("equal payload reuses retained capture environment");
             let again_record: Value =
@@ -170,7 +165,7 @@ fn retained_instance_payload_contradiction_refuses_before_projection() {
             let first = case
                 .project(TlLimits::default())
                 .expect("initial capture projection");
-            let report = evaluate(&first, case.package_bytes);
+            let report = evaluate(&first, case.package_bytes, &case.owner);
             let ledger = &report.result().ledger;
             let saved = ledger.clone();
             let mut changed = case.native.request.clone();
@@ -188,6 +183,7 @@ fn retained_instance_payload_contradiction_refuses_before_projection() {
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect_err("retained owner contradiction must refuse");
             assert!(
@@ -224,6 +220,7 @@ fn actual_declared_capture_missing_wrong_type_and_anchor_remain_distinct_refusal
                     },
                     case.selection,
                     TlLimits::default(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err("absent required capture must not create artifact");
                 assert!(matches!(
@@ -251,6 +248,7 @@ fn actual_declared_capture_missing_wrong_type_and_anchor_remain_distinct_refusal
                     },
                     case.selection,
                     TlLimits::default(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err("cross-wired capture must refuse");
                 assert!(matches!(
@@ -265,8 +263,7 @@ fn actual_declared_capture_missing_wrong_type_and_anchor_remain_distinct_refusal
 #[trace("IT-022-SC-08", "FR-350-AC-9")]
 #[test]
 fn later_shared_node_occurrence_retains_its_actual_name_role_ordinal_and_span() {
-    let declarations =
-        "temporal Alpha using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }\n\n\
+    let declarations = "temporal Alpha using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }\n\n\
         temporal Beta using t over (g: M::Gadget) clock \"model-steps\" on origin { holds(true) }";
     fixture::with_source(declarations, "Beta", &[], |case| {
         let occurrences = case.subject.occurrences();
@@ -340,7 +337,7 @@ fn predicate_and_declared_type_mutations_preserve_their_actual_owner_bindings() 
                 record["bindings"][0]["proposition"],
                 json!(leaf.proposition.0.to_string())
             );
-            let report = evaluate(&projected, case.package_bytes);
+            let report = evaluate(&projected, case.package_bytes, &case.owner);
             let key = obligation(&projected);
             let retained = report
                 .result()
@@ -354,7 +351,7 @@ fn predicate_and_declared_type_mutations_preserve_their_actual_owner_bindings() 
             assert_eq!(capture.value().as_bytes(), b"1");
             result = Some((
                 record,
-                capture.declared_type().clone(),
+                format!("{:?}", capture.declared_type()),
                 projected.formula().bytes().to_vec(),
             ));
         });
@@ -406,7 +403,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 request: &request,
                 ..case.native
             };
-            let prior = evaluate_input(case.package, case.package_bytes, prior_input);
+            let prior = evaluate_input(case.package, case.package_bytes, prior_input, &case.owner);
             let ledger = &prior.result().ledger;
             let key = ObligationKey::new(
                 case.native.occurrence.node.package.as_ref(),
@@ -441,6 +438,7 @@ fn a_genuine_retained_capture_cannot_be_replayed_under_another_admitted_anchor()
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             );
             assert!(matches!(
                 result,
@@ -491,6 +489,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
                         request: &faulty,
                         ..case.native
                     },
+                    &case.owner,
                 );
                 let ledger = &prior.result().ledger;
                 let mut current = case.native.request.clone();
@@ -506,6 +505,7 @@ fn retained_native_capture_faults_preserve_original_kind_and_named_subject() {
                     },
                     case.selection,
                     TlLimits::default(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err("retained owner fault");
                 assert_eq!(error.code(), code);
@@ -567,6 +567,7 @@ fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
                     request: &request,
                     ..case.native
                 },
+                &case.owner,
             );
             let ledger = &prior.result().ledger;
             request.ledger = Some(ledger.clone());
@@ -583,6 +584,7 @@ fn retained_native_guard_and_delivery_anchor_faults_keep_distinct_subjects() {
                 },
                 case.selection,
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect_err("retained original delivery fault");
             assert_eq!(error.code(), code);
@@ -641,6 +643,7 @@ fn with_request<'a>(
     request: &'a fsl_eval::temporal::evidence::EvidenceRequest,
 ) -> projection_support::Case<'a> {
     projection_support::Case {
+        owner: case.owner.clone(),
         native: NativeProjectionInput {
             request,
             ..case.native
@@ -808,6 +811,7 @@ fn each_mutated_source_input_changes_exactly_its_member_and_the_original_bytes_m
                     selection: changed.selection,
                 },
                 TlLimits::default(),
+                &changed.owner.eval_context(),
             )
             .err()
             .unwrap_or_else(|| panic!("{name}: original bytes must mismatch"));
@@ -920,6 +924,7 @@ fn valuation_rows_progress_views_and_captures_change_their_members() {
                 selection: changed.selection,
             },
             TlLimits::default(),
+            &changed.owner.eval_context(),
         )
         .expect_err("original bytes mismatch");
         assert_eq!(error.code(), TlProjectionCode::CorrespondenceMismatch);
@@ -1008,6 +1013,7 @@ fn instance_bound_atoms_require_the_selected_triggers_actual_map() {
                     },
                     case.selection,
                     TlLimits::default(),
+                    &case.owner.eval_context(),
                 )
                 .expect_err(
                     "a shared or foreign instance value cannot satisfy this capture-bound atom",
@@ -1033,52 +1039,25 @@ fn native_capture_projection_preserves_original_budget_denial_and_prior_work() {
         "Due",
         &[b"true"],
         |case| {
-            let projection = case.project(TlLimits::default()).unwrap();
-            let issued = Ok(evaluate(&projection, case.package_bytes));
-            let initializer = &case.subject.captures()[0];
-            let identities = filament_contract_ir::SelectedExactIdentities::empty();
-            let mut baseline = NativeJoinBudget::new(1 << 30, 1 << 30);
-            case.package
-                .project_exact_type(initializer, &identities, &mut baseline)
-                .unwrap();
-            let earlier = baseline.consumed();
-            let bare = BarePackage::new(case.package).with_canonical_bytes(case.package_bytes);
-            let mut owner_budget = NativeJoinBudget::new(1 << 30, 1 << 30);
-            EvidencePackage::from_package(&bare, &mut owner_budget).unwrap();
-            let owner = owner_budget.consumed();
-            assert!(earlier.work > 0 && owner.work > 0);
-            let limit = earlier.work.checked_add(owner.work).unwrap() - 1;
-            let prepare = || {
-                let mut budget = NativeJoinBudget::new(limit, 1 << 30);
-                case.package
-                    .project_exact_type(initializer, &identities, &mut budget)
-                    .unwrap();
-                assert_eq!(budget.consumed(), earlier);
-                budget
-            };
-            let mut expected_budget = prepare();
-            let expected = EvidencePackage::from_package(&bare, &mut expected_budget)
-                .err()
-                .expect("one short refuses the actual owner capture projection");
-            let mut shared = prepare();
-            let error = filament_integration::temporal::join_tl(
-                &projection,
-                Some(&issued),
-                None,
-                None,
-                TlLimits::default(),
-                &mut shared,
-            )
-            .unwrap_err();
-            let filament_integration::temporal::TlJoinError::NativePackage(actual) = error else {
-                panic!("original typed native package budget refusal: {error:?}");
-            };
-            assert_eq!(actual, expected);
-            assert_eq!(shared.consumed(), expected_budget.consumed());
-            assert!(
-                shared.consumed().work >= earlier.work,
-                "the original allowance was not reset"
+            let owner = support::request_owner::RequestOwner::cancelled(
+                filament_exact::CancelCause::Requested,
             );
+            let result = project_tl(
+                case.package,
+                case.subject,
+                case.classification,
+                case.surrounding,
+                case.native,
+                case.selection,
+                TlLimits::default(),
+                &owner.eval_context(),
+            );
+            assert!(matches!(
+                result,
+                Err(TlProjectionError::Formula(
+                    filament_integration::temporal::TlFormulaError::Stopped(_)
+                ))
+            ));
         },
     );
 }

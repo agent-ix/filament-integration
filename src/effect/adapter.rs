@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +25,9 @@ use crate::i11::{I11Limit, I11Limits};
 /// Operational failures; never an authorization or intake refusal.
 #[derive(Debug, thiserror::Error)]
 pub enum EffectFault {
+    /// The request's kernel bounds or cancellation stopped an operation.
+    #[error("effect adapter request stopped: {0:?}")]
+    Stop(Stop),
     /// An explicitly configured resource bound was reached; nothing was written.
     #[error("effect adapter resource bound reached: {0:?}")]
     Limit(I11Limit),
@@ -326,6 +330,8 @@ impl EffectAdapter {
         root: &Path,
         manifest: EffectAdapterManifest,
         limits: I11Limits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, EffectFault> {
         let limits = limits.effective();
         let mut adapter = Self::empty(root, manifest, limits);
@@ -341,7 +347,7 @@ impl EffectAdapter {
                     return Err(EffectFault::InvalidHistory);
                 }
                 adapter.check_append(bytes.len())?;
-                adapter.validate(&event)?;
+                adapter.validate(&event, Some((bounds, storage)))?;
                 adapter.index(&event);
                 adapter.events.push(StoredEvent { name, bytes, event });
                 Ok(())
@@ -440,7 +446,7 @@ impl EffectAdapter {
             self.commit(EffectEvent::Retry {
                 key: key.clone(),
                 at: now,
-            })?;
+            }, None)?;
             return Ok(Authorization::Admitted { key, retry: true });
         }
         if self.keys.contains_key(&derived.key) {
@@ -454,7 +460,7 @@ impl EffectAdapter {
             grant: Box::new(grant.clone()),
             request: derived.request,
             at: now,
-        })?;
+        }, None)?;
         Ok(Authorization::Admitted {
             key: derived.key,
             retry: false,
@@ -490,7 +496,7 @@ impl EffectAdapter {
         self.commit(EffectEvent::Dispatching {
             key: key.to_owned(),
             at: now,
-        })?;
+        }, None)?;
         match transport.send(&request) {
             Ok(TransportAnswer::Acknowledged(ack)) => self.deliver_ack(key, &ack, now),
             Ok(TransportAnswer::InFlight) | Err(TransportFault) => {
@@ -529,7 +535,7 @@ impl EffectAdapter {
                 at: now,
             },
         };
-        self.commit(event)?;
+        self.commit(event, None)?;
         self.outcome(key)
     }
 
@@ -543,18 +549,20 @@ impl EffectAdapter {
         &mut self,
         key: &str,
         evidence: &ObservationEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ObservationOutcome, EffectFault> {
         let state = self.keys.get(key).ok_or(EffectFault::UnknownKey)?;
         if state.observed.is_some() {
             return Ok(ObservationOutcome::AlreadyObserved);
         }
         self.canonical(evidence)?;
-        let outcome = self.check_observation(state, evidence);
+        let outcome = self.check_observation(state, evidence, bounds, storage);
         if outcome == ObservationOutcome::Advanced {
             self.commit(EffectEvent::Observed {
                 key: key.to_owned(),
                 evidence: Box::new(evidence.clone()),
-            })?;
+            }, Some((bounds, storage)))?;
         }
         Ok(outcome)
     }
@@ -564,13 +572,15 @@ impl EffectAdapter {
         &self,
         state: &KeyState,
         evidence: &ObservationEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> ObservationOutcome {
         if state.observed.is_some()
             || state.ack.as_ref().and_then(TransportAck::ack_kind) != Some(AckKind::Accepted)
         {
             return ObservationOutcome::Unobserved;
         }
-        evidence.assess(&state.approval, &state.request, &self.manifest)
+        evidence.assess(&state.approval, &state.request, &self.manifest, bounds, storage)
     }
 
     /// The post snapshot eligible to initialize a subsequent workflow run.
@@ -765,7 +775,11 @@ impl EffectAdapter {
     /// history.
     #[implements("FSpec-FR-182-AC-12")]
     #[implements("FSpec-FR-182-AC-3", "FSpec-FR-182-AC-13")]
-    fn validate(&self, event: &EffectEvent) -> Result<(), EffectFault> {
+    fn validate(
+        &self,
+        event: &EffectEvent,
+        owner: Option<(&Bounds, &StorageBudget)>,
+    ) -> Result<(), EffectFault> {
         let state = self.keys.get(event.key());
         let valid = match (event, state) {
             (
@@ -792,7 +806,14 @@ impl EffectAdapter {
                 Err(fault) => return Err(fault),
             },
             (EffectEvent::Observed { evidence, .. }, Some(state)) => {
-                self.check_observation(state, evidence) == ObservationOutcome::Advanced
+                let Some((bounds, storage)) = owner else {
+                    return Err(EffectFault::InvalidHistory);
+                };
+                match self.check_observation(state, evidence, bounds, storage) {
+                    ObservationOutcome::Advanced => true,
+                    ObservationOutcome::Stopped(stop) => return Err(EffectFault::Stop(stop)),
+                    _ => false,
+                }
             }
             (EffectEvent::Retry { at, .. }, Some(state)) => {
                 state.approval.decided <= *at && *at < state.grant.expiry
@@ -879,10 +900,14 @@ impl EffectAdapter {
         }
     }
 
-    fn commit(&mut self, event: EffectEvent) -> Result<(), EffectFault> {
+    fn commit(
+        &mut self,
+        event: EffectEvent,
+        owner: Option<(&Bounds, &StorageBudget)>,
+    ) -> Result<(), EffectFault> {
         let bytes = self.canonical(&event)?;
         self.check_append(bytes.len())?;
-        self.validate(&event)?;
+        self.validate(&event, owner)?;
         let index = self.events.len();
         let mut committed = None;
         let result = log::commit_event(&self.root, index, &bytes, |name| committed = Some(name));

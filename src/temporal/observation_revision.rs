@@ -3,21 +3,17 @@
 
 use filament_mltl::observation::authority::{bundle, observation, Context, Error, Limits};
 
-/// Ceilings for component input bytes and record/component scan visits.
-/// Owner-internal work remains subject to the separately supplied native limits.
+/// Ceiling for component input bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ObservationAdmissionLimits {
     /// Sum of current bundle and selected observation canonical bytes.
     pub max_bytes: u64,
-    /// One unit before each embedded-record or component-stamp inspection.
-    pub max_work: u64,
 }
 
 impl Default for ObservationAdmissionLimits {
     fn default() -> Self {
         Self {
             max_bytes: 16_777_216,
-            max_work: 65_536,
         }
     }
 }
@@ -27,8 +23,6 @@ impl Default for ObservationAdmissionLimits {
 pub enum ObservationAdmissionLimit {
     /// Current input bytes.
     Bytes,
-    /// Component scan visits.
-    Work,
 }
 
 /// Stable component refusal catalog.
@@ -79,7 +73,7 @@ pub enum ObservationAdmissionError {
     /// Full observation bytes or the corresponding exact component stamp differ.
     #[error("exact selected observation is absent from the admitted bundle")]
     ObservationMismatch,
-    /// Component work stopped before the first excess action.
+    /// The byte ceiling was exceeded.
     #[error("observation admission {limit:?} limit reached: {value} > {setting}")]
     LimitReached {
         /// Exhausted counter.
@@ -112,7 +106,6 @@ pub struct AdmittedObservationRevision<'a> {
     bundle: bundle::View,
     observation: &'a observation::View,
     predecessor: Option<&'a AdmittedObservationRevision<'a>>,
-    work: u64,
 }
 
 impl<'a> AdmittedObservationRevision<'a> {
@@ -127,10 +120,6 @@ impl<'a> AdmittedObservationRevision<'a> {
     /// Actual previous receipt; no identity-only replacement is retained.
     pub fn predecessor(&self) -> Option<&'a AdmittedObservationRevision<'a>> {
         self.predecessor
-    }
-    /// Component scan visits; excludes all owner-internal work.
-    pub fn work(&self) -> u64 {
-        self.work
     }
 }
 
@@ -166,10 +155,8 @@ pub fn read_observation_revision<'a>(
         owner_limits,
     )
     .map_err(ObservationAdmissionError::OwnerRead)?;
-    let mut work = 0;
     let mut record_matches = false;
     for record in bundle.payload().records() {
-        charge(&mut work, limits.max_work)?;
         if matches!(record.payload(), bundle::EmbeddedPayloadRef::Observation(_))
             && record.canonical_document_bytes() == observation.bytes()
         {
@@ -178,7 +165,6 @@ pub fn read_observation_revision<'a>(
     }
     let mut stamp_matches = false;
     for component in bundle.payload().components() {
-        charge(&mut work, limits.max_work)?;
         if component.role() == bundle::ComponentRole::Observation
             && component.identity() == observation.identity().as_str()
             && component.contract() == observation.contract()
@@ -194,16 +180,7 @@ pub fn read_observation_revision<'a>(
         bundle,
         observation,
         predecessor,
-        work,
     })
-}
-
-fn charge(work: &mut u64, setting: u64) -> Result<(), ObservationAdmissionError> {
-    if *work >= setting {
-        return Err(limit_error(ObservationAdmissionLimit::Work, setting));
-    }
-    *work += 1;
-    Ok(())
 }
 
 fn limit_error(limit: ObservationAdmissionLimit, setting: u64) -> ObservationAdmissionError {

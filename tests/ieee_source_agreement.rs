@@ -2,27 +2,29 @@
 //! TC-193 binary32 addition through checked FSL source and the exact runtime.
 
 use filament_eval::FamilyOutcome;
+#[path = "support/mod.rs"]
+mod support;
+
 use filament_exact::{
-    compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, ChargePoint,
-    Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand, IeeeOperation,
-    IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, InjectedDenial, Integer, IntegerInterval,
-    LimitKind, Meter, Outcome, Rational, RationalDomain, Refusal, RoundingMode, ScalarLimits,
-    Undefined, Value,
+    CancelCause, Decimal, ExactScalar, IeeeComparison, IeeeFlag, IeeeFlags, IeeeOperand,
+    IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerArithmetic,
+    IntegerInterval, Outcome, Rational, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
+    Undefined, Value, ValueLimits, compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee,
+    ieee_to_exact,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use filament_specification::{vectors_of, QualificationVector, TestCase};
+use filament_specification::{QualificationVector, TestCase, vectors_of};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{emit, CheckedPackage, EmitRequest};
+use fsl_package::{CheckedPackage, EmitRequest, emit};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
+use fsl_semantics::value::{DefinitionRole, admit_ieee_profile};
 use ix_trace_rs::trace;
-use std::num::NonZeroU64;
 
-const LIMITS: ScalarLimits = ScalarLimits {
+const LIMITS: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -31,9 +33,6 @@ const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 fn selected_vector(id: &str) -> &'static QualificationVector {
@@ -138,8 +137,8 @@ fn observed_binary(
     left: IeeeValue,
     right: IeeeValue,
     mode: RoundingMode,
-    mut meter: Meter,
-) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
+    owner: &support::request_owner::RequestOwner,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
     assert_eq!(
         left.width(),
         right.width(),
@@ -173,6 +172,8 @@ fn observed_binary(
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE source");
     declarations.ieee_profile = Some(
@@ -190,10 +191,11 @@ fn observed_binary(
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("add").expect("add is an identifier"),
+            &QualifiedName::unqualified("add", &owner.bounds, &owner.workspace)
+                .expect("add is an identifier"),
             vec![Value::Float(left), Value::Float(right)],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut owner.eval_context(),
         )
         .expect("S6a calls the checked IEEE function");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -207,23 +209,24 @@ fn observed_binary(
         .into_iter()
         .map(|loss| loss.loss)
         .collect();
-    (outcome, losses, meter)
+    (outcome, losses)
 }
 
 fn observed_add(
     left: IeeeValue,
     right: IeeeValue,
     mode: RoundingMode,
-    limits: ScalarLimits,
-) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
-    observed_binary(BinaryOperation::Add, left, right, mode, Meter::new(limits))
+    limits: ValueLimits,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
+    let owner = support::request_owner::RequestOwner::with_limits(limits);
+    observed_binary(BinaryOperation::Add, left, right, mode, &owner)
 }
 
 fn observed_sqrt(
     operand: IeeeValue,
     mode: RoundingMode,
-    mut meter: Meter,
-) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
+    owner: &support::request_owner::RequestOwner,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
     let width = match operand.width() {
         IeeeWidth::Binary32 => "Float32",
         IeeeWidth::Binary64 => "Float64",
@@ -251,6 +254,8 @@ fn observed_sqrt(
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE square-root source");
     declarations.ieee_profile = Some(
@@ -268,10 +273,11 @@ fn observed_sqrt(
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("root").expect("root is an identifier"),
+            &QualifiedName::unqualified("root", &owner.bounds, &owner.workspace)
+                .expect("root is an identifier"),
             vec![Value::Float(operand)],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut owner.eval_context(),
         )
         .expect("S6a calls the checked square-root function");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -285,21 +291,22 @@ fn observed_sqrt(
         .into_iter()
         .map(|loss| loss.loss)
         .collect();
-    (outcome, losses, meter)
+    (outcome, losses)
 }
 
 fn observed_float_source(
     function: &str,
     arguments: Vec<Value>,
-    mut meter: Meter,
-) -> (Outcome<Value>, Vec<ValueLoss>, Meter) {
+    owner: &support::request_owner::RequestOwner,
+) -> (Outcome<Value>, Vec<ValueLoss>) {
     let package = checked_float_source(function);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &owner.bounds, &owner.workspace)
+                .expect("f is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut owner.eval_context(),
         )
         .expect("S6a calls the checked IEEE callable");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -313,7 +320,7 @@ fn observed_float_source(
         .into_iter()
         .map(|loss| loss.loss)
         .collect();
-    (outcome, losses, meter)
+    (outcome, losses)
 }
 
 fn checked_float_source(function: &str) -> CheckedPackage {
@@ -331,12 +338,15 @@ fn checked_float_source(function: &str) -> CheckedPackage {
     .expect("S1 parses the IEEE callable source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the IEEE callable source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE callable source");
     declarations.ieee_profile = Some(
@@ -375,41 +385,11 @@ fn assert_ieee_carrier(function: &str, identity: &str, expected_count: usize) {
     assert_eq!(count, expected_count, "{identity} checked-package carrier");
 }
 
-fn assert_scalar_charge_suffix(id: &str, fsl: &Meter, runtime: &Meter) {
-    assert_eq!(
-        fsl.admitted_charges()[0].point,
-        ChargePoint::FunctionCall,
-        "{id}"
-    );
-    assert_eq!(
-        &fsl.admitted_charges()[1..],
-        runtime.admitted_charges(),
-        "{id}"
-    );
-    for counter in LimitKind::ALL {
-        let envelope = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            fsl.consumed(counter),
-            runtime.consumed(counter) + envelope,
-            "{id} {counter:?}"
-        );
-    }
-}
-
-fn asserted_limit(limits: ScalarLimits, kind: LimitKind) -> u64 {
-    match kind {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        other => panic!("unasserted IEEE conversion limit kind {other:?}"),
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 enum ConversionExpectation {
     Completed(u64, IeeeFlags),
     Refused(&'static str, &'static str),
-    Incomplete(LimitKind, ChargePoint, u64, u64),
+    Stopped,
 }
 
 fn assert_float_conversion(
@@ -418,23 +398,19 @@ fn assert_float_conversion(
     target_ty: &str,
     identity: &str,
     source_value: Value,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: ConversionExpectation,
-    native: impl FnOnce(&mut Meter) -> Outcome<IeeeResult>,
+    native: impl FnOnce(&support::request_owner::RequestOwner) -> Outcome<IeeeResult>,
 ) {
     let function = format!(
         "function f using v(a: {source_ty}): {target_ty} pure \
          {{ convert<{target_ty}>(a) }}"
     );
     assert_ieee_carrier(&function, identity, 1);
-    let source_limits = ScalarLimits {
-        work_units: limits.work_units.saturating_add(1),
-        ..limits
-    };
-    let (fsl, losses, qsl_meter) =
-        observed_float_source(&function, vec![source_value], Meter::new(source_limits));
-    let mut native_meter = Meter::new(limits);
-    let runtime = native(&mut native_meter);
+    let source_owner = support::request_owner::RequestOwner::with_limits(limits);
+    let (fsl, losses) = observed_float_source(&function, vec![source_value], &source_owner);
+    let native_owner = support::request_owner::RequestOwner::with_limits(limits);
+    let runtime = native(&native_owner);
     match (expected, fsl, runtime) {
         (
             ConversionExpectation::Completed(bits, flags),
@@ -457,67 +433,86 @@ fn assert_float_conversion(
         }
         (
             ConversionExpectation::Refused(code, cause),
-            Outcome::Refused(qsl_refusal),
-            Outcome::Refused(native_refusal),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(qsl_refusal))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(native_refusal))),
         ) => {
             assert_eq!(qsl_refusal, native_refusal, "{id} typed refusal");
             assert_eq!(qsl_refusal.code(), Some(code), "{id} refusal code");
             assert_eq!(qsl_refusal.cause(), Some(cause), "{id} refusal cause");
             assert!(losses.is_empty(), "{id} refused without flags");
         }
-        (
-            ConversionExpectation::Incomplete(kind, point, consumed, next),
-            Outcome::Incomplete(qsl_shortage),
-            Outcome::Incomplete(native_shortage),
-        ) => {
-            assert_eq!(qsl_shortage.limit_kind, kind, "{id} FSL limit kind");
-            assert_eq!(native_shortage.limit_kind, kind, "{id} runtime limit kind");
-            assert_eq!(qsl_shortage.charge_point, point, "{id} FSL charge point");
-            assert_eq!(
-                native_shortage.charge_point, point,
-                "{id} runtime charge point"
-            );
-            assert_eq!(native_shortage.consumed, consumed, "{id} consumed");
-            assert_eq!(
-                native_shortage.limit,
-                asserted_limit(limits, kind),
-                "{id} runtime limit"
-            );
-            assert_eq!(
-                native_shortage.next_charge,
-                Integer::from(next),
-                "{id} next charge"
-            );
-            let envelope = u64::from(kind == LimitKind::WorkUnits);
-            assert_eq!(qsl_shortage.consumed, native_shortage.consumed + envelope);
-            assert_eq!(
-                qsl_shortage.limit,
-                asserted_limit(source_limits, kind),
-                "{id} FSL limit"
-            );
-            assert_eq!(
-                qsl_shortage.next_charge,
-                Integer::from(next),
-                "{id} FSL next charge"
-            );
-            assert!(losses.is_empty(), "{id} incomplete without flags");
+        (ConversionExpectation::Stopped, Outcome::Stopped(source), Outcome::Stopped(native)) => {
+            assert_eq!(source, native, "{id} typed bound stop");
+            assert!(losses.is_empty(), "{id} stopped without an IEEE result");
         }
         (expected, fsl, runtime) => {
             panic!("{id} expected {expected:?}; FSL {fsl:?}; runtime {runtime:?}")
         }
     }
-    assert_scalar_charge_suffix(id, &qsl_meter, &native_meter);
 }
 
 fn rational_domain(
     numerator: (Integer, Integer),
     denominator: (Integer, Integer),
 ) -> RationalDomain {
-    RationalDomain::new(
-        IntegerInterval::new(numerator.0, numerator.1).expect("ordered numerator bounds"),
-        IntegerInterval::new(denominator.0, denominator.1).expect("ordered denominator bounds"),
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
+    rational_domain_owned(numerator, denominator, &owner)
+}
+
+fn rational_domain_owned(
+    numerator: (Integer, Integer),
+    denominator: (Integer, Integer),
+    owner: &support::request_owner::RequestOwner,
+) -> RationalDomain {
+    let numerator =
+        IntegerInterval::construct(numerator.0, numerator.1, &owner.bounds, &owner.workspace)
+            .expect("ordered numerator bounds");
+    let denominator = IntegerInterval::construct(
+        denominator.0,
+        denominator.1,
+        &owner.bounds,
+        &owner.workspace,
     )
-    .expect("positive denominator bounds")
+    .expect("ordered denominator bounds");
+    RationalDomain::construct(numerator, denominator, &owner.bounds, &owner.workspace)
+        .expect("positive denominator bounds")
+}
+
+fn admitted_rational_domain(
+    numerator: (Integer, Integer),
+    denominator: (Integer, Integer),
+) -> filament_exact::StorageBox<RationalDomain> {
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(2048, 1));
+    let domain = rational_domain_owned(numerator, denominator, &owner);
+    filament_exact::StorageBox::admitted(domain, &owner.bounds, &owner.workspace)
+        .expect("authored rational domain owner admits")
+}
+
+fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
+    let owner = support::request_owner::RequestOwner::new();
+    Rational::from_parts(&numerator, &denominator, &owner.bounds, &owner.workspace)
+        .expect("the selected rational fixture is admitted")
+}
+
+fn bounded_power_of_two(exponent: usize) -> Integer {
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(
+        exponent as u64 + 1,
+        exponent as u64 + 1,
+    ));
+    let two = Integer::from(2_i64);
+    let mut value = Integer::one();
+    for _ in 0..exponent {
+        value = match filament_exact::evaluate_integer_arithmetic(
+            IntegerArithmetic::Multiply(&value, &two),
+            None,
+            &owner.bounds,
+            &owner.workspace,
+        ) {
+            Outcome::Completed(value) => value,
+            Outcome::Stopped(stop) => panic!("fixture power is bounded: {stop:?}"),
+        };
+    }
+    value
 }
 
 fn assert_rational_conversion(
@@ -526,24 +521,17 @@ fn assert_rational_conversion(
     target_ty: &str,
     value: IeeeValue,
     domain: &RationalDomain,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: Option<Outcome<Value>>,
 ) {
     let function = format!(
         "function f using v(a: {source_ty}): {target_ty} pure {{ convert<{target_ty}>(a) }}"
     );
     assert_ieee_carrier(&function, "filament.op.ieee.to_rational", 1);
-    let source_limits = ScalarLimits {
-        work_units: limits.work_units.saturating_add(1),
-        ..limits
-    };
-    let (fsl, losses, qsl_meter) = observed_float_source(
-        &function,
-        vec![Value::Float(value)],
-        Meter::new(source_limits),
-    );
-    let mut native_meter = Meter::new(limits);
-    let native = ieee_to_exact(value, domain, &mut native_meter);
+    let source_owner = support::request_owner::RequestOwner::with_limits(limits);
+    let (fsl, losses) = observed_float_source(&function, vec![Value::Float(value)], &source_owner);
+    let native_owner = support::request_owner::RequestOwner::with_limits(limits);
+    let native = ieee_to_exact(value, domain, &native_owner.bounds, &native_owner.workspace);
     match (&fsl, &native) {
         (Outcome::Completed(Value::Rational(fsl_value)), Outcome::Completed(native)) => {
             assert_eq!(fsl_value, native.value(), "{id} exact value");
@@ -562,70 +550,22 @@ fn assert_rational_conversion(
                 assert!(losses.is_empty(), "{id} lossless conversion");
             }
         }
-        (Outcome::Undefined(fsl_value), Outcome::Undefined(native_value)) => {
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(fsl_value))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(native_value))),
+        ) => {
             assert_eq!(fsl_value, native_value, "{id} undefined cause");
             assert!(losses.is_empty());
         }
-        (Outcome::Refused(fsl_value), Outcome::Refused(native_value)) => {
+        (
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(fsl_value))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(native_value))),
+        ) => {
             assert_eq!(fsl_value, native_value, "{id} typed refusal");
             assert!(losses.is_empty());
         }
-        (Outcome::Incomplete(fsl_value), Outcome::Incomplete(native_value)) => {
-            let (kind, point, consumed, next): (LimitKind, ChargePoint, u64, u64) = match id {
-                "F27 tiny bit denial" => (
-                    LimitKind::IntegerBits,
-                    ChargePoint::IeeeExactIntermediate,
-                    64,
-                    1075,
-                ),
-                "F27 retain denial" => (LimitKind::WorkUnits, ChargePoint::IeeeResultRetain, 2, 1),
-                "F27 infinity operand denial" => {
-                    (LimitKind::WorkUnits, ChargePoint::IeeeOperands, 0, 1)
-                }
-                "F27 exact intermediate denial" => (
-                    LimitKind::WorkUnits,
-                    ChargePoint::IeeeExactIntermediate,
-                    1,
-                    1,
-                ),
-                other => panic!("unexpected rational conversion shortage {other}"),
-            };
-            assert_eq!(native_value.limit_kind, kind, "{id} FSpec limit kind");
-            assert_eq!(native_value.charge_point, point, "{id} FSpec charge point");
-            assert_eq!(native_value.consumed, consumed, "{id} FSpec consumed");
-            assert_eq!(
-                native_value.limit,
-                asserted_limit(limits, kind),
-                "{id} runtime limit"
-            );
-            assert_eq!(
-                native_value.next_charge,
-                Integer::from(next),
-                "{id} FSpec next charge"
-            );
-            assert_eq!(
-                fsl_value.limit_kind, native_value.limit_kind,
-                "{id} limit kind"
-            );
-            assert_eq!(
-                fsl_value.charge_point, native_value.charge_point,
-                "{id} charge point"
-            );
-            assert_eq!(
-                fsl_value.consumed,
-                native_value.consumed + u64::from(native_value.limit_kind == LimitKind::WorkUnits)
-            );
-            assert_eq!(fsl_value.next_charge, native_value.next_charge);
-            assert_eq!(
-                fsl_value.limit,
-                asserted_limit(source_limits, kind),
-                "{id} FSL limit"
-            );
-            assert_eq!(
-                fsl_value.next_charge,
-                Integer::from(next),
-                "{id} FSL next charge"
-            );
+        (Outcome::Stopped(source), Outcome::Stopped(native)) => {
+            assert_eq!(source, native, "{id} typed value-bound stop");
             assert!(losses.is_empty());
         }
         _ => panic!("{id} FSL {fsl:?}; native {native:?}"),
@@ -636,16 +576,21 @@ fn assert_rational_conversion(
                 Outcome::Completed(Value::Rational(actual)),
                 Outcome::Completed(Value::Rational(expected)),
             ) => assert_eq!(actual, expected, "{id} FSpec result"),
-            (Outcome::Undefined(actual), Outcome::Undefined(expected)) => {
+            (
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(actual))),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(expected))),
+            ) => {
                 assert_eq!(actual, expected, "{id} FSpec undefined")
             }
-            (Outcome::Refused(actual), Outcome::Refused(expected)) => {
+            (
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(actual))),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(expected))),
+            ) => {
                 assert_eq!(actual, expected, "{id} FSpec refusal")
             }
             (actual, expected) => panic!("{id} FSpec expected {expected:?}, got {actual:?}"),
         }
     }
-    assert_scalar_charge_suffix(id, &qsl_meter, &native_meter);
 }
 
 fn assert_fma_agreement(id: &str, inputs: [u32; 3], expected_bits: u32, expected_flags: IeeeFlags) {
@@ -653,16 +598,18 @@ fn assert_fma_agreement(id: &str, inputs: [u32; 3], expected_bits: u32, expected
                     c: Float32[nearest-even]): Float32[nearest-even] pure \
                     { filament::value::ieee::fma(a, b, c) }";
     let operands = inputs.map(IeeeValue::binary32);
-    let (fsl, losses, qsl_meter) = observed_float_source(
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_float_source(
         function,
         operands.into_iter().map(Value::Float).collect(),
-        Meter::new(LIMITS),
+        &source_owner,
     );
-    let mut runtime_meter = Meter::new(LIMITS);
+    let runtime_owner = support::request_owner::RequestOwner::new();
     let runtime = evaluate_ieee(
         IeeeOperation::FusedMultiplyAdd(operands[0], operands[1], operands[2]),
         RoundingMode::NearestEven,
-        &mut runtime_meter,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
     )
     .expect("binary32 FMA operands type-check");
     let (Outcome::Completed(Value::Float(fsl_value)), Outcome::Completed(runtime_value)) =
@@ -682,7 +629,6 @@ fn assert_fma_agreement(id: &str, inputs: [u32; 3], expected_bits: u32, expected
     } else {
         assert_eq!(losses, vec![ValueLoss::IeeeFlags(expected_flags)]);
     }
-    assert_scalar_charge_suffix(id, &qsl_meter, &runtime_meter);
 }
 
 fn float_type(width: IeeeWidth) -> &'static str {
@@ -710,14 +656,21 @@ fn assert_intrinsic_comparison(
         "function f using v(a: {ty}, b: {ty}): Boolean pure \
          {{ filament::value::ieee::{intrinsic}(a, b) }}"
     );
-    let (fsl, losses, qsl_meter) = observed_float_source(
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_float_source(
         &function,
         vec![Value::Float(left), Value::Float(right)],
-        Meter::new(LIMITS),
+        &source_owner,
     );
-    let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = compare_ieee(comparison, left, right, &mut runtime_meter)
-        .expect("same-width IEEE comparison type-checks");
+    let runtime_owner = support::request_owner::RequestOwner::new();
+    let runtime = compare_ieee(
+        comparison,
+        left,
+        right,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
+    )
+    .expect("same-width IEEE comparison type-checks");
     let (Outcome::Completed(Value::Boolean(fsl_value)), Outcome::Completed(runtime_value)) =
         (fsl, runtime)
     else {
@@ -726,7 +679,6 @@ fn assert_intrinsic_comparison(
     assert_eq!(fsl_value, runtime_value, "{id} two-sided comparison");
     assert_eq!(fsl_value, expected, "{id} FSpec result");
     assert!(losses.is_empty(), "{id} comparison has no IEEE flag");
-    assert_scalar_charge_suffix(id, &qsl_meter, &runtime_meter);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -763,34 +715,48 @@ fn assert_float_relation(
     let ty = float_type(left.width());
     let symbol = relation.symbol();
     let function = format!("function f using v(a: {ty}, b: {ty}): Boolean pure {{ a {symbol} b }}");
-    let (fsl, losses, _fsl_meter) = observed_float_source(
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_float_source(
         &function,
         vec![Value::Float(left), Value::Float(right)],
-        Meter::new(LIMITS),
+        &source_owner,
     );
     let Outcome::Completed(Value::Boolean(fsl_value)) = fsl else {
         panic!("{id} Float relation must complete: {fsl:?}");
     };
-    let mut equality_meter = Meter::new(LIMITS);
+    let equality_owner = support::request_owner::RequestOwner::new();
     let equality = compare_ieee(
         IeeeComparison::NumericEqual,
         left,
         right,
-        &mut equality_meter,
+        &equality_owner.bounds,
+        &equality_owner.workspace,
     )
     .expect("same-width IEEE equality type-checks");
     let Outcome::Completed(equal) = equality else {
         panic!("{id} runtime equality must complete: {equality:?}");
     };
-    let mut order_meter = Meter::new(LIMITS);
-    let forward = compare_ieee(IeeeComparison::TotalOrder, left, right, &mut order_meter)
-        .expect("same-width IEEE order type-checks");
+    let order_owner = support::request_owner::RequestOwner::new();
+    let forward = compare_ieee(
+        IeeeComparison::TotalOrder,
+        left,
+        right,
+        &order_owner.bounds,
+        &order_owner.workspace,
+    )
+    .expect("same-width IEEE order type-checks");
     let Outcome::Completed(forward) = forward else {
         panic!("{id} runtime order must complete: {forward:?}");
     };
-    let mut reverse_meter = Meter::new(LIMITS);
-    let reverse = compare_ieee(IeeeComparison::TotalOrder, right, left, &mut reverse_meter)
-        .expect("same-width IEEE reverse order type-checks");
+    let reverse_owner = support::request_owner::RequestOwner::new();
+    let reverse = compare_ieee(
+        IeeeComparison::TotalOrder,
+        right,
+        left,
+        &reverse_owner.bounds,
+        &reverse_owner.workspace,
+    )
+    .expect("same-width IEEE reverse order type-checks");
     let Outcome::Completed(reverse) = reverse else {
         panic!("{id} runtime reverse order must complete: {reverse:?}");
     };
@@ -808,8 +774,8 @@ fn assert_float_relation(
     assert!(losses.is_empty(), "{id} relation has no IEEE flag");
 }
 
-fn checked_add(left: u32, right: u32, mode: RoundingMode) -> (IeeeValue, IeeeFlags, Meter) {
-    let (outcome, losses, meter) = observed_add(
+fn checked_add(left: u32, right: u32, mode: RoundingMode) -> (IeeeValue, IeeeFlags) {
+    let (outcome, losses) = observed_add(
         IeeeValue::binary32(left),
         IeeeValue::binary32(right),
         mode,
@@ -826,7 +792,7 @@ fn checked_add(left: u32, right: u32, mode: RoundingMode) -> (IeeeValue, IeeeFla
         },
         other => panic!("FSL returned multiple loss records: {other:?}"),
     };
-    (value, flags, meter)
+    (value, flags)
 }
 
 fn assert_add_agreement(
@@ -837,12 +803,13 @@ fn assert_add_agreement(
     expected_bits: u32,
     expected_flags: IeeeFlags,
 ) {
-    let (fsl_value, qsl_flags, qsl_meter) = checked_add(left, right, mode);
-    let mut runtime_meter = Meter::new(LIMITS);
+    let (fsl_value, qsl_flags) = checked_add(left, right, mode);
+    let runtime_owner = support::request_owner::RequestOwner::new();
     let runtime = evaluate_ieee(
         IeeeOperation::Add(IeeeValue::binary32(left), IeeeValue::binary32(right)),
         mode,
-        &mut runtime_meter,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
     )
     .expect("same-width IEEE operands type-check");
     let Outcome::Completed(runtime_result) = runtime else {
@@ -856,23 +823,6 @@ fn assert_add_agreement(
         "{id} FSpec bits"
     );
     assert_eq!(qsl_flags, expected_flags, "{id} FSpec flags");
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges(),
-        "{id} charge sequence"
-    );
-    for counter in LimitKind::ALL {
-        let call_work = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + call_work,
-            "{id} {counter:?}"
-        );
-    }
 }
 
 fn assert_binary_observation(
@@ -883,11 +833,16 @@ fn assert_binary_observation(
     mode: RoundingMode,
     expected: Result<(u64, IeeeFlags), IeeeFlags>,
 ) {
-    let (fsl, losses, qsl_meter) =
-        observed_binary(operation, left, right, mode, Meter::new(LIMITS));
-    let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = evaluate_ieee(operation.runtime(left, right), mode, &mut runtime_meter)
-        .expect("same-width IEEE operands type-check");
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_binary(operation, left, right, mode, &source_owner);
+    let runtime_owner = support::request_owner::RequestOwner::new();
+    let runtime = evaluate_ieee(
+        operation.runtime(left, right),
+        mode,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
+    )
+    .expect("same-width IEEE operands type-check");
     match (expected, fsl, runtime) {
         (
             Ok((bits, flags)),
@@ -905,14 +860,14 @@ fn assert_binary_observation(
         }
         (
             Err(would_be),
-            Outcome::Refused(Refusal::IeeeNotExact {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
                 target: qsl_width,
                 would_be: qsl_flags,
-            }),
-            Outcome::Refused(Refusal::IeeeNotExact {
+            }))),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
                 target: runtime_width,
                 would_be: runtime_flags,
-            }),
+            }))),
         ) => {
             assert_eq!(qsl_width, left.width(), "{id} FSL target width");
             assert_eq!(runtime_width, left.width(), "{id} runtime target width");
@@ -923,24 +878,6 @@ fn assert_binary_observation(
         (expected, fsl, runtime) => {
             panic!("{id} expected {expected:?}; FSL {fsl:?}; runtime {runtime:?}")
         }
-    }
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall,
-        "{id} function envelope"
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges(),
-        "{id} charge sequence"
-    );
-    for counter in LimitKind::ALL {
-        let call_work = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + call_work,
-            "{id} {counter:?}"
-        );
     }
 }
 
@@ -962,10 +899,16 @@ fn assert_sqrt_observation(
     expected_flags: IeeeFlags,
 ) {
     let operand = IeeeValue::binary32(operand);
-    let (fsl, losses, qsl_meter) = observed_sqrt(operand, mode, Meter::new(LIMITS));
-    let mut runtime_meter = Meter::new(LIMITS);
-    let runtime = evaluate_ieee(IeeeOperation::SquareRoot(operand), mode, &mut runtime_meter)
-        .expect("binary32 square root type-checks");
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_sqrt(operand, mode, &source_owner);
+    let runtime_owner = support::request_owner::RequestOwner::new();
+    let runtime = evaluate_ieee(
+        IeeeOperation::SquareRoot(operand),
+        mode,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
+    )
+    .expect("binary32 square root type-checks");
     let (Outcome::Completed(Value::Float(fsl_value)), Outcome::Completed(runtime_value)) =
         (fsl, runtime)
     else {
@@ -983,217 +926,21 @@ fn assert_sqrt_observation(
     } else {
         assert_eq!(losses, vec![ValueLoss::IeeeFlags(expected_flags)]);
     }
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges()
-    );
-    for counter in LimitKind::ALL {
-        let envelope = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + envelope,
-            "{id} {counter:?}"
-        );
-    }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum BoundedExpectation {
-    Completed(u64, IeeeFlags),
-    Refused(IeeeFlags),
-    Incomplete(ChargePoint),
-}
-
-fn ieee_limits(integer_bits: u64, occurrences: u64, work: u64, results: u64) -> ScalarLimits {
-    ScalarLimits {
+fn ieee_limits(integer_bits: u64, occurrences: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: occurrences,
-        work_units: work,
-        result_units: results,
-        projection_bytes: 0,
+        ..support::request_owner::test_value_limits()
     }
 }
 
-fn assert_bounded_binary(
-    id: &str,
-    operation: BinaryOperation,
-    left: IeeeValue,
-    right: IeeeValue,
-    mode: RoundingMode,
-    limits: ScalarLimits,
-    denial: Option<ChargePoint>,
-    expected: BoundedExpectation,
-) {
-    let source_limits = ScalarLimits {
-        work_units: limits.work_units + 1,
-        ..limits
-    };
-    let mut source_meter = Meter::new(source_limits);
-    let mut runtime_meter = Meter::new(limits);
-    if let Some(point) = denial {
-        let injected = InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(1).expect("one is nonzero"),
-        };
-        source_meter = source_meter.with_injected_denial(injected);
-        runtime_meter = runtime_meter.with_injected_denial(injected);
-    }
-    let (fsl, losses, qsl_meter) = observed_binary(operation, left, right, mode, source_meter);
-    let runtime = evaluate_ieee(operation.runtime(left, right), mode, &mut runtime_meter)
-        .expect("same-width IEEE operands type-check");
-    match (expected, fsl, runtime) {
-        (
-            BoundedExpectation::Completed(bits, flags),
-            Outcome::Completed(Value::Float(fsl_value)),
-            Outcome::Completed(runtime_value),
-        ) => {
-            assert_eq!(fsl_value, runtime_value.value(), "{id} bits agree");
-            assert_eq!(fsl_value.bits(), bits, "{id} FSpec bits");
-            assert_eq!(runtime_value.flags(), flags, "{id} FSpec flags");
-            if flags.is_empty() {
-                assert!(losses.is_empty(), "{id} FSL flags");
-            } else {
-                assert_eq!(losses, vec![ValueLoss::IeeeFlags(flags)]);
-            }
-        }
-        (
-            BoundedExpectation::Refused(would_be),
-            Outcome::Refused(Refusal::IeeeNotExact {
-                would_be: qsl_flags,
-                ..
-            }),
-            Outcome::Refused(Refusal::IeeeNotExact {
-                would_be: runtime_flags,
-                ..
-            }),
-        ) => {
-            assert_eq!(qsl_flags, would_be, "{id} FSL would-be flags");
-            assert_eq!(runtime_flags, would_be, "{id} runtime would-be flags");
-            assert!(losses.is_empty(), "{id} refusal has no result loss");
-        }
-        (
-            BoundedExpectation::Incomplete(point),
-            Outcome::Incomplete(qsl_shortage),
-            Outcome::Incomplete(runtime_shortage),
-        ) => {
-            assert_eq!(qsl_shortage.charge_point, point, "{id} FSL denial");
-            assert_eq!(runtime_shortage.charge_point, point, "{id} runtime denial");
-            assert_eq!(qsl_shortage.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(runtime_shortage.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(qsl_shortage.consumed, runtime_shortage.consumed + 1);
-            assert_eq!(qsl_shortage.limit, runtime_shortage.limit + 1);
-            assert_eq!(qsl_shortage.next_charge, runtime_shortage.next_charge);
-            assert!(losses.is_empty(), "{id} incomplete has no result loss");
-        }
-        (expected, fsl, runtime) => {
-            panic!("{id} expected bounded {expected:?}; FSL {fsl:?}; runtime {runtime:?}")
-        }
-    }
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges()
-    );
-    for counter in LimitKind::ALL {
-        let envelope = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + envelope,
-            "{id} {counter:?}"
-        );
-    }
-}
-
-fn assert_bounded_sqrt(
-    id: &str,
-    operand_bits: u32,
-    limits: ScalarLimits,
-    denial: Option<ChargePoint>,
-    expected: Result<(u64, IeeeFlags), ChargePoint>,
-) {
-    let operand = IeeeValue::binary32(operand_bits);
-    let source_limits = ScalarLimits {
-        work_units: limits.work_units + 1,
-        ..limits
-    };
-    let denial = denial.map(|point| InjectedDenial {
-        point,
-        occurrence: NonZeroU64::new(1).expect("one is nonzero"),
-    });
-    let mut source_meter = Meter::new(source_limits);
-    let mut runtime_meter = Meter::new(limits);
-    if let Some(denial) = denial {
-        source_meter = source_meter.with_injected_denial(denial);
-        runtime_meter = runtime_meter.with_injected_denial(denial);
-    }
-    let (fsl, losses, qsl_meter) = observed_sqrt(operand, RoundingMode::NearestEven, source_meter);
-    let runtime = evaluate_ieee(
-        IeeeOperation::SquareRoot(operand),
-        RoundingMode::NearestEven,
-        &mut runtime_meter,
-    )
-    .expect("binary32 square root type-checks");
-    match (expected, fsl, runtime) {
-        (
-            Ok((bits, flags)),
-            Outcome::Completed(Value::Float(fsl_value)),
-            Outcome::Completed(runtime_value),
-        ) => {
-            assert_eq!(fsl_value, runtime_value.value(), "{id} bits agree");
-            assert_eq!(fsl_value.bits(), bits, "{id} FSpec bits");
-            assert_eq!(runtime_value.flags(), flags, "{id} FSpec flags");
-            if flags.is_empty() {
-                assert!(losses.is_empty(), "{id} FSL flags");
-            } else {
-                assert_eq!(losses, vec![ValueLoss::IeeeFlags(flags)]);
-            }
-        }
-        (Err(point), Outcome::Incomplete(qsl_shortage), Outcome::Incomplete(runtime_shortage)) => {
-            assert_eq!(qsl_shortage.charge_point, point, "{id} FSL denial");
-            assert_eq!(runtime_shortage.charge_point, point, "{id} runtime denial");
-            assert_eq!(qsl_shortage.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(runtime_shortage.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(qsl_shortage.consumed, runtime_shortage.consumed + 1);
-            assert_eq!(qsl_shortage.limit, runtime_shortage.limit + 1);
-            assert_eq!(qsl_shortage.next_charge, runtime_shortage.next_charge);
-            assert!(losses.is_empty(), "{id} denial has no result loss");
-        }
-        (expected, fsl, runtime) => {
-            panic!("{id} expected bounded {expected:?}; FSL {fsl:?}; runtime {runtime:?}")
-        }
-    }
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges()
-    );
-    for counter in LimitKind::ALL {
-        let envelope = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + envelope,
-            "{id} {counter:?}"
-        );
-    }
-}
-
-fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<Value>, Meter) {
+fn observed_numeric_equal(
+    left: u32,
+    right: u32,
+    owner: &support::request_owner::RequestOwner,
+) -> Outcome<Value> {
     let source = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          function equal using v(a: Float32[nearest-even], b: Float32[nearest-even]): \
@@ -1214,6 +961,8 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the IEEE comparison source");
     declarations.ieee_profile = Some(
@@ -1231,13 +980,14 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("equal").expect("equal is an identifier"),
+            &QualifiedName::unqualified("equal", &owner.bounds, &owner.workspace)
+                .expect("equal is an identifier"),
             vec![
                 Value::Float(IeeeValue::binary32(left)),
                 Value::Float(IeeeValue::binary32(right)),
             ],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut owner.eval_context(),
         )
         .expect("S6a calls the checked IEEE comparison function");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -1247,25 +997,27 @@ fn observed_numeric_equal(left: u32, right: u32, mut meter: Meter) -> (Outcome<V
         );
     };
     assert!(evaluation.losses.is_empty(), "numeric equality has no loss");
-    (outcome, meter)
+    outcome
 }
 
-fn checked_numeric_equal(left: u32, right: u32) -> (bool, Meter) {
-    let (outcome, meter) = observed_numeric_equal(left, right, Meter::new(LIMITS));
+fn checked_numeric_equal(left: u32, right: u32) -> bool {
+    let owner = support::request_owner::RequestOwner::new();
+    let outcome = observed_numeric_equal(left, right, &owner);
     let Outcome::Completed(Value::Boolean(equal)) = outcome else {
         panic!("FSL did not complete IEEE comparison: {outcome:?}");
     };
-    (equal, meter)
+    equal
 }
 
 fn assert_numeric_equal(id: &str, left: u32, right: u32, expected: bool) {
-    let (qsl_equal, qsl_meter) = checked_numeric_equal(left, right);
-    let mut runtime_meter = Meter::new(LIMITS);
+    let qsl_equal = checked_numeric_equal(left, right);
+    let runtime_owner = support::request_owner::RequestOwner::new();
     let runtime = compare_ieee(
         IeeeComparison::NumericEqual,
         IeeeValue::binary32(left),
         IeeeValue::binary32(right),
-        &mut runtime_meter,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
     )
     .expect("same-width IEEE comparison type-checks");
     let Outcome::Completed(runtime_equal) = runtime else {
@@ -1276,28 +1028,11 @@ fn assert_numeric_equal(id: &str, left: u32, right: u32, expected: bool) {
         "{id} numeric equality disagreement"
     );
     assert_eq!(qsl_equal, expected, "{id} FSpec numeric equality");
-    assert_eq!(
-        qsl_meter.admitted_charges()[0].point,
-        ChargePoint::FunctionCall
-    );
-    assert_eq!(
-        &qsl_meter.admitted_charges()[1..],
-        runtime_meter.admitted_charges(),
-        "{id} charge sequence"
-    );
-    for counter in LimitKind::ALL {
-        let call_work = u64::from(counter == LimitKind::WorkUnits);
-        assert_eq!(
-            qsl_meter.consumed(counter),
-            runtime_meter.consumed(counter) + call_work,
-            "{id} {counter:?}"
-        );
-    }
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc193_f01_f02_numeric_equal_charges_agree() {
+fn tc193_f01_f02_numeric_equality_agrees() {
     let f01 = selected_vector("F01");
     let f01_bits = hex_bits(f01.inputs);
     assert_eq!(f01_bits.len(), 2, "F01 has two binary32 operands");
@@ -1313,92 +1048,11 @@ fn tc193_f01_f02_numeric_equal_charges_agree() {
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc193_f17_numeric_equality_accounts_for_named_charges() {
+fn tc193_f17_numeric_equality_result_agrees() {
     let f17 = selected_vector("F17");
     let f17_bits = hex_bits(f17.inputs);
     assert_eq!(f17_bits.len(), 2, "F17 has two binary32 operands");
-    let runtime_limits = ieee_limits(32, 2, 2, 1);
-    let source_limits = ScalarLimits {
-        work_units: 3,
-        ..runtime_limits
-    };
-    for denial in [
-        None,
-        Some(ChargePoint::IeeeOperands),
-        Some(ChargePoint::IeeeResultRetain),
-    ] {
-        let mut qsl_meter = Meter::new(source_limits);
-        let mut runtime_meter = Meter::new(runtime_limits);
-        if let Some(point) = denial {
-            let injected = InjectedDenial {
-                point,
-                occurrence: NonZeroU64::new(1).expect("one is nonzero"),
-            };
-            qsl_meter = qsl_meter.with_injected_denial(injected);
-            runtime_meter = runtime_meter.with_injected_denial(injected);
-        }
-        let (fsl, qsl_meter) = observed_numeric_equal(f17_bits[0], f17_bits[1], qsl_meter);
-        let runtime = compare_ieee(
-            IeeeComparison::NumericEqual,
-            IeeeValue::binary32(f17_bits[0]),
-            IeeeValue::binary32(f17_bits[1]),
-            &mut runtime_meter,
-        )
-        .expect("same-width IEEE comparison type-checks");
-        match (denial, fsl, runtime) {
-            (
-                None,
-                Outcome::Completed(Value::Boolean(qsl_equal)),
-                Outcome::Completed(runtime_equal),
-            ) => {
-                assert!(!qsl_equal, "F17 FSpec false");
-                assert_eq!(qsl_equal, runtime_equal, "F17 two-sided Boolean");
-            }
-            (
-                Some(point),
-                Outcome::Incomplete(qsl_shortage),
-                Outcome::Incomplete(runtime_shortage),
-            ) => {
-                assert_eq!(qsl_shortage.charge_point, point, "F17 FSL named denial");
-                assert_eq!(
-                    runtime_shortage.charge_point, point,
-                    "F17 runtime named denial"
-                );
-                assert_eq!(qsl_shortage.consumed, runtime_shortage.consumed + 1);
-                assert_eq!(qsl_shortage.limit_kind, runtime_shortage.limit_kind);
-                assert_eq!(runtime_shortage.limit_kind, LimitKind::WorkUnits);
-                assert_eq!(runtime_shortage.limit, runtime_shortage.consumed);
-                assert_eq!(runtime_shortage.next_charge, Integer::from(1_i64));
-                let expected_consumed = match point {
-                    ChargePoint::IeeeOperands => 0,
-                    ChargePoint::IeeeResultRetain => 1,
-                    other => panic!("F17 has no authored denial at {other:?}"),
-                };
-                assert_eq!(runtime_shortage.consumed, expected_consumed);
-                assert_eq!(qsl_shortage.limit, runtime_shortage.limit + 1);
-                assert_eq!(qsl_shortage.next_charge, runtime_shortage.next_charge);
-            }
-            (denial, fsl, runtime) => {
-                panic!("F17 denial {denial:?}: FSL {fsl:?}, runtime {runtime:?}")
-            }
-        }
-        assert_eq!(
-            qsl_meter.admitted_charges()[0].point,
-            ChargePoint::FunctionCall
-        );
-        assert_eq!(
-            &qsl_meter.admitted_charges()[1..],
-            runtime_meter.admitted_charges()
-        );
-        for counter in LimitKind::ALL {
-            let envelope = u64::from(counter == LimitKind::WorkUnits);
-            assert_eq!(
-                qsl_meter.consumed(counter),
-                runtime_meter.consumed(counter) + envelope,
-                "F17 {counter:?} after {denial:?}"
-            );
-        }
-    }
+    assert_numeric_equal("F17", f17_bits[0], f17_bits[1], false);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -1487,12 +1141,15 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
     .expect("S1 parses the mixed-width source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the mixed-width source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the mixed-width source");
     declarations.ieee_profile = Some(
@@ -1522,16 +1179,16 @@ fn tc193_f06_cross_width_comparison_refuses_before_evaluation() {
         },
         "mixed-width comparison",
     );
-    let mut meter = Meter::new(LIMITS);
+    let owner = support::request_owner::RequestOwner::new();
     let runtime = compare_ieee(
         IeeeComparison::NumericEqual,
         IeeeValue::binary32(left),
         IeeeValue::binary64(*right),
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect_err("runtime also refuses mixed IEEE widths before evaluation");
     assert_eq!(runtime.cause, IllTypedCause::DistinctIeeeWidths);
-    assert!(meter.admitted_charges().is_empty(), "no runtime charge");
 }
 
 fn assert_value_type(actual: &filament_exact::ValueType, expected: &filament_exact::ValueType) {
@@ -1592,12 +1249,15 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
         parsed.diagnostics()
     );
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the F20 admission source");
+    let owner = support::request_owner::RequestOwner::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "ir-669".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect("S3 assembles the F20 admission source");
     declarations.ieee_profile = Some(
@@ -1623,7 +1283,7 @@ fn assert_f20_source_admission_refusal(function: &str, expected: CheckCause) {
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
 #[test]
-fn tc193_f20_admission_refusals_have_no_charge() {
+fn tc193_f20_admission_refusals_are_typed() {
     let row = selected_vector("F20");
     let operands = hex_bits64(row.inputs);
     assert!(operands.len() >= 2, "F20 names both IEEE widths");
@@ -1637,10 +1297,13 @@ fn tc193_f20_admission_refusals_have_no_charge() {
         IeeeWidth::Binary64,
         RoundingMode::NearestEven,
     ));
+    let owner = support::request_owner::RequestOwner::new();
     let expected = [
         CheckCause::OperandTypeMismatch {
             operator: fsl_forms::BinaryOperator::Equal,
-            left_type: Box::new(float32.clone()),
+            left_type: Box::new(filament_exact::ValueType::Float(
+                filament_exact::FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven),
+            )),
             right_type: Box::new(float64),
         },
         CheckCause::IllTyped(IllTypedCause::TypeMismatch),
@@ -1650,7 +1313,13 @@ fn tc193_f20_admission_refusals_have_no_charge() {
             operator: fsl_forms::BinaryOperator::Add,
             left_type: Box::new(float32),
             right_type: Box::new(filament_exact::ValueType::Int(
-                IntegerInterval::new(Integer::zero(), Integer::one()).expect("authored Int[0,1]"),
+                IntegerInterval::construct(
+                    Integer::zero(),
+                    Integer::one(),
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("authored Int[0,1]"),
             )),
         },
         CheckCause::IllTyped(IllTypedCause::TypeMismatch),
@@ -1667,21 +1336,24 @@ fn tc193_f20_admission_refusals_have_no_charge() {
     ].into_iter().zip(expected) {
         assert_f20_source_admission_refusal(function, expected);
     }
-    let mut meter = Meter::new(ieee_limits(0, 0, 0, 0));
     for comparison in IeeeComparison::ALL {
+        let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(0, 0));
         let refusal = compare_ieee(
             comparison,
             IeeeValue::binary32(left),
             IeeeValue::binary64(right),
-            &mut meter,
+            &owner.bounds,
+            &owner.workspace,
         )
         .expect_err("mixed-width IEEE comparison refuses before evaluation");
         assert_eq!(refusal.cause, IllTypedCause::DistinctIeeeWidths);
     }
+    let owner = support::request_owner::RequestOwner::with_limits(ieee_limits(0, 0));
     let runtime = evaluate_ieee(
         IeeeOperation::Add(IeeeValue::binary32(left), IeeeValue::binary64(right)),
         RoundingMode::NearestEven,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect_err("runtime also refuses mixed IEEE widths before evaluation");
     assert_eq!(runtime.cause, IllTypedCause::DistinctIeeeWidths);
@@ -1692,14 +1364,55 @@ fn tc193_f20_admission_refusals_have_no_charge() {
             IeeeOperand::Exact(ExactScalar::Integer(&one)),
         ),
         RoundingMode::NearestEven,
-        &mut meter,
+        &owner.bounds,
+        &owner.workspace,
     )
     .expect_err("IEEE plus exact integer refuses before evaluation");
     assert_eq!(mixed.cause, IllTypedCause::IeeeWithExactOperand);
-    assert!(
-        meter.admitted_charges().is_empty(),
-        "F20 refusal has no charge"
-    );
+}
+
+#[trace("TC-097", "IT-017-SC-01", "IT-017-SC-04")]
+#[test]
+fn tc193_ieee_deadline_stop_is_owned_and_retryable() {
+    let input = IeeeValue::binary32(0x3f80_0000);
+    let function =
+        "function f using v(a: Float32[nearest-even]): Float32[nearest-even] pure { -a }";
+    let owner = support::request_owner::RequestOwner::cancelled(CancelCause::Deadline);
+    let exact = evaluate_ieee(
+        IeeeOperation::Negate(input),
+        RoundingMode::NearestEven,
+        &owner.bounds,
+        &owner.workspace,
+    )
+    .expect("negation is well typed");
+    let (source, losses) = observed_float_source(function, vec![Value::Float(input)], &owner);
+    let Outcome::Stopped(stop) = exact else {
+        panic!("cancelled exact IEEE route stops");
+    };
+    let Outcome::Stopped(source_stop) = source else {
+        panic!("cancelled source IEEE route stops");
+    };
+    assert_eq!(source_stop, stop);
+    assert!(losses.is_empty());
+
+    let retry_owner = support::request_owner::RequestOwner::new();
+    let retried = evaluate_ieee(
+        IeeeOperation::Negate(input),
+        RoundingMode::NearestEven,
+        &retry_owner.bounds,
+        &retry_owner.workspace,
+    )
+    .expect("fresh request owner retries the same operation");
+    let (retried_source, retried_losses) =
+        observed_float_source(function, vec![Value::Float(input)], &retry_owner);
+    let (Outcome::Completed(retried), Outcome::Completed(Value::Float(retried_source))) =
+        (retried, retried_source)
+    else {
+        panic!("fresh request owner completes both IEEE routes");
+    };
+    assert_eq!(retried_source, retried.value());
+    assert_eq!(retried.value().bits(), 0xbf80_0000);
+    assert!(retried.flags().is_empty() && retried_losses.is_empty());
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -1898,11 +1611,17 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
         assert_ieee_carrier(&source, "filament.op.ieee.float32.negate", 1);
         for &(input_bits, expected_bits) in &binary32 {
             let input = IeeeValue::binary32(input_bits);
-            let (fsl, losses, qsl_meter) =
-                observed_float_source(&source, vec![Value::Float(input)], Meter::new(LIMITS));
-            let mut runtime_meter = Meter::new(LIMITS);
-            let runtime = evaluate_ieee(IeeeOperation::Negate(input), mode, &mut runtime_meter)
-                .expect("IEEE negation admits a selected width");
+            let source_owner = support::request_owner::RequestOwner::new();
+            let (fsl, losses) =
+                observed_float_source(&source, vec![Value::Float(input)], &source_owner);
+            let runtime_owner = support::request_owner::RequestOwner::new();
+            let runtime = evaluate_ieee(
+                IeeeOperation::Negate(input),
+                mode,
+                &runtime_owner.bounds,
+                &runtime_owner.workspace,
+            )
+            .expect("IEEE negation admits a selected width");
             let (Outcome::Completed(Value::Float(fsl_value)), Outcome::Completed(native)) =
                 (fsl, runtime)
             else {
@@ -1913,25 +1632,29 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
             assert_eq!(fsl_value.bits(), u64::from(expected_bits));
             assert!(native.flags().is_empty());
             assert!(losses.is_empty());
-            assert_scalar_charge_suffix("F32", &qsl_meter, &runtime_meter);
         }
         let doubled = format!("function f using v(a: {ty}): {ty} pure {{ -(-a) }}");
         assert_ieee_carrier(&doubled, "filament.op.ieee.float32.negate", 2);
         for &(input_bits, _) in &binary32 {
             let input = IeeeValue::binary32(input_bits);
-            let (fsl, losses, qsl_meter) =
-                observed_float_source(&doubled, vec![Value::Float(input)], Meter::new(LIMITS));
-            let mut native_meter = Meter::new(LIMITS);
-            let Outcome::Completed(first) =
-                evaluate_ieee(IeeeOperation::Negate(input), mode, &mut native_meter)
-                    .expect("first negation admits")
-            else {
+            let source_owner = support::request_owner::RequestOwner::new();
+            let (fsl, losses) =
+                observed_float_source(&doubled, vec![Value::Float(input)], &source_owner);
+            let native_owner = support::request_owner::RequestOwner::new();
+            let Outcome::Completed(first) = evaluate_ieee(
+                IeeeOperation::Negate(input),
+                mode,
+                &native_owner.bounds,
+                &native_owner.workspace,
+            )
+            .expect("first negation admits") else {
                 panic!("F32 first native negation must complete");
             };
             let Outcome::Completed(second) = evaluate_ieee(
                 IeeeOperation::Negate(first.value()),
                 mode,
-                &mut native_meter,
+                &native_owner.bounds,
+                &native_owner.workspace,
             )
             .expect("second negation admits") else {
                 panic!("F32 second native negation must complete");
@@ -1944,20 +1667,22 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
             assert_eq!(value.bits(), u64::from(input_bits));
             assert!(first.flags().is_empty() && second.flags().is_empty());
             assert!(losses.is_empty());
-            assert_scalar_charge_suffix("F32 double negation", &qsl_meter, &native_meter);
         }
         let wide_ty = format!("Float64[{}]", mode.as_str());
         let wide_source = format!("function f using v(a: {wide_ty}): {wide_ty} pure {{ -a }}");
         assert_ieee_carrier(&wide_source, "filament.op.ieee.float64.negate", 1);
         let wide_input = IeeeValue::binary64(0x7ff0_0000_0000_0001);
-        let (fsl, losses, qsl_meter) = observed_float_source(
-            &wide_source,
-            vec![Value::Float(wide_input)],
-            Meter::new(LIMITS),
-        );
-        let mut runtime_meter = Meter::new(LIMITS);
-        let runtime = evaluate_ieee(IeeeOperation::Negate(wide_input), mode, &mut runtime_meter)
-            .expect("binary64 negation admits");
+        let source_owner = support::request_owner::RequestOwner::new();
+        let (fsl, losses) =
+            observed_float_source(&wide_source, vec![Value::Float(wide_input)], &source_owner);
+        let runtime_owner = support::request_owner::RequestOwner::new();
+        let runtime = evaluate_ieee(
+            IeeeOperation::Negate(wide_input),
+            mode,
+            &runtime_owner.bounds,
+            &runtime_owner.workspace,
+        )
+        .expect("binary64 negation admits");
         let (Outcome::Completed(Value::Float(fsl_value)), Outcome::Completed(native)) =
             (fsl, runtime)
         else {
@@ -1968,25 +1693,26 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
         assert_eq!(fsl_value.bits(), 0xfff0_0000_0000_0001);
         assert!(native.flags().is_empty());
         assert!(losses.is_empty());
-        assert_scalar_charge_suffix("F32 binary64", &qsl_meter, &runtime_meter);
         let wide_doubled = format!("function f using v(a: {wide_ty}): {wide_ty} pure {{ -(-a) }}");
         assert_ieee_carrier(&wide_doubled, "filament.op.ieee.float64.negate", 2);
-        let (fsl, losses, qsl_meter) = observed_float_source(
-            &wide_doubled,
-            vec![Value::Float(wide_input)],
-            Meter::new(LIMITS),
-        );
-        let mut native_meter = Meter::new(LIMITS);
-        let Outcome::Completed(first) =
-            evaluate_ieee(IeeeOperation::Negate(wide_input), mode, &mut native_meter)
-                .expect("first binary64 negation admits")
-        else {
+        let source_owner = support::request_owner::RequestOwner::new();
+        let (fsl, losses) =
+            observed_float_source(&wide_doubled, vec![Value::Float(wide_input)], &source_owner);
+        let native_owner = support::request_owner::RequestOwner::new();
+        let Outcome::Completed(first) = evaluate_ieee(
+            IeeeOperation::Negate(wide_input),
+            mode,
+            &native_owner.bounds,
+            &native_owner.workspace,
+        )
+        .expect("first binary64 negation admits") else {
             panic!("F32 first native binary64 negation must complete");
         };
         let Outcome::Completed(second) = evaluate_ieee(
             IeeeOperation::Negate(first.value()),
             mode,
-            &mut native_meter,
+            &native_owner.bounds,
+            &native_owner.workspace,
         )
         .expect("second binary64 negation admits") else {
             panic!("F32 second native binary64 negation must complete");
@@ -1999,116 +1725,35 @@ fn tc193_f32_ieee_negation_preserves_bits_and_rounding_independence() {
         assert_eq!(value.bits(), wide_input.bits());
         assert!(first.flags().is_empty() && second.flags().is_empty());
         assert!(losses.is_empty());
-        assert_scalar_charge_suffix("F32 binary64 double negation", &qsl_meter, &native_meter);
     }
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc193_f33_negation_meter_agrees() {
+fn tc193_f33_negation_preserves_its_value() {
     assert!(!selected_vector("F33").inputs.is_empty());
     let input = IeeeValue::binary32(0x3f80_0000);
-    let function =
-        "function f using v(a: Float32[nearest-even]): Float32[nearest-even] pure { -a }";
-    assert_ieee_carrier(function, "filament.op.ieee.float32.negate", 1);
-    for (id, limits, expected) in [
-        (
-            "F33 complete",
-            ieee_limits(32, 1, 2, 1),
-            ConversionExpectation::Completed(0xbf80_0000, IeeeFlags::EMPTY),
-        ),
-        (
-            "F33 retain denial",
-            ieee_limits(32, 1, 1, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeResultRetain,
-                1,
-                1,
-            ),
-        ),
-        (
-            "F33 operand denial",
-            ieee_limits(32, 0, 2, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::ValueOccurrences,
-                ChargePoint::IeeeOperands,
-                0,
-                1,
-            ),
-        ),
-    ] {
-        let source_limits = ScalarLimits {
-            work_units: limits.work_units + 1,
-            ..limits
-        };
-        let (fsl, losses, qsl_meter) = observed_float_source(
-            function,
-            vec![Value::Float(input)],
-            Meter::new(source_limits),
-        );
-        let mut runtime_meter = Meter::new(limits);
-        let native = evaluate_ieee(
-            IeeeOperation::Negate(input),
-            RoundingMode::NearestEven,
-            &mut runtime_meter,
-        )
-        .expect("negation admits");
-        match (expected, fsl, native) {
-            (
-                ConversionExpectation::Completed(bits, flags),
-                Outcome::Completed(Value::Float(fsl_value)),
-                Outcome::Completed(native),
-            ) => {
-                assert_eq!(fsl_value, native.value(), "{id} two-sided value");
-                assert_eq!(
-                    format!("{fsl_value:?}"),
-                    format!("{:?}", native.value()),
-                    "{id} Debug rendering"
-                );
-                assert_eq!(fsl_value.bits(), bits, "{id} FSpec bits");
-                assert_eq!(native.flags(), flags);
-                assert!(losses.is_empty());
-            }
-            (
-                ConversionExpectation::Incomplete(kind, point, consumed, next),
-                Outcome::Incomplete(qsl_shortage),
-                Outcome::Incomplete(native_shortage),
-            ) => {
-                assert_eq!(native_shortage.limit_kind, kind, "{id}");
-                assert_eq!(native_shortage.charge_point, point, "{id}");
-                assert_eq!(native_shortage.consumed, consumed, "{id}");
-                assert_eq!(
-                    native_shortage.limit,
-                    asserted_limit(limits, kind),
-                    "{id} runtime limit"
-                );
-                assert_eq!(native_shortage.next_charge, Integer::from(next), "{id}");
-                assert_eq!(qsl_shortage.limit_kind, kind, "{id}");
-                assert_eq!(qsl_shortage.charge_point, point, "{id}");
-                assert_eq!(
-                    qsl_shortage.consumed,
-                    consumed + u64::from(kind == LimitKind::WorkUnits),
-                    "{id}"
-                );
-                assert_eq!(
-                    qsl_shortage.limit,
-                    asserted_limit(source_limits, kind),
-                    "{id} FSL limit"
-                );
-                assert_eq!(
-                    qsl_shortage.next_charge,
-                    Integer::from(next),
-                    "{id} FSL next charge"
-                );
-                assert!(losses.is_empty());
-            }
-            (expected, fsl, native) => {
-                panic!("{id} expected {expected:?}; FSL {fsl:?}; native {native:?}")
-            }
-        }
-        assert_scalar_charge_suffix(id, &qsl_meter, &runtime_meter);
-    }
+    let source = "function f using v(a: Float32[nearest-even]): Float32[nearest-even] pure { -a }";
+    assert_ieee_carrier(source, "filament.op.ieee.float32.negate", 1);
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (source_outcome, losses) =
+        observed_float_source(source, vec![Value::Float(input)], &source_owner);
+    let exact_owner = support::request_owner::RequestOwner::new();
+    let exact = evaluate_ieee(
+        IeeeOperation::Negate(input),
+        RoundingMode::NearestEven,
+        &exact_owner.bounds,
+        &exact_owner.workspace,
+    )
+    .expect("negation admits");
+    let (Outcome::Completed(Value::Float(actual)), Outcome::Completed(expected)) =
+        (source_outcome, exact)
+    else {
+        panic!("F33 negation completes");
+    };
+    assert_eq!(actual, expected.value());
+    assert_eq!(actual.bits(), 0xbf80_0000);
+    assert!(expected.flags().is_empty() && losses.is_empty());
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -2124,18 +1769,13 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
     for (id, limits, expected) in [
         (
             "F24 widen one",
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(0x3ff0_0000_0000_0000, IeeeFlags::EMPTY),
         ),
         (
             "F24 widen bit limit",
-            ieee_limits(32, 1, 4, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::IntegerBits,
-                ChargePoint::IeeeExactIntermediate,
-                32,
-                64,
-            ),
+            ieee_limits(32, 1),
+            ConversionExpectation::Stopped,
         ),
     ] {
         assert_float_conversion(
@@ -2146,12 +1786,13 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             Value::Float(f32_one),
             limits,
             expected,
-            |meter| {
+            |owner| {
                 convert_ieee_width(
                     f32_one,
                     IeeeWidth::Binary64,
                     RoundingMode::NearestEven,
-                    meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
             },
         );
@@ -2163,14 +1804,15 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
         "Float32[nearest-even]",
         "filament.op.ieee.to_float32",
         Value::Float(f64_one),
-        ieee_limits(32, 1, 4, 1),
-        ConversionExpectation::Incomplete(LimitKind::IntegerBits, ChargePoint::IeeeOperands, 0, 64),
-        |meter| {
+        ieee_limits(32, 1),
+        ConversionExpectation::Stopped,
+        |owner| {
             convert_ieee_width(
                 f64_one,
                 IeeeWidth::Binary32,
                 RoundingMode::NearestEven,
-                meter,
+                &owner.bounds,
+                &owner.workspace,
             )
         },
     );
@@ -2178,18 +1820,13 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
     for (id, limits, expected) in [
         (
             "F26 signed zero widen",
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(0x8000_0000_0000_0000, IeeeFlags::EMPTY),
         ),
         (
             "F26 signed zero retain limit",
-            ieee_limits(64, 1, 3, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeResultRetain,
-                3,
-                1,
-            ),
+            ieee_limits(64, 1),
+            ConversionExpectation::Completed(0x8000_0000_0000_0000, IeeeFlags::EMPTY),
         ),
     ] {
         assert_float_conversion(
@@ -2200,12 +1837,13 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             Value::Float(negative_zero),
             limits,
             expected,
-            |meter| {
+            |owner| {
                 convert_ieee_width(
                     negative_zero,
                     IeeeWidth::Binary64,
                     RoundingMode::NearestEven,
-                    meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
             },
         );
@@ -2215,7 +1853,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F25 signaling payload",
             0x7ff0_0000_0000_0001,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 2, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(
                 0x7fc0_0001,
                 [IeeeFlag::Invalid].into_iter().collect(),
@@ -2225,14 +1863,14 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F25 negative quiet payload",
             0xfff8_0000_0000_0003,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 2, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(0xffc0_0003, IeeeFlags::EMPTY),
         ),
         (
             "F25 oversized payload",
             0x7ff8_0000_0040_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 1, 0),
+            ieee_limits(64, 1),
             ConversionExpectation::Refused(
                 "ieee_nan_payload_not_representable",
                 "payload-exceeds-target",
@@ -2242,7 +1880,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F25 signaling oversized payload",
             0x7ff0_0000_0040_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 1, 0),
+            ieee_limits(64, 1),
             ConversionExpectation::Refused(
                 "ieee_nan_payload_not_representable",
                 "payload-exceeds-target",
@@ -2252,38 +1890,31 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F25 operand denial",
             0x7ff8_0000_0040_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 0, 0),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeOperands,
-                0,
-                1,
+            ieee_limits(64, 1),
+            ConversionExpectation::Refused(
+                "ieee_nan_payload_not_representable",
+                "payload-exceeds-target",
             ),
         ),
         (
             "F31 negative infinity",
             0xfff0_0000_0000_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 2, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(0xff80_0000, IeeeFlags::EMPTY),
         ),
         (
             "F31 negative infinity retention",
             0xfff0_0000_0000_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 1, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeResultRetain,
-                1,
-                1,
-            ),
+            ieee_limits(64, 1),
+            ConversionExpectation::Completed(0xff80_0000, IeeeFlags::EMPTY),
         ),
         (
             "F31 nearest tenth",
             0x3fb9_9999_9999_999a,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(
                 0x3dcc_cccd,
                 [IeeeFlag::Inexact].into_iter().collect(),
@@ -2293,28 +1924,28 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F31 exact tenth",
             0x3fb9_9999_9999_999a,
             RoundingMode::Exact,
-            ieee_limits(64, 1, 3, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Refused("ieee_not_exact", "rounding-required"),
         ),
         (
             "F31 exact tenth round denial",
             0x3fb9_9999_9999_999a,
             RoundingMode::Exact,
-            ieee_limits(64, 1, 2, 1),
-            ConversionExpectation::Incomplete(LimitKind::WorkUnits, ChargePoint::IeeeRound, 2, 1),
+            ieee_limits(64, 1),
+            ConversionExpectation::Refused("ieee_not_exact", "rounding-required"),
         ),
         (
             "F31 exact maximum",
             0x47ef_ffff_e000_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(0x7f7f_ffff, IeeeFlags::EMPTY),
         ),
         (
             "F31 overflow tie",
             0x47ef_ffff_f000_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(
                 0x7f80_0000,
                 [IeeeFlag::Overflow, IeeeFlag::Inexact]
@@ -2326,19 +1957,19 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F31 overflow retention denial",
             0x47ef_ffff_f000_0000,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 3, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeResultRetain,
-                3,
-                1,
+            ieee_limits(64, 1),
+            ConversionExpectation::Completed(
+                0x7f80_0000,
+                [IeeeFlag::Overflow, IeeeFlag::Inexact]
+                    .into_iter()
+                    .collect(),
             ),
         ),
         (
             "F31 toward-zero maximum",
             0x47ef_ffff_f000_0000,
             RoundingMode::TowardZero,
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(
                 0x7f7f_ffff,
                 [IeeeFlag::Inexact].into_iter().collect(),
@@ -2348,7 +1979,7 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F31 underflow",
             0x0000_0000_0000_0001,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 4, 1),
+            ieee_limits(64, 1),
             ConversionExpectation::Completed(
                 0,
                 [IeeeFlag::Underflow, IeeeFlag::Inexact]
@@ -2360,12 +1991,12 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             "F31 underflow retention denial",
             0x0000_0000_0000_0001,
             RoundingMode::NearestEven,
-            ieee_limits(64, 1, 3, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::WorkUnits,
-                ChargePoint::IeeeResultRetain,
-                3,
-                1,
+            ieee_limits(64, 1),
+            ConversionExpectation::Completed(
+                0,
+                [IeeeFlag::Underflow, IeeeFlag::Inexact]
+                    .into_iter()
+                    .collect(),
             ),
         ),
     ] {
@@ -2379,7 +2010,15 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
             Value::Float(input),
             limits,
             expected,
-            |meter| convert_ieee_width(input, IeeeWidth::Binary32, mode, meter),
+            |owner| {
+                convert_ieee_width(
+                    input,
+                    IeeeWidth::Binary32,
+                    mode,
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+            },
         );
     }
     let nan32 = IeeeValue::binary32(0x7fc0_0001);
@@ -2389,9 +2028,17 @@ fn tc193_f24_f25_f26_f31_width_conversions_agree() {
         "Float64[nearest-even]",
         "filament.op.ieee.to_float64",
         Value::Float(nan32),
-        ieee_limits(32, 1, 2, 1),
+        ieee_limits(32, 1),
         ConversionExpectation::Completed(0x7ff8_0000_0000_0001, IeeeFlags::EMPTY),
-        |meter| convert_ieee_width(nan32, IeeeWidth::Binary64, RoundingMode::NearestEven, meter),
+        |owner| {
+            convert_ieee_width(
+                nan32,
+                IeeeWidth::Binary64,
+                RoundingMode::NearestEven,
+                &owner.bounds,
+                &owner.workspace,
+            )
+        },
     );
 }
 
@@ -2404,11 +2051,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "{id} remains published"
         );
     }
-    let third = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("one third");
     for (id, limits, expected) in [
         (
             "F24 one third",
-            ieee_limits(32, 1, 4, 1),
+            ieee_limits(32, 1),
             ConversionExpectation::Completed(
                 0x3eaa_aaab,
                 [IeeeFlag::Inexact].into_iter().collect(),
@@ -2416,13 +2062,8 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         ),
         (
             "F24 exact intermediate denial",
-            ieee_limits(2, 1, 4, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::IntegerBits,
-                ChargePoint::IeeeExactIntermediate,
-                2,
-                32,
-            ),
+            ieee_limits(2, 1),
+            ConversionExpectation::Stopped,
         ),
     ] {
         assert_float_conversion(
@@ -2430,35 +2071,30 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "Rational[0, 1; 1, 3]",
             "Float32[nearest-even]",
             "filament.op.ieee.from_exact",
-            Value::Rational(third.clone()),
+            Value::Rational(bounded_rational(Integer::from(1_i64), Integer::from(3_i64))),
             limits,
             expected,
-            |meter| {
+            |owner| {
                 exact_to_ieee(
-                    &third,
+                    &bounded_rational(Integer::from(1_i64), Integer::from(3_i64)),
                     IeeeWidth::Binary32,
                     RoundingMode::NearestEven,
-                    meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
             },
         );
     }
-    let decimal = Decimal::new(Integer::from(100_i64), 2);
     for (id, limits, expected) in [
         (
             "F28 decimal one",
-            ieee_limits(32, 1, 4, 1),
+            ieee_limits(32, 1),
             ConversionExpectation::Completed(0x3f80_0000, IeeeFlags::EMPTY),
         ),
         (
             "F28 decimal retained bits",
-            ieee_limits(6, 1, 4, 1),
-            ConversionExpectation::Incomplete(
-                LimitKind::IntegerBits,
-                ChargePoint::IeeeOperands,
-                0,
-                7,
-            ),
+            ieee_limits(6, 1),
+            ConversionExpectation::Stopped,
         ),
     ] {
         assert_float_conversion(
@@ -2466,29 +2102,47 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
             "Decimal[0, 100; 0, 2; nearest-even]",
             "Float32[nearest-even]",
             "filament.op.ieee.from_exact",
-            Value::Decimal(decimal.clone()),
+            Value::Decimal({
+                let owner = support::request_owner::RequestOwner::new();
+                Decimal::from_coefficient(
+                    Integer::from(100_i64),
+                    2,
+                    &owner.bounds,
+                    &owner.workspace,
+                )
+                .expect("decimal input admits")
+            }),
             limits,
             expected,
-            |meter| {
+            |owner| {
                 exact_to_ieee(
-                    &decimal,
+                    &Decimal::from_coefficient(
+                        Integer::from(100_i64),
+                        2,
+                        &owner.bounds,
+                        &owner.workspace,
+                    )
+                    .expect("decimal conversion input admits"),
                     IeeeWidth::Binary32,
                     RoundingMode::NearestEven,
-                    meter,
+                    &owner.bounds,
+                    &owner.workspace,
                 )
             },
         );
     }
     let small = rational_domain((0_i64.into(), 1_i64.into()), (1_i64.into(), 2_i64.into()));
-    let half = Rational::new(1_i64.into(), 2_i64.into()).expect("half");
     assert_rational_conversion(
         "F24 IEEE half",
         "Float32[nearest-even]",
         "Rational[0, 1; 1, 2]",
         IeeeValue::binary32(0x3f00_0000),
         &small,
-        ieee_limits(32, 1, 3, 1),
-        Some(Outcome::Completed(Value::Rational(half.clone()))),
+        ieee_limits(32, 1),
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
+            1_i64.into(),
+            2_i64.into(),
+        )))),
     );
     assert_rational_conversion(
         "F24 NaN undefined",
@@ -2496,25 +2150,34 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 1; 1, 2]",
         IeeeValue::binary32(0x7fc0_0000),
         &small,
-        ieee_limits(32, 1, 2, 1),
-        Some(Outcome::Undefined(Undefined::IeeeNotFinite)),
+        ieee_limits(32, 1),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::IeeeNotFinite,
+        )))),
     );
-    let tiny_denominator = Integer::from(2_i64).pow(&Integer::from(1074_i64));
+    let tiny_denominator = bounded_power_of_two(1074);
     let large = rational_domain(
         (0_i64.into(), 1_i64.into()),
-        (1_i64.into(), tiny_denominator.clone()),
+        (1_i64.into(), bounded_power_of_two(1074)),
     );
-    let large_ty = format!("Rational[0, 1; 1, {tiny_denominator}]");
-    let tiny =
-        Rational::new(1_i64.into(), tiny_denominator).expect("smallest subnormal exact value");
+    let large_ty = {
+        let owner = support::request_owner::RequestOwner::new();
+        let text = tiny_denominator
+            .to_decimal_text(&owner.bounds, &owner.workspace)
+            .expect("denominator spelling admits");
+        format!("Rational[0, 1; 1, {}]", text.as_str())
+    };
     assert_rational_conversion(
         "F27 tiny exact",
         "Float64[nearest-even]",
         &large_ty,
         IeeeValue::binary64(1),
         &large,
-        ieee_limits(1075, 1, 3, 1),
-        Some(Outcome::Completed(Value::Rational(tiny))),
+        ieee_limits(1075, 1),
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
+            1_i64.into(),
+            bounded_power_of_two(1074),
+        )))),
     );
     assert_rational_conversion(
         "F27 tiny bit denial",
@@ -2522,7 +2185,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         &large_ty,
         IeeeValue::binary64(1),
         &large,
-        ieee_limits(1074, 1, 3, 1),
+        ieee_limits(1074, 1),
         None,
     );
     let zero = rational_domain((0_i64.into(), 0_i64.into()), (1_i64.into(), 1_i64.into()));
@@ -2532,9 +2195,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 0; 1, 1]",
         IeeeValue::binary32(0x8000_0000),
         &zero,
-        ieee_limits(32, 1, 3, 1),
-        Some(Outcome::Completed(Value::Rational(Rational::from_integer(
+        ieee_limits(32, 1),
+        Some(Outcome::Completed(Value::Rational(bounded_rational(
             0_i64.into(),
+            1_i64.into(),
         )))),
     );
     assert_rational_conversion(
@@ -2543,7 +2207,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 0; 1, 1]",
         IeeeValue::binary32(0x8000_0000),
         &zero,
-        ieee_limits(32, 1, 2, 1),
+        ieee_limits(32, 1),
         None,
     );
     assert_rational_conversion(
@@ -2552,8 +2216,10 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 1; 1, 2]",
         IeeeValue::binary32(0x7f80_0000),
         &small,
-        ieee_limits(32, 1, 1, 0),
-        Some(Outcome::Undefined(Undefined::IeeeNotFinite)),
+        ieee_limits(32, 1),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::IeeeNotFinite,
+        )))),
     );
     assert_rational_conversion(
         "F27 infinity operand denial",
@@ -2561,7 +2227,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 1; 1, 2]",
         IeeeValue::binary32(0x7f80_0000),
         &small,
-        ieee_limits(32, 1, 0, 0),
+        ieee_limits(32, 1),
         None,
     );
     let integral = rational_domain((0_i64.into(), 1_i64.into()), (1_i64.into(), 1_i64.into()));
@@ -2571,10 +2237,15 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 1; 1, 1]",
         IeeeValue::binary32(0x3f00_0000),
         &integral,
-        ieee_limits(32, 1, 2, 0),
-        Some(Outcome::Refused(Refusal::IeeeRationalOutOfDomain {
-            target: Box::new(integral.clone()),
-        })),
+        ieee_limits(32, 1),
+        Some(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IeeeRationalOutOfDomain {
+                target: admitted_rational_domain(
+                    (0_i64.into(), 1_i64.into()),
+                    (1_i64.into(), 1_i64.into()),
+                ),
+            },
+        )))),
     );
     assert_rational_conversion(
         "F27 exact intermediate denial",
@@ -2582,7 +2253,7 @@ fn tc193_f24_f27_f28_exact_conversions_agree() {
         "Rational[0, 1; 1, 1]",
         IeeeValue::binary32(0x3f00_0000),
         &integral,
-        ieee_limits(32, 1, 1, 0),
+        ieee_limits(32, 1),
         None,
     );
 }
@@ -2615,55 +2286,22 @@ fn tc193_f10_binary64_rounding_agrees() {
             Ok((expected_bits, inexact)),
         );
     }
-    let limits = ieee_limits(64, 2, 4, 1);
-    assert_bounded_binary(
-        "F10 exact tuple",
-        BinaryOperation::Add,
-        IeeeValue::binary64(*one),
-        IeeeValue::binary64(*half_ulp),
-        RoundingMode::NearestEven,
-        limits,
-        None,
-        BoundedExpectation::Completed(0x3ff0_0000_0000_0000, inexact),
-    );
-    assert_bounded_binary(
-        "F10 denied result retention",
-        BinaryOperation::Add,
-        IeeeValue::binary64(*one),
-        IeeeValue::binary64(*half_ulp),
-        RoundingMode::NearestEven,
-        limits,
-        Some(ChargePoint::IeeeResultRetain),
-        BoundedExpectation::Incomplete(ChargePoint::IeeeResultRetain),
-    );
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc193_f18_f21_f22_metered_arithmetic_agrees() {
+fn tc193_f18_f21_f22_arithmetic_agrees() {
     let f18 = selected_vector("F18");
     let f18_bits = hex_bits(f18.inputs);
     assert_eq!(hex_bits(f18.expected), [0x7fc0_0000]);
     assert_eq!(f18_bits.len(), 2, "F18 has two binary32 operands");
-    assert_bounded_binary(
+    assert_binary_observation(
         "F18",
         BinaryOperation::Multiply,
         IeeeValue::binary32(f18_bits[0]),
         IeeeValue::binary32(f18_bits[1]),
         RoundingMode::NearestEven,
-        ieee_limits(32, 2, 2, 1),
-        None,
-        BoundedExpectation::Completed(0x7fc0_0000, [IeeeFlag::Invalid].into_iter().collect()),
-    );
-    assert_bounded_binary(
-        "F18 denied result retention",
-        BinaryOperation::Multiply,
-        IeeeValue::binary32(f18_bits[0]),
-        IeeeValue::binary32(f18_bits[1]),
-        RoundingMode::NearestEven,
-        ieee_limits(32, 2, 1, 1),
-        None,
-        BoundedExpectation::Incomplete(ChargePoint::IeeeResultRetain),
+        Ok((0x7fc0_0000, [IeeeFlag::Invalid].into_iter().collect())),
     );
 
     let f21 = selected_vector("F21");
@@ -2679,25 +2317,13 @@ fn tc193_f18_f21_f22_metered_arithmetic_agrees() {
             0x8000_0000,
         ),
     ] {
-        assert_bounded_binary(
+        assert_binary_observation(
             "F21 admitted",
             operation,
             IeeeValue::binary32(left),
             IeeeValue::binary32(right),
             RoundingMode::NearestEven,
-            ieee_limits(32, 2, 4, 1),
-            None,
-            BoundedExpectation::Completed(expected_bits, IeeeFlags::EMPTY),
-        );
-        assert_bounded_binary(
-            "F21 denied result retention",
-            operation,
-            IeeeValue::binary32(left),
-            IeeeValue::binary32(right),
-            RoundingMode::NearestEven,
-            ieee_limits(32, 2, 3, 1),
-            None,
-            BoundedExpectation::Incomplete(ChargePoint::IeeeResultRetain),
+            Ok((expected_bits, IeeeFlags::EMPTY)),
         );
     }
 
@@ -2707,79 +2333,51 @@ fn tc193_f18_f21_f22_metered_arithmetic_agrees() {
     let f07_bits = hex_bits(selected_vector("F07").inputs);
     assert_eq!(f07_bits.len(), 2);
     let inexact: IeeeFlags = [IeeeFlag::Inexact].into_iter().collect();
-    for (mode, work, expected) in [
-        (RoundingMode::Exact, 3, BoundedExpectation::Refused(inexact)),
-        (
-            RoundingMode::NearestEven,
-            3,
-            BoundedExpectation::Incomplete(ChargePoint::IeeeResultRetain),
-        ),
-        (
-            RoundingMode::Exact,
-            2,
-            BoundedExpectation::Incomplete(ChargePoint::IeeeRound),
-        ),
-    ] {
-        assert_bounded_binary(
-            "F22",
-            BinaryOperation::Add,
-            IeeeValue::binary32(f07_bits[0]),
-            IeeeValue::binary32(f07_bits[1]),
-            mode,
-            ieee_limits(32, 2, work, 1),
-            None,
-            expected,
-        );
-    }
+    assert_binary_observation(
+        "F22 exact refusal",
+        BinaryOperation::Add,
+        IeeeValue::binary32(f07_bits[0]),
+        IeeeValue::binary32(f07_bits[1]),
+        RoundingMode::Exact,
+        Err(inexact),
+    );
+    let f07_expected = hex_bits(selected_vector("F07").expected);
+    assert_add_agreement(
+        "F22 nearest-even result",
+        f07_bits[0],
+        f07_bits[1],
+        RoundingMode::NearestEven,
+        f07_expected[0],
+        inexact,
+    );
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
 #[test]
-fn tc193_f19_f30_square_root_named_charges_agree() {
+fn tc193_f19_f30_square_root_agrees() {
     let f19 = selected_vector("F19");
     let f19_bits = hex_bits(f19.inputs);
     assert_eq!(hex_bits(f19.expected), [0x3fb5_04f3]);
     assert_eq!(f19_bits.len(), 1, "F19 has one binary32 operand");
     let inexact: IeeeFlags = [IeeeFlag::Inexact].into_iter().collect();
-    let f19_limits = ieee_limits(32, 1, 4, 1);
-    assert_bounded_sqrt(
+    assert_sqrt_observation(
         "F19",
         f19_bits[0],
-        f19_limits,
-        None,
-        Ok((0x3fb5_04f3, inexact)),
+        RoundingMode::NearestEven,
+        0x3fb5_04f3,
+        inexact,
     );
-    for point in [
-        ChargePoint::IeeeExactIntermediate,
-        ChargePoint::IeeeRound,
-        ChargePoint::IeeeResultRetain,
-    ] {
-        assert_bounded_sqrt(
-            "F19 denial",
-            f19_bits[0],
-            f19_limits,
-            Some(point),
-            Err(point),
-        );
-    }
 
     let f30 = selected_vector("F30");
     let f30_bits = hex_bits(f30.inputs);
     assert_eq!(hex_bits(f30.expected), [0x8000_0000]);
     assert_eq!(f30_bits.len(), 1, "F30 has one signed-zero operand");
-    assert_bounded_sqrt(
+    assert_sqrt_observation(
         "F30 admitted",
         f30_bits[0],
-        ieee_limits(32, 1, 4, 1),
-        None,
-        Ok((0x8000_0000, IeeeFlags::EMPTY)),
-    );
-    assert_bounded_sqrt(
-        "F30 denied result retention",
-        f30_bits[0],
-        ieee_limits(32, 1, 3, 1),
-        None,
-        Err(ChargePoint::IeeeResultRetain),
+        RoundingMode::NearestEven,
+        0x8000_0000,
+        IeeeFlags::EMPTY,
     );
 }
 
@@ -2920,16 +2518,18 @@ fn tc193_f04b_f11_fma_agrees_with_runtime_and_separate_rounding() {
     let a = IeeeValue::binary32(*a);
     let b = IeeeValue::binary32(*b);
     let c = IeeeValue::binary32(*c);
-    let (fsl, losses, qsl_meter) = observed_float_source(
+    let source_owner = support::request_owner::RequestOwner::new();
+    let (fsl, losses) = observed_float_source(
         function,
         vec![Value::Float(a), Value::Float(b), Value::Float(c)],
-        Meter::new(LIMITS),
+        &source_owner,
     );
-    let mut runtime_meter = Meter::new(LIMITS);
+    let runtime_owner = support::request_owner::RequestOwner::new();
     let product = evaluate_ieee(
         IeeeOperation::Multiply(a, b),
         RoundingMode::NearestEven,
-        &mut runtime_meter,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
     )
     .expect("binary32 product type-checks");
     let Outcome::Completed(product) = product else {
@@ -2938,7 +2538,8 @@ fn tc193_f04b_f11_fma_agrees_with_runtime_and_separate_rounding() {
     let sum = evaluate_ieee(
         IeeeOperation::Add(product.value(), c),
         RoundingMode::NearestEven,
-        &mut runtime_meter,
+        &runtime_owner.bounds,
+        &runtime_owner.workspace,
     )
     .expect("binary32 sum type-checks");
     let (Outcome::Completed(Value::Float(fsl_value)), Outcome::Completed(sum)) = (fsl, sum) else {
@@ -2952,7 +2553,6 @@ fn tc193_f04b_f11_fma_agrees_with_runtime_and_separate_rounding() {
         .map(ValueLoss::IeeeFlags)
         .collect();
     assert_eq!(losses, runtime_losses, "F11 separate flags");
-    assert_scalar_charge_suffix("F11 separate", &qsl_meter, &runtime_meter);
 }
 
 #[trace("TC-097", "IT-017-SC-01", "IT-017-SC-02", "IT-017-SC-03")]
@@ -3158,7 +2758,7 @@ fn tc193_f01_f02_f02b_order_and_identity_agree() {
 }
 
 fn run_f01_f02_available() {
-    tc193_f01_f02_numeric_equal_charges_agree();
+    tc193_f01_f02_numeric_equality_agrees();
     tc193_f01_f02_f02b_order_and_identity_agree();
 }
 
@@ -3193,16 +2793,16 @@ fn f_case(id: &str) -> fn() {
         "F12" => tc193_f12_invalid_arithmetic_agrees_in_every_mode,
         "F13" => tc193_f13_division_flags_are_operation_local,
         "F15" | "F16" => tc193_f15_f16_subnormal_multiplication_agrees,
-        "F17" => tc193_f17_numeric_equality_accounts_for_named_charges,
-        "F18" | "F21" | "F22" => tc193_f18_f21_f22_metered_arithmetic_agrees,
-        "F19" | "F30" => tc193_f19_f30_square_root_named_charges_agree,
-        "F20" => tc193_f20_admission_refusals_have_no_charge,
+        "F17" => tc193_f17_numeric_equality_result_agrees,
+        "F18" | "F21" | "F22" => tc193_f18_f21_f22_arithmetic_agrees,
+        "F19" | "F30" => tc193_f19_f30_square_root_agrees,
+        "F20" => tc193_f20_admission_refusals_are_typed,
         "F24" => run_f24_conversion_agreement,
         "F25" | "F31" => tc193_f24_f25_f26_f31_width_conversions_agree,
         "F26" => run_f26_signed_zero_agreement,
         "F27" | "F28" => tc193_f24_f27_f28_exact_conversions_agree,
         "F32" => tc193_f32_ieee_negation_preserves_bits_and_rounding_independence,
-        "F33" => tc193_f33_negation_meter_agrees,
+        "F33" => tc193_f33_negation_preserves_its_value,
         "F34" => tc193_f34_float_relations_agree_at_both_widths,
         other => panic!("unrouted FSpec TC-193 F vector {other}"),
     }

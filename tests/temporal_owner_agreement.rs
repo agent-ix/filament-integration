@@ -8,16 +8,17 @@ mod projection_support;
 mod support;
 
 use filament_integration::temporal::{
-    join_tl, read_tl_join, read_tl_projection, ExpectedTlJoin, ExpectedTlProjection, TlInput,
-    TlJoinCause, TlJoinDecision, TlLimits,
+    ExpectedTlJoin, ExpectedTlProjection, TlInput, TlJoinCause, TlJoinDecision, TlLimits, join_tl,
+    read_tl_join, read_tl_projection,
 };
 use filament_mltl::syntax::PropositionId;
 use filament_mltl::{contract_ir::MappedOutcome, report::TemporalTruth};
 use fsl_eval::temporal::evidence::Truth;
-use fsl_eval::temporal::{evidence::native_atom_operands, Valuation};
+use fsl_eval::temporal::{Valuation, evidence::native_atom_operands};
 use ix_trace_rs::trace;
-use owners::{evaluate_mapped, evaluate_native, native_budget};
+use owners::{evaluate_mapped, evaluate_native};
 use projection_support::with_case;
+use support::request_owner::RequestOwner;
 
 #[trace("TC-115", "FR-350-AC-1")]
 #[trace("TC-115", "FR-350-AC-5")]
@@ -47,6 +48,7 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
                     selection: case.selection,
                 },
                 TlLimits::default(),
+                &case.owner.eval_context(),
             )
             .expect("strict correspondence read");
             assert_eq!(read.bytes(), projection.bytes());
@@ -56,14 +58,16 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
             };
             assert_eq!(trace.document().instants, vec![vec![PropositionId(0)]]);
             assert!(trace.document().closed);
-            let native = evaluate_native(&read, case.package_bytes);
+            let native = evaluate_native(&read, case.package_bytes, &case.owner);
             let mapped = evaluate_mapped(&read);
-            assert!(native
-                .as_ref()
-                .expect("successful native evaluation")
-                .result()
-                .incomplete
-                .is_none());
+            assert!(
+                native
+                    .as_ref()
+                    .expect("successful native evaluation")
+                    .result()
+                    .incomplete
+                    .is_none()
+            );
             assert_eq!(
                 native
                     .as_ref()
@@ -81,13 +85,15 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
                 }
             );
             assert_eq!(mapped.outcome(), MappedOutcome::Value { value: expected });
+            let join_owner = RequestOwner::new();
+            let join_context = join_owner.eval_context();
             let joined = join_tl(
                 &read,
                 Some(&native),
                 Some(&mapped),
                 None,
                 TlLimits::default(),
-                &mut native_budget(),
+                &join_context,
             )
             .expect("independent owner results join");
             let reread = read_tl_join(
@@ -99,7 +105,7 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
                     previous: None,
                 },
                 TlLimits::default(),
-                &mut native_budget(),
+                &join_context,
             )
             .expect("strict join read");
             assert_eq!(reread.decision(), TlJoinDecision::EqualFinal);
@@ -128,13 +134,13 @@ fn two_distinct_valuation_rows_reach_both_owner_results_and_the_strict_join() {
 fn equal_true_results_from_another_formula_do_not_authorize_the_join() {
     with_case("holds(true) or holds(false)", false, |case| {
         let projection = case.project(TlLimits::default()).expect("projection");
-        let native = evaluate_native(&projection, case.package_bytes);
+        let native = evaluate_native(&projection, case.package_bytes, &case.owner);
         let mapped = evaluate_mapped(&projection);
         with_case("not (holds(true) and holds(false))", false, |other| {
             let foreign = other
                 .project(TlLimits::default())
                 .expect("foreign projection");
-            let foreign_native = evaluate_native(&foreign, other.package_bytes);
+            let foreign_native = evaluate_native(&foreign, other.package_bytes, &other.owner);
             let foreign_mapped = evaluate_mapped(&foreign);
             assert_eq!(
                 native
@@ -162,13 +168,15 @@ fn equal_true_results_from_another_formula_do_not_authorize_the_join() {
             assert_ne!(foreign.request(), projection.request());
             assert_ne!(foreign.bytes(), projection.bytes());
             for (left, right) in [(&foreign_native, &mapped), (&native, &foreign_mapped)] {
+                let join_owner = RequestOwner::new();
+                let join_context = join_owner.eval_context();
                 let joined = join_tl(
                     &projection,
                     Some(left),
                     Some(right),
                     None,
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &join_context,
                 )
                 .expect("foreign owner inputs yield a refused record");
                 assert_eq!(joined.decision(), TlJoinDecision::Refused);
@@ -183,7 +191,7 @@ fn equal_true_results_from_another_formula_do_not_authorize_the_join() {
                         previous: None,
                     },
                     TlLimits::default(),
-                    &mut native_budget(),
+                    &join_context,
                 )
                 .expect("refusal itself roundtrips through the strict reader");
                 assert_eq!(read.decision(), TlJoinDecision::Refused);
