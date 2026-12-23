@@ -348,26 +348,16 @@ fn prepare_fixture(
         interval: plan.intervals().first().map_or(0, |i| i.0.index() as u64),
     };
     let capacities = plan.buffers().iter().map(|(_, c)| *c).collect();
-    let facts = root
-        .checked_unit()
-        .package()
-        .checker_record()
-        .temporal_clause_facts()
-        .first()
-        .expect("original temporal clause facts");
-    let mut holds: Vec<(usize, usize)> = plan
+    // The plan's formula arena is pre-order, so arena order is source order.
+    // The checker facts index atom spans by the source form's arena instead.
+    let atoms = plan
         .program()
         .formula()
         .nodes()
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| match node {
-            FormulaNode::Holds => facts.atom_span(index).map(|span| (span.start, index)),
-            _ => None,
-        })
+        .filter_map(|(index, node)| matches!(node, FormulaNode::Holds).then_some(index))
         .collect();
-    holds.sort();
-    let atoms = holds.into_iter().map(|(_, index)| index).collect();
     let mut source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
     let (progress, subject) =
