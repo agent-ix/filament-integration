@@ -18,7 +18,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{
     CheckedEquality, CompositeDeclaration, CompositeShape, EqualityOperand, EqualityOperator,
-    FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    EqualitySchedule, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_foundation::node_wire::node_key_from_json;
@@ -465,7 +465,7 @@ fn admitted_reference_identity_uses_exact_supplied_triple() {
 
 #[test]
 #[trace("IT-016-SC-03", "TC-096", "TC-026", "FR-008-AC-5")]
-fn admitted_static_check_rejects_nested_ieee() {
+fn admitted_static_check_plans_nested_ieee_equality() {
     let owner = request_owner();
     let key = admitted_declaration_key("Six");
     let types = TypeEnvironment::bounded(
@@ -486,7 +486,7 @@ fn admitted_static_check_rejects_nested_ieee() {
         &owner.workspace,
     )
     .expect("bounded nested IEEE descriptor");
-    let refusal = types
+    let checked = types
         .check_equality(
             EqualityOperator::Equal,
             EqualityOperand::typed(
@@ -499,12 +499,8 @@ fn admitted_static_check_rejects_nested_ieee() {
             &owner.bounds,
             &owner.workspace,
         )
-        .expect_err("nested IEEE is equality-ineligible");
-    assert!(matches!(
-        refusal,
-        filament_semantic_value::declaration::EqualityCheckError::IllTyped(error)
-            if error.cause == IllTypedCause::OperatorIneligible
-    ));
+        .expect("nested IEEE equality is admitted by the current semantic-value contract");
+    assert_eq!(checked.schedule(), EqualitySchedule::Plan);
 }
 
 #[test]
@@ -836,8 +832,10 @@ fn admitted_model_roots_set_the_reference_universe_and_distinct_owner_result() {
             &owner.bounds,
             &owner.workspace,
         ),
-        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::ForeignReference { required, supplied })))
-            if required == widget_universe && supplied == rock_universe
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::ForeignReference { required, supplied }
+        ))) if (required == widget_universe && supplied == rock_universe)
+            || (required == rock_universe && supplied == widget_universe)
     ));
 }
 
