@@ -293,6 +293,21 @@ fn check_equality(
     )
 }
 
+/// Value's Debug output does not show contents, so compare committed lengths.
+fn sequence_lengths(state: &Value) -> Vec<usize> {
+    let Value::Composite(state) = state else {
+        panic!("state");
+    };
+    state
+        .slots()
+        .iter()
+        .filter_map(|slot| match slot {
+            FieldValue::Present(Value::Collection(sequence)) => Some(sequence.elements().len()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn assert_value_limit(stop: &Stop, kind: LimitKind, bound: u64, needed: u64) {
     assert!(
         matches!(stop, Stop::ValueLimit { limit, bound: actual_bound, needed: Needed::Exact(actual_needed) } if *limit == kind && *actual_bound == bound && *actual_needed == needed)
@@ -1639,10 +1654,24 @@ fn state_without_event_position_has_no_compatibility_path() {
     assert_eq!(error.node, Some(key("state-missing-position")));
 }
 
+/// Ceilings wide enough that only the limit a test narrows can stop a step.
+fn monitor_value_limits() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 100_000,
+        decimal_digits: 100_000,
+        scale_expansion: 100_000,
+        text_input_bytes: 100_000,
+        text_scalars: 100_000,
+        normalized_scalars: 100_000,
+        unit_edges: 100_000,
+        value_occurrences: 100_000,
+    }
+}
+
 fn execution_budget() -> StepBudget {
     StepBudget {
         work: u64::MAX,
-        scalar: support::request_owner::test_value_limits(),
+        scalar: monitor_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
         scratch_bytes: 1 << 24,
@@ -1716,7 +1745,11 @@ fn executor_operating_stops_and_budget_replacement_are_typed_and_atomic() {
     };
     let failure = monitor.set_step_budget(impossible).unwrap_err();
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    assert_eq!(failure.resource.unwrap().resource, StepResource::Storage);
+    assert!(failure.resource.is_none());
+    assert!(matches!(
+        failure.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::Capacity { .. }))
+    ));
     assert_eq!(monitor.step_budget(), execution_budget());
     assert_eq!(monitor.state() as *const Value, state);
     assert_eq!(ValueArc::as_ptr(monitor.program()), owner);
@@ -1979,7 +2012,7 @@ fn executor_selected_recursion_stops_on_the_explicit_stack() {
     assert!(failure.invariant.is_none());
 }
 
-fn membership_probe_parts() -> ProgramParts {
+fn membership_probe_parts(parameter: ValueType) -> ProgramParts {
     let mut input = parts();
     let option_integer = option_value_type(ValueType::Integer);
     input.expressions.push(Expression {
@@ -2002,7 +2035,7 @@ fn membership_probe_parts() -> ProgramParts {
     });
     input.functions.push(Function {
         key: key("option-probe"),
-        parameters: vec![option_value_type(ValueType::Boolean)],
+        parameters: vec![option_value_type(parameter)],
         result: copy_type(&input.layout.state.value_type),
         body: ExpressionId(0),
     });
@@ -2014,11 +2047,19 @@ fn membership_probe_parts() -> ProgramParts {
 #[test]
 fn executor_public_membership_accepts_the_original_native_argument() {
     let monitor = build(BuildPlan {
-        program: admit_program(membership_probe_parts()).unwrap(),
+        program: admit_program(membership_probe_parts(ValueType::Integer)).unwrap(),
         budget: execution_budget(),
     })
     .expect("native argument admission completes under the caller's bounds");
     assert_state_contents(monitor.state());
+
+    let failure = build(BuildPlan {
+        program: admit_program(membership_probe_parts(ValueType::Boolean)).unwrap(),
+        budget: execution_budget(),
+    })
+    .err()
+    .expect("an Integer option is not a Boolean option");
+    assert_eq!(failure.code, MonitorFailureCode::Invariant);
 }
 
 fn lexical_base() -> ProgramParts {
@@ -3396,7 +3437,7 @@ fn integer_native_shortage_retains_exact_charge_and_original_source_without_a_va
     assert!(failure.invariant.is_none());
     assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
-    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 2);
+    assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
     assert_eq!(native.source_node(), Some(&key("scalar-init")));
     assert_eq!(failure.stop, None);
 }
@@ -3508,7 +3549,7 @@ fn integer_bounded_result_refusal_preserves_native_cause_as_an_invariant() {
 fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     let program = admit_program(scalar_result_parts(0, "1", "2", "3")).unwrap();
     let mut budget = execution_budget();
-    budget.scalar.value_occurrences = 2;
+    budget.scalar.value_occurrences = 4;
     let failure = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget,
@@ -3517,8 +3558,8 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     .expect("arithmetic and two selected comparisons need three retained results");
     assert!(failure.resource.is_none());
     let native = failure.scalar.unwrap();
-    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 2, 3);
-    budget.scalar.value_occurrences = 4;
+    assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 4, 5);
+    budget.scalar.value_occurrences = 5;
     assert_now(&build(BuildPlan { program, budget }).unwrap(), 99);
 
     let mut input = scalar_result_parts(0, "1", "2", "3");
@@ -3542,8 +3583,10 @@ fn integer_native_limits_are_cumulative_and_lazy_branches_do_not_charge() {
     );
     input.functions[0].body = root;
     let mut budget = execution_budget();
-    budget.scalar.integer_bits = 0;
-    budget.scalar.value_occurrences = 0;
+    budget.scalar.integer_bits = 1;
+    // The selected literals are admitted; the unselected arithmetic would
+    // exceed integer_bits.
+    budget.scalar.value_occurrences = 5;
     assert_now(
         &build(BuildPlan {
             program: admit_program(input).unwrap(),
@@ -3660,7 +3703,7 @@ fn integer_binary_operands_stop_on_the_left_native_operation_before_the_right() 
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        filament_contract_runtime::monitor::ExecutionSite::Expression(left)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(one)
     );
     assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
@@ -3874,7 +3917,7 @@ fn record_operands_execute_in_declaration_order_before_later_source_fields() {
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        filament_contract_runtime::monitor::ExecutionSite::Expression(now)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(one)
     );
     assert_value_limit(&native.stop, LimitKind::IntegerBits, 0, 1);
 }
@@ -3899,18 +3942,26 @@ fn composite_slot_and_retention_stops_preserve_actual_units_without_a_partial_st
         .expect("new slots or native retained value must stop");
         assert_eq!(failure.code, MonitorFailureCode::Resource);
         assert!(failure.invariant.is_none());
-        let stop = failure.resource.unwrap();
         match case {
             0 => {
+                let stop = failure.resource.unwrap();
                 assert_eq!(stop.resource, StepResource::ScratchElements);
                 assert!(failure.scalar.is_none());
             }
             1 => {
-                assert_eq!(stop.resource, StepResource::Storage);
+                assert!(failure.resource.is_none());
+                assert!(matches!(
+                    failure.stop.as_deref(),
+                    Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                        class: StorageClass::Retained,
+                        bound: 0,
+                        ..
+                    }))
+                ));
                 assert!(failure.scalar.is_none());
             }
             _ => {
-                assert!(failure.scalar.is_some());
+                assert!(failure.resource.is_none());
                 assert_value_limit(
                     &failure.scalar.unwrap().stop,
                     LimitKind::ValueOccurrences,
@@ -3970,7 +4021,9 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         let mut budget = execution_budget();
         budget.stack_frames = 32;
         if !invalid {
-            budget.stack_frames = 3;
+            // Conformance events spend visits: the third denial is inside the
+            // first member's admission.
+            budget.work = 3;
         }
         let failure = build(BuildPlan {
             program: ValueArc::clone(&program),
@@ -3993,8 +4046,9 @@ fn composite_checks_each_operand_before_evaluating_a_later_recursive_member() {
         } else {
             assert_eq!(failure.code, MonitorFailureCode::Resource);
             let stop = failure.resource.unwrap();
-            assert_eq!(stop.resource, StepResource::Stack);
-            budget.stack_frames = 100_000;
+            assert_eq!(stop.resource, StepResource::Work);
+            budget.work = u64::MAX;
+            budget.stack_frames = 100;
             let later_failure = build(BuildPlan { program, budget })
                 .err()
                 .expect("successful first check reaches the recursive second member");
@@ -4864,6 +4918,7 @@ fn sequence_formation_stops_retain_native_causes_without_a_partial_value() {
     finish_integer_equal(&mut input, "sequence-init", size, "3");
     let program = admit_program(input).unwrap();
     let mut budget = execution_budget();
+    budget.scalar.value_occurrences = 0;
     let failure = build(BuildPlan { program, budget })
         .err()
         .expect("first element charge occurs before evaluating the element");
@@ -4952,7 +5007,9 @@ fn short_circuit_boolean_native_retention_stops_without_evaluating_the_skipped_r
         *right = recursive;
         let mut budget = execution_budget();
         budget.stack_frames = 32;
-        budget.scalar.value_occurrences = 0;
+        // One occurrence admits the Boolean operands, so only recursion can stop
+        // the selected branch.
+        budget.scalar.value_occurrences = u64::from(selected);
         let failure = build(BuildPlan {
             program: admit_program(input).unwrap(),
             budget,
@@ -5258,7 +5315,7 @@ fn checked_equality_and_union_retention_keep_native_operating_shortages() {
     let native = failure.scalar.unwrap();
     assert_eq!(
         native.site,
-        filament_contract_runtime::monitor::ExecutionSite::Expression(equality)
+        filament_contract_runtime::monitor::ExecutionSite::Expression(left)
     );
     assert_value_limit(&native.stop, LimitKind::ValueOccurrences, 0, 1);
 
@@ -5404,15 +5461,15 @@ fn equality_and_union_scratch_denials_leave_no_partial_initial_state() {
     .err()
     .expect("one union payload cannot fit zero scratch bytes");
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    if let Some(stop) = failure.resource.as_deref() {
-        assert_eq!(stop.resource, StepResource::Storage);
-    } else {
-        assert!(matches!(
-            failure.stop.as_deref(),
-            Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
-                if *requested_bytes > 0
-        ));
-    }
+    assert!(failure.resource.is_none());
+    assert!(matches!(
+        failure.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Pending,
+            bound: 0,
+            ..
+        }))
+    ));
     assert!(failure.scalar.is_none());
     assert!(failure.invariant.is_none());
     assert_now(
@@ -6054,8 +6111,7 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
     let recurse = captures(true);
     let complete = captures(false);
     let program = admit_program(input).unwrap();
-    let mut budget = execution_budget();
-    budget.scalar.value_occurrences = 20;
+    let budget = execution_budget();
     let mut monitor = build(BuildPlan {
         program: ValueArc::clone(&program),
         budget,
@@ -6073,14 +6129,11 @@ fn dispatch_resource_stop_reuses_the_same_machine_and_preserves_unconsumed_basel
         .err()
         .unwrap();
     assert_eq!(failure.code, MonitorFailureCode::Resource);
-    assert!(failure.resource.is_none());
-    assert!(matches!(
-        failure.scalar.as_ref().map(|native| &native.stop),
-        Some(Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            ..
-        })
-    ));
+    // Value ceilings are per value, so unbounded recursion stops on live scratch.
+    assert_eq!(
+        failure.resource.unwrap().resource,
+        StepResource::ScratchElements
+    );
     assert_eq!(monitor.baseline(), None);
     assert_now(&monitor, 0);
     // Neither monitor nor machine nor limits is replaced between the stop and retry.
@@ -6717,7 +6770,15 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
         })
         .expect_err("a live MonitorStep keeps its retained storage reserved");
     assert_eq!(refused.code, MonitorFailureCode::Resource);
-    assert_eq!(refused.resource.unwrap().resource, StepResource::Storage);
+    assert!(refused.resource.is_none());
+    assert!(matches!(
+        refused.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 1,
+            ..
+        }))
+    ));
     assert_eq!(first_monitor.step_budget(), before_budget);
     assert!(same_value_owner(first_step.results(), &step_snapshot));
     let shrink = StepBudget {
@@ -6759,12 +6820,14 @@ fn dispatch_results_retain_original_value_and_distinguish_foreign_program_associ
     };
     assert!(filament_exact::ValueArc::ptr_eq(retained, &original));
     assert_eq!(ValueArc::as_ptr(first_step.program()), first_identity);
-    assert_eq!(ValueArc::strong_count(first_step.program()), 1);
+    // The live monitor and the returned step each hold the program.
+    assert_eq!(ValueArc::strong_count(first_step.program()), 2);
     drop(first_step);
     first_monitor
         .set_step_budget(shrink)
         .expect("released step storage permits the retained ceiling to shrink again");
     drop(first_monitor);
+    drop(step_snapshot);
     // The step released its last retained Program owner and the result holder.
     assert_eq!(filament_exact::ValueArc::strong_count(&original), 1);
 }
@@ -7113,7 +7176,7 @@ fn admitted_position_nodes_keep_equal_locations_across_distinct_function_owners(
 fn admitted_position_locations_refuse_duplicate_and_foreign_bindings() {
     let (mut same, ids, source) = shared_position_parts();
     same.expressions.push(Expression {
-        key: key("position-event"),
+        key: copy_key(&source[0]),
         body_path: vec![],
         value_type: copy_type(&same.expressions[ids[0][0].0].value_type),
         operation: Operation::Argument {
@@ -7308,9 +7371,9 @@ fn first_layout_type_allocation_returns_native_membership_then_retries() {
 #[trace("TC-098", "IT-018-SC-16", "FR-276")]
 #[test]
 fn later_declared_type_walk_denials_keep_native_membership_and_source() {
-    // Five Layout owner walks precede the RT scratch reservation. The four
-    // function signatures contain twelve owner walks before expression types.
-    for (successful, source) in [(6, "init"), (7, "event"), (18, "init")] {
+    // Nine allocations (Layout walks and RT scratch) precede the four function
+    // signatures, whose twelve owner walks precede the expression types.
+    for (successful, source) in [(9, "init"), (10, "event"), (21, "init")] {
         let input = parts();
         let expected_node = key(source);
         let (expected, _expected_bytes) = denied_owner_type_walk(&input);
@@ -7565,7 +7628,7 @@ fn seq_integers() -> ValueType {
 fn seq_budget() -> StepBudget {
     StepBudget {
         work: u64::MAX,
-        scalar: support::request_owner::test_value_limits(),
+        scalar: monitor_value_limits(),
         stack_frames: 10_000,
         scratch_elements: 10_000,
         scratch_bytes: 1 << 24,
@@ -8252,10 +8315,22 @@ fn result_storage_is_reserved_from_the_scratch_byte_budget_before_the_first_visi
         scratch_bytes: 0,
         ..seq_budget()
     };
-    assert_eq!(
-        seq_stop(build_fx(), starved),
-        Err((MonitorFailureCode::Resource, Some(StepResource::Storage)))
-    );
+    let failure = build(BuildPlan {
+        program: admit_program(build_fx().parts).unwrap(),
+        budget: starved,
+    })
+    .err()
+    .expect("zero workspace bytes stops before the first visit");
+    assert_eq!(failure.code, MonitorFailureCode::Resource);
+    assert!(failure.resource.is_none());
+    assert!(matches!(
+        failure.stop.as_deref(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Pending,
+            bound: 0,
+            ..
+        }))
+    ));
     seq_stop(build_fx(), seq_budget()).expect("the same map completes with byte storage");
 }
 
@@ -8348,14 +8423,14 @@ fn state_bound_violations_fail_at_the_entry_site_commit_nothing_and_terminate() 
         })
         .unwrap();
         let context = dispatch_context(&program);
-        let before = format!("{:?}", monitor.state());
+        let before = sequence_lengths(monitor.state());
         let outcome = monitor
             .event(Event {
                 reading: Reading { context, value: 5 },
                 inputs: &captures,
             })
             .map(|_| ());
-        let after = format!("{:?}", monitor.state());
+        let after = sequence_lengths(monitor.state());
         let next = monitor
             .event(Event {
                 reading: Reading { context, value: 6 },
