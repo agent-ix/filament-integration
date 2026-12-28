@@ -14,11 +14,33 @@ Qualify the formula construction component of FR-350. This component is not a
 validated projection and discharges no runtime totality, observation, history,
 valuation, correspondence or result-join premise.
 
+The construction input is the admitted package and checked subject and
+classification issued by FSL. The output for this integration's finite-trace
+slice is selected by the classification. A future-only clause emits the TL
+Formula-v1 wire edition, `tl-syntax.formula/v1`, with semantic correspondence
+`mltl.closed-trace/v1` or `mltl.online-prefix/v1` according to surrounding
+closure. A bounded-past-only clause emits the TL Formula-v2 wire edition,
+`tl-syntax.formula/v2`, with semantic correspondence
+`mltl.origin-complete-history/v1`. Formula-v1 and Formula-v2 identify wire
+editions; the `mltl.*` identifiers name distinct semantic correspondences.
+
+This scope does not include FR-350's separate infinite-trace closed-past
+mapping. That mapping uses the `tl-syntax.formula-unbounded/v1` wire edition,
+an exact `tl-syntax.lasso-trace/v1` input, and semantic correspondence
+`mltl.infinite-trace/v1`; it is separate from both finite Formula-v1 and
+Formula-v2. A checker SHALL reconstruct its native inputs from checked
+FSL owner data and original evidence; it SHALL NOT use this producer's
+proposition map to select or reconstruct an occurrence, valuation, trace or
+history.
+
 ## Target Integration
 
 Authored FSL source → real checked-package emitter → strict IR admission → FSL
-subject and classification → `construct_tl_formula` → actual TL FormulaDocument
-constructor, canonical encoding and strict owner reader. Neither evaluator runs.
+checked subject and classification → `construct_tl_formula` → actual finite
+TL Formula-v1 or Formula-v2 constructor selected by the correspondence,
+canonical encoding and strict owner reader.
+Neither evaluator runs. The FR-350 closed-past lasso mapping is a separate
+bridge slice, not an additional IT-020 construction target.
 
 ## Preconditions
 
@@ -37,26 +59,35 @@ handles associated with their TL proposition occurrences. Static Boolean admissi
 is not runtime totality. Unsupported classifications retain every owner dimension.
 For event-position and fixed-sample false-extension source, FSL requires a closed
 interval: `eventually holds(true)` returns native `TemporalCause::MissingInterval`
-before any checked package, subject, classification or component exists. Infinite-trace
-unbounded source can reach a checked subject but retains its genuine owner Unsupported
-classification without a formula. No Supported-unbounded premise API is promised by
-this component. Bounded endpoints outside the owner's u32 range
+before any checked package, subject, classification or component exists. This
+component selects only finite future Formula-v1 and finite bounded-past
+Formula-v2 cases. The
+infinite-trace closed-past lasso row that FR-350 maps to
+`tl-syntax.formula-unbounded/v1` is outside IT-020; IT-020 neither converts it
+to a finite Formula-v1 or Formula-v2 value nor changes its owner
+classification. Other infinite-trace cases that FR-095 classifies Unsupported
+retain that owner classification and emit no component. No infinite-trace premise API is
+promised by this component. Bounded endpoints outside the owner's u32 range
 return a typed representability refusal.
 
 ## Test Procedure
 
 1. IT-020-SC-01: Construct all available bounded future and past operators, constants
    and Boolean connectives. Visit occurrence edges in left-to-right postorder,
-   preserving repeated uses without node deduplication. Future targets select V1 and
-   their closed/prefix profile; past targets select V2 origin-complete-history under
+   preserving repeated uses without node deduplication. Finite future targets select
+   Formula-v1 and their closed-trace/online-prefix correspondence; finite
+   bounded-past targets select Formula-v2 and the origin-complete-history
+   correspondence under
    both source false-extension profiles, including previous as once[1,1]. Compare
    exact operator/operand/interval rows and strict owner-read equality.
 2. IT-020-SC-02: Reject a foreign instance or altered classification before formula
    construction. Retain Unsupported dimensions unchanged and original outstanding
    premises on successful formula components; return no successful full projection.
    Under each false-extension profile, unbounded source retains the native
-   MissingInterval refusal before emission; infinite-trace unbounded source retains
-   its owner Unsupported classification and emits no component.
+   MissingInterval refusal before emission. The infinite-trace closed-past lasso
+   mapping is outside this component and is covered separately by FR-350; other
+   infinite-trace unsupported cases retain their owner classification and emit no
+   component.
 3. IT-020-SC-03: Charge each component graph-entry scheduling visit and each emission
    visit before its action, and charge each occurrence node before scheduling. Defaults
    are max_nodes 65,536, max_work 4,294,967,296, max_bytes 16,777,216. Node limits count
