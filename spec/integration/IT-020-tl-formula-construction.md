@@ -25,10 +25,13 @@ closure. A bounded-past-only clause emits the TL Formula-v2 wire edition,
 editions; the `mltl.*` identifiers name distinct semantic correspondences.
 
 This scope does not include FR-350's separate infinite-trace closed-past
-mapping. That mapping uses the `tl-syntax.formula-unbounded/v1` wire edition,
-an exact `tl-syntax.lasso-trace/v1` input, and semantic correspondence
-`mltl.infinite-trace/v1`; it is separate from both finite Formula-v1 and
-Formula-v2. A checker SHALL reconstruct its native inputs from checked
+mapping. FR-350 defines that route with the
+`tl-syntax.formula-unbounded/v1` wire edition, an exact
+`tl-syntax.lasso-trace/v1` input, and semantic correspondence
+`mltl.infinite-trace/v1`, separate from both finite Formula-v1 and Formula-v2.
+The Contract IR projection for that row is pending the versioned TL
+lasso-request input and strict-reader prerequisite; IT-020 does not claim that
+the current bridge can produce a lasso projection. A checker SHALL reconstruct its native inputs from checked
 FSL owner data and original evidence; it SHALL NOT use this producer's
 proposition map to select or reconstruct an occurrence, valuation, trace or
 history.
@@ -62,9 +65,9 @@ interval: `eventually holds(true)` returns native `TemporalCause::MissingInterva
 before any checked package, subject, classification or component exists. This
 component selects only finite future Formula-v1 and finite bounded-past
 Formula-v2 cases. The
-infinite-trace closed-past lasso row that FR-350 maps to
-`tl-syntax.formula-unbounded/v1` is outside IT-020; IT-020 neither converts it
-to a finite Formula-v1 or Formula-v2 value nor changes its owner
+infinite-trace closed-past lasso row described by FR-350 is outside IT-020;
+IT-020 neither converts it to a finite Formula-v1 or Formula-v2 value nor
+changes its owner
 classification. Other infinite-trace cases that FR-095 classifies Unsupported
 retain that owner classification and emit no component. No infinite-trace premise API is
 promised by this component. Bounded endpoints outside the owner's u32 range
@@ -85,7 +88,8 @@ return a typed representability refusal.
    premises on successful formula components; return no successful full projection.
    Under each false-extension profile, unbounded source retains the native
    MissingInterval refusal before emission. The infinite-trace closed-past lasso
-   mapping is outside this component and is covered separately by FR-350; other
+   mapping is outside this component and specified by FR-350, whose Contract IR
+   projection is pending the TL lasso-request prerequisite; other
    infinite-trace unsupported cases retain their owner classification and emit no
    component.
 3. IT-020-SC-03: Charge each component graph-entry scheduling visit and each emission
