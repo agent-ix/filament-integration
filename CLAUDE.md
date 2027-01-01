@@ -19,7 +19,7 @@ make fmt-check      # verify formatting (CI gate)
 make lint           # clippy with -D warnings
 make test           # cargo test
 make kani           # real Kani proof and mutation tests
-make build          # release build
+make build          # benchmark build
 make clean          # cargo clean
 make deny           # cargo deny check licenses
 make audit-unsafe   # check unsafe-block documentation through Clippy

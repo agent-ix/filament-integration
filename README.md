@@ -150,11 +150,14 @@ make fmt-check    # rustfmt
 make lint         # clippy, warnings are errors
 make test         # cargo test
 make kani         # real Kani proof and mutation
-make build        # release build
+make build        # benchmark build
 make deny         # license check
 make audit-unsafe # Clippy unsafe-block documentation gate
 make ci           # all of the gates
 ```
+
+The benchmark profile uses opt-level 3, thin LTO, and one codegen unit.
+Cargo puts its artifacts in `target/benchmark` by default.
 
 ## Contributing and license
 

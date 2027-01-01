@@ -14,7 +14,7 @@ help:
 	@echo "  make lint             - Clippy with -D warnings"
 	@echo "  make test             - cargo test"
 	@echo "  make kani             - Run real Kani proof and mutation integration tests"
-	@echo "  make build            - Release build"
+	@echo "  make build            - Benchmark build"
 	@echo "  make clean            - cargo clean"
 	@echo "  make deny             - cargo deny check licenses"
 	@echo "  make audit-unsafe     - Enforce unsafe-block documentation through Clippy"
@@ -46,7 +46,7 @@ kani:
 
 .PHONY: build
 build:
-	$(CARGO) build --release
+	$(CARGO) build --locked --profile benchmark -j 4
 
 .PHONY: clean
 clean:
